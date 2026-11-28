@@ -1,0 +1,206 @@
+using System.Collections;
+using UnityEngine;
+
+public class RifleShooter : MonoBehaviour
+{
+    [Header("References")]
+    public HotbarManager hotbar;
+    public AimBehaviourBasic aimBehaviour;
+    public Camera aimCamera;
+
+    [Header("Weapon Stats")]
+    public bool allowHipFire = true;
+    public float damage = 35f;
+    public float headshotMultiplier = 2f;
+    public float range = 100f;
+    public float fireRate = 0.28f;
+    public LayerMask hitMask = ~0;
+
+    [Header("Ammo")]
+    public bool useMagazine = true;
+    public int magazineSize = 12;
+    public float reloadDuration = 1.4f;
+
+    [Header("FX & Audio (Optional)")]
+    public float tracerDuration = 0.05f;
+    public Color tracerColor = new Color(1f, 0.85f, 0.45f, 0.9f);
+    public AudioSource audioSource;
+    public AudioClip fireClip;
+    public AudioClip reloadClip;
+    public AudioClip emptyClickClip;
+
+    private int currentAmmo;
+    private bool isReloading;
+    private float nextFireTime;
+
+    public int CurrentAmmo => currentAmmo;
+    public int MagazineSize => magazineSize;
+    public bool IsReloading => isReloading;
+
+    void Start()
+    {
+        if (hotbar == null) hotbar = FindAnyObjectByType<HotbarManager>();
+        if (aimBehaviour == null) aimBehaviour = GetComponent<AimBehaviourBasic>();
+        if (aimCamera == null) aimCamera = Camera.main;
+
+        currentAmmo = magazineSize;
+        UpdateAmmoHUD();
+    }
+
+    void Update()
+    {
+        if (Time.timeScale == 0f) return;
+
+        bool hasRifle = hotbar != null && hotbar.HasItemTypeEquipped(ItemType.Rifle);
+        DeadweightHUD.Instance?.SetAmmoVisible(hasRifle && useMagazine);
+
+        if (!hasRifle) return;
+
+        UpdateAmmoHUD();
+
+        if (useMagazine && !isReloading && Input.GetKeyDown(KeyCode.R) && currentAmmo < magazineSize)
+        {
+            StartCoroutine(ReloadRoutine());
+            return;
+        }
+
+        bool canAimFire = allowHipFire || (aimBehaviour != null && aimBehaviour.IsAiming);
+        if (canAimFire && Input.GetMouseButtonDown(0) && Time.time >= nextFireTime && !isReloading)
+        {
+            TryFire();
+        }
+    }
+
+    private void TryFire()
+    {
+        if (useMagazine && currentAmmo <= 0)
+        {
+            if (audioSource != null && emptyClickClip != null) audioSource.PlayOneShot(emptyClickClip);
+            StartCoroutine(ReloadRoutine());
+            return;
+        }
+
+        nextFireTime = Time.time + fireRate;
+        if (useMagazine)
+        {
+            currentAmmo--;
+            UpdateAmmoHUD();
+        }
+
+        if (audioSource != null && fireClip != null)
+        {
+            audioSource.PlayOneShot(fireClip);
+        }
+
+        Camera cam = aimCamera != null ? aimCamera : Camera.main;
+        if (cam == null) return;
+
+        Ray ray = cam.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
+        Vector3 muzzlePos = GetMuzzlePosition();
+        Vector3 endPoint = ray.origin + ray.direction * range;
+
+        RaycastHit[] hits = Physics.RaycastAll(ray, range, hitMask, QueryTriggerInteraction.Ignore);
+        System.Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
+
+        foreach (RaycastHit hit in hits)
+        {
+            // Ignore the player's own colliders
+            if (hit.collider.transform.IsChildOf(transform)) continue;
+
+            endPoint = hit.point;
+            IDamageable target = hit.collider.GetComponentInParent<IDamageable>();
+            if (target != null)
+            {
+                // Avoid CompareTag("Head") throwing if the "Head" tag is not defined in TagManager
+                bool isHeadshot = hit.collider.tag == "Head"
+                                  || hit.collider.name.IndexOf("head", System.StringComparison.OrdinalIgnoreCase) >= 0;
+                float finalDamage = isHeadshot ? damage * headshotMultiplier : damage;
+                target.TakeDamage(finalDamage, hit.point, ray.direction);
+                DeadweightHUD.Instance?.ShowHitmarker(isHeadshot);
+            }
+            break;
+        }
+
+        StartCoroutine(ShowTracer(muzzlePos, endPoint));
+    }
+
+    private IEnumerator ReloadRoutine()
+    {
+        isReloading = true;
+        if (audioSource != null && reloadClip != null)
+        {
+            audioSource.PlayOneShot(reloadClip);
+        }
+
+        DeadweightHUD.Instance?.SetAmmoText("RELOADING...");
+        yield return new WaitForSeconds(reloadDuration);
+
+        currentAmmo = magazineSize;
+        isReloading = false;
+        UpdateAmmoHUD();
+    }
+
+    private Vector3 GetMuzzlePosition()
+    {
+        if (hotbar != null && hotbar.CurrentEquippedInstance != null)
+        {
+            Transform muzzle = hotbar.CurrentEquippedInstance.transform.Find("Muzzle");
+            if (muzzle != null) return muzzle.position;
+            return hotbar.CurrentEquippedInstance.transform.position + hotbar.CurrentEquippedInstance.transform.forward * 0.45f;
+        }
+
+        return transform.position + Vector3.up * 1.4f + transform.forward * 0.5f;
+    }
+
+    private IEnumerator ShowTracer(Vector3 start, Vector3 end)
+    {
+        GameObject tracerObj = new GameObject("BulletTracer_Runtime");
+        LineRenderer lr = tracerObj.AddComponent<LineRenderer>();
+        lr.positionCount = 2;
+        lr.startWidth = 0.02f;
+        lr.endWidth = 0.008f;
+        lr.material = new Material(Shader.Find("Sprites/Default"));
+        lr.startColor = tracerColor;
+        lr.endColor = new Color(tracerColor.r, tracerColor.g, tracerColor.b, 0.1f);
+        lr.SetPosition(0, start);
+        lr.SetPosition(1, end);
+
+        yield return new WaitForSeconds(tracerDuration);
+        Destroy(tracerObj);
+    }
+
+    public void ApplyGunUpgrade(int tier)
+    {
+        switch (tier)
+        {
+            case 1:
+                damage = 55f;
+                magazineSize = 18;
+                fireRate = 0.20f;
+                reloadDuration = 1.0f;
+                break;
+            case 2:
+                damage = 90f;
+                magazineSize = 24;
+                fireRate = 0.16f;
+                reloadDuration = 0.85f;
+                break;
+            default:
+                damage = 35f;
+                magazineSize = 12;
+                fireRate = 0.28f;
+                reloadDuration = 1.4f;
+                break;
+        }
+
+        currentAmmo = magazineSize;
+        isReloading = false;
+        UpdateAmmoHUD();
+    }
+
+    private void UpdateAmmoHUD()
+    {
+        if (!useMagazine || isReloading) return;
+        DeadweightHUD.Instance?.SetAmmoText($"AMMO: {currentAmmo} / {magazineSize}");
+    }
+}

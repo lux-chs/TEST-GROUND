@@ -1,4 +1,4 @@
-﻿using UnityEngine;
+using UnityEngine;
 
 // This class corresponds to the 3rd person camera features.
 public class ThirdPersonOrbitCamBasic : MonoBehaviour
@@ -66,8 +66,14 @@ public class ThirdPersonOrbitCamBasic : MonoBehaviour
 
 	void Update()
 	{
-		// Press Escape to free/unlock the mouse; click back into game view to lock it again
-		if (Input.GetKeyDown(KeyCode.Escape))
+		// Do not hijack mouse clicks or Escape while game is paused or in UI menus/cutscenes
+		if (Time.timeScale == 0f || (GameFlowManager.Instance != null && !GameFlowManager.Instance.IsGameplayActive))
+		{
+			return;
+		}
+
+		// Press Escape to free/unlock the mouse only when GameFlowManager is not managing Pause
+		if (GameFlowManager.Instance == null && Input.GetKeyDown(KeyCode.Escape))
 		{
 			if (Cursor.lockState == CursorLockMode.Locked)
 			{
@@ -83,8 +89,11 @@ public class ThirdPersonOrbitCamBasic : MonoBehaviour
 
 		if (Input.GetMouseButtonDown(0) && Cursor.lockState != CursorLockMode.Locked)
 		{
-			Cursor.lockState = CursorLockMode.Locked;
-			Cursor.visible = false;
+			if (UnityEngine.EventSystems.EventSystem.current == null || !UnityEngine.EventSystems.EventSystem.current.IsPointerOverGameObject())
+			{
+				Cursor.lockState = CursorLockMode.Locked;
+				Cursor.visible = false;
+			}
 		}
 
 		// Only rotate camera while the cursor is locked

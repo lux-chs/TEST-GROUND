@@ -16,6 +16,7 @@ public class PlayerInteraction : MonoBehaviour
 
     void Start()
     {
+        if (hotbar == null) hotbar = FindAnyObjectByType<HotbarManager>();
         if (promptRoot != null) promptRoot.SetActive(false);
     }
 

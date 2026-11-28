@@ -1,3 +1,4 @@
+using System;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -5,15 +6,26 @@ public class HotbarManager : MonoBehaviour
 {
     [Header("Hotbar Configuration")]
     public int slotCount = 4;
-    public Image[] slotIcons;              // Assign child 'Icon' images inside Slot_0 to Slot_3
-    public RectTransform[] slotRects;      // Assign Slot_0, Slot_1, Slot_2, Slot_3
+    public Image[] slotIcons;                // Assign child 'Icon' images inside Slot_0 to Slot_3
+    public RectTransform[] slotRects;        // Assign Slot_0, Slot_1, Slot_2, Slot_3
     public RectTransform selectionIndicator; // Assign SelectionIndicator (child of Canvas)
-    public Transform handTransform;         // WeaponSocket on right hand
-    public Transform dropPoint;             // DropPoint on player
+    public Transform handTransform;          // WeaponSocket on right hand
+    public Transform dropPoint;              // DropPoint on player
+
+    [Header("Starting Loadout (Slot_0 = Rod, Slot_1 = Rifle)")]
+    public ItemData[] startingItems;
+    public bool createPlaceholderIfEmpty = true;
 
     private ItemData[] slots;
     private int activeSlotIndex = 0;
     private GameObject currentEquippedInstance;
+    private bool initializedLoadout = false;
+
+    public int ActiveSlotIndex => activeSlotIndex;
+    public GameObject CurrentEquippedInstance => currentEquippedInstance;
+    public ItemData ActiveItem => (slots != null && activeSlotIndex >= 0 && activeSlotIndex < slots.Length) ? slots[activeSlotIndex] : null;
+
+    public event Action<int, ItemData> OnSlotChanged;
 
     void Awake()
     {
@@ -22,12 +34,58 @@ public class HotbarManager : MonoBehaviour
 
     void Start()
     {
-        SelectSlot(0);
+        EnsureLoadoutInitialized();
+        SelectSlot(activeSlotIndex);
         UpdateUI();
+    }
+
+    private void EnsureLoadoutInitialized()
+    {
+        if (initializedLoadout) return;
+        initializedLoadout = true;
+        PopulateStartingLoadout();
+    }
+
+    private void PopulateStartingLoadout()
+    {
+        if (startingItems != null && startingItems.Length > 0)
+        {
+            for (int i = 0; i < Mathf.Min(startingItems.Length, slotCount); i++)
+            {
+                if (startingItems[i] != null)
+                {
+                    slots[i] = startingItems[i];
+                }
+            }
+        }
+
+        if (!createPlaceholderIfEmpty) return;
+
+        // Ensure Slot 0 has a Fishing Rod fallback if unassigned
+        if (slots[0] == null)
+        {
+            slots[0] = CreateRuntimePlaceholderItem("Fishing Rod", ItemType.FishingRod);
+        }
+
+        // Ensure Slot 1 has a Rifle fallback if unassigned
+        if (slotCount > 1 && slots[1] == null)
+        {
+            slots[1] = CreateRuntimePlaceholderItem("Rifle", ItemType.Rifle);
+        }
+    }
+
+    private ItemData CreateRuntimePlaceholderItem(string itemName, ItemType type)
+    {
+        ItemData data = ScriptableObject.CreateInstance<ItemData>();
+        data.itemName = itemName;
+        data.itemType = type;
+        return data;
     }
 
     void Update()
     {
+        if (Time.timeScale == 0f) return;
+
         // Mouse Scroll Wheel Navigation
         float scroll = Input.mouseScrollDelta.y;
         if (Mathf.Approximately(scroll, 0f))
@@ -74,14 +132,29 @@ public class HotbarManager : MonoBehaviour
         }
     }
 
+    public bool HasItemTypeEquipped(ItemType type)
+    {
+        ItemData active = ActiveItem;
+        return active != null && active.itemType == type;
+    }
+
+    public ItemData GetSlotItem(int index)
+    {
+        if (slots == null || index < 0 || index >= slots.Length) return null;
+        return slots[index];
+    }
+
     public bool AddItem(ItemData item)
     {
+        if (item == null) return false;
+
         // Place directly into active slot if empty
         if (slots[activeSlotIndex] == null)
         {
             slots[activeSlotIndex] = item;
             EquipItem(item);
             UpdateUI();
+            OnSlotChanged?.Invoke(activeSlotIndex, item);
             return true;
         }
 
@@ -102,10 +175,13 @@ public class HotbarManager : MonoBehaviour
 
     public void SelectSlot(int index)
     {
+        EnsureLoadoutInitialized();
         if (index < 0 || index >= slotCount) return;
 
         activeSlotIndex = index;
         EquipItem(slots[activeSlotIndex]);
+        UpdateUI();
+        OnSlotChanged?.Invoke(activeSlotIndex, slots[activeSlotIndex]);
     }
 
     private void EquipItem(ItemData item)
@@ -116,11 +192,13 @@ public class HotbarManager : MonoBehaviour
             currentEquippedInstance = null;
         }
 
-        if (item != null && item.equippedPrefab != null && handTransform != null)
+        if (item == null || handTransform == null) return;
+
+        if (item.equippedPrefab != null)
         {
             currentEquippedInstance = Instantiate(item.equippedPrefab, handTransform);
-            currentEquippedInstance.transform.localPosition = Vector3.zero;
-            currentEquippedInstance.transform.localRotation = Quaternion.identity;
+            currentEquippedInstance.transform.localPosition = item.equippedLocalPosition;
+            currentEquippedInstance.transform.localRotation = Quaternion.Euler(item.equippedLocalEulerAngles);
 
             Collider[] heldColliders = currentEquippedInstance.GetComponentsInChildren<Collider>();
             foreach (var col in heldColliders)
@@ -134,6 +212,68 @@ public class HotbarManager : MonoBehaviour
                 Destroy(rb);
             }
         }
+        else if (createPlaceholderIfEmpty)
+        {
+            currentEquippedInstance = CreatePlaceholderVisual(item.itemType, handTransform);
+        }
+    }
+
+    private GameObject CreatePlaceholderVisual(ItemType type, Transform parent)
+    {
+        if (type == ItemType.FishingRod)
+        {
+            GameObject rod = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            rod.name = "Placeholder_FishingRod";
+            Destroy(rod.GetComponent<Collider>());
+            rod.transform.SetParent(parent, false);
+            rod.transform.localScale = new Vector3(0.03f, 0.9f, 0.03f);
+            rod.transform.localPosition = new Vector3(0f, 0.45f, 0.35f);
+            rod.transform.localRotation = Quaternion.Euler(65f, 0f, 0f);
+            return rod;
+        }
+
+        if (type == ItemType.Rifle)
+        {
+            GameObject rifle = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            rifle.name = "Placeholder_Rifle";
+            Destroy(rifle.GetComponent<Collider>());
+            rifle.transform.SetParent(parent, false);
+            rifle.transform.localScale = new Vector3(0.08f, 0.14f, 0.85f);
+            rifle.transform.localPosition = new Vector3(0f, 0f, 0.35f);
+            rifle.transform.localRotation = Quaternion.identity;
+            return rifle;
+        }
+
+        if (type == ItemType.Fish)
+        {
+            // Mini held fish displayed in hand
+            GameObject fishRoot = new GameObject("Held_Fish");
+            fishRoot.transform.SetParent(parent, false);
+            fishRoot.transform.localPosition = new Vector3(0.08f, -0.05f, 0.30f);
+            fishRoot.transform.localRotation = Quaternion.Euler(0f, 90f, 90f);
+
+            GameObject body = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+            body.name = "FishBody";
+            Destroy(body.GetComponent<Collider>());
+            body.transform.SetParent(fishRoot.transform, false);
+            body.transform.localScale = new Vector3(0.06f, 0.14f, 0.05f);
+            body.GetComponent<Renderer>().material.color = new Color(0.38f, 0.65f, 0.78f);
+
+            return fishRoot;
+        }
+
+        return null;
+    }
+
+    private Vector3 GetDropSpawnPosition()
+    {
+        if (dropPoint != null) return dropPoint.position;
+        BasicBehaviour player = FindAnyObjectByType<BasicBehaviour>();
+        if (player != null)
+        {
+            return player.transform.position + player.transform.forward * 1.5f + Vector3.up * 0.6f;
+        }
+        return transform.position + transform.forward * 1.5f + Vector3.up * 0.5f;
     }
 
     public void DropActiveItem()
@@ -141,6 +281,40 @@ public class HotbarManager : MonoBehaviour
         if (slots[activeSlotIndex] == null) return;
 
         ItemData itemToDrop = slots[activeSlotIndex];
+        int interactableLayer = LayerMask.NameToLayer("Interactable");
+
+        // Don't allow dropping essential tools without a world prefab defined
+        // so the player can never permanently lose the rod or rifle.
+        if (itemToDrop.worldPrefab == null &&
+            (itemToDrop.itemType == ItemType.FishingRod || itemToDrop.itemType == ItemType.Rifle))
+        {
+            // Build a runtime world-object for the item so it can be picked back up
+            Vector3 spawnPos = GetDropSpawnPosition();
+
+            GameObject dropped = BuildDroppedItemVisual(itemToDrop, spawnPos);
+            if (dropped != null)
+            {
+                if (interactableLayer != -1)
+                {
+                    SetLayerRecursively(dropped, interactableLayer);
+                }
+
+                // Generous trigger collider so PlayerInteraction OverlapSphere always detects it
+                SphereCollider pickupTrig = dropped.AddComponent<SphereCollider>();
+                pickupTrig.isTrigger = true;
+                pickupTrig.radius = 0.65f;
+
+                InteractableItem interactable = dropped.AddComponent<InteractableItem>();
+                interactable.itemData = itemToDrop;
+            }
+
+            slots[activeSlotIndex] = null;
+            if (currentEquippedInstance != null) { Destroy(currentEquippedInstance); currentEquippedInstance = null; }
+            UpdateUI();
+            OnSlotChanged?.Invoke(activeSlotIndex, null);
+            return;
+        }
+
         slots[activeSlotIndex] = null;
 
         if (currentEquippedInstance != null)
@@ -151,12 +325,11 @@ public class HotbarManager : MonoBehaviour
 
         if (itemToDrop.worldPrefab != null)
         {
-            Vector3 spawnPos = dropPoint != null ? dropPoint.position : (transform.position + transform.forward * 1.5f + Vector3.up * 0.5f);
+            Vector3 spawnPos = GetDropSpawnPosition();
             Quaternion spawnRot = dropPoint != null ? dropPoint.rotation : Quaternion.identity;
 
             GameObject dropped = Instantiate(itemToDrop.worldPrefab, spawnPos, spawnRot);
 
-            int interactableLayer = LayerMask.NameToLayer("Interactable");
             if (interactableLayer != -1)
             {
                 SetLayerRecursively(dropped, interactableLayer);
@@ -183,8 +356,50 @@ public class HotbarManager : MonoBehaviour
             }
             outline.ShowOutline(false);
         }
+        else if (itemToDrop is FishItemData)
+        {
+            // Drop a fish world object
+            Vector3 spawnPos = GetDropSpawnPosition();
+            FishItemData fish = (FishItemData)itemToDrop;
+            GameObject fishObj = CaughtFishItem.CreateFishPrefab(fish.itemName, fish.weightKg, fish.isHallucination, spawnPos, Quaternion.identity);
+            if (interactableLayer != -1)
+            {
+                SetLayerRecursively(fishObj, interactableLayer);
+            }
+            InteractableItem interactable = fishObj.AddComponent<InteractableItem>();
+            interactable.itemData = fish;
+        }
 
         UpdateUI();
+        OnSlotChanged?.Invoke(activeSlotIndex, null);
+    }
+
+    private GameObject BuildDroppedItemVisual(ItemData item, Vector3 pos)
+    {
+        if (item.itemType == ItemType.FishingRod)
+        {
+            GameObject rod = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            rod.name = $"Dropped_{item.itemName}";
+            rod.transform.position = pos;
+            rod.transform.localScale = new Vector3(0.06f, 0.75f, 0.06f);
+            rod.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
+            Renderer r = rod.GetComponent<Renderer>();
+            if (r != null) r.material.color = new Color(0.35f, 0.22f, 0.10f);
+            Collider col = rod.GetComponent<Collider>();
+            if (col != null) col.isTrigger = false;
+            return rod;
+        }
+        if (item.itemType == ItemType.Rifle)
+        {
+            GameObject rifle = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            rifle.name = $"Dropped_{item.itemName}";
+            rifle.transform.position = pos;
+            rifle.transform.localScale = new Vector3(0.10f, 0.14f, 0.90f);
+            Renderer r = rifle.GetComponent<Renderer>();
+            if (r != null) r.material.color = new Color(0.18f, 0.18f, 0.18f);
+            return rifle;
+        }
+        return null;
     }
 
     private void SetLayerRecursively(GameObject obj, int newLayer)
@@ -204,15 +419,32 @@ public class HotbarManager : MonoBehaviour
         {
             if (slotIcons[i] == null) continue;
 
-            if (i < slots.Length && slots[i] != null && slots[i].icon != null)
+            if (i < slots.Length && slots[i] != null)
             {
-                slotIcons[i].sprite = slots[i].icon;
-                slotIcons[i].color = Color.white;
-                slotIcons[i].enabled = true;
+                if (slots[i].icon != null)
+                {
+                    slotIcons[i].sprite = slots[i].icon;
+                    slotIcons[i].color = Color.white;
+                    slotIcons[i].enabled = true;
+                }
+                else if (slots[i] is FishItemData fish)
+                {
+                    // Build a runtime texture icon for the fish slot
+                    slotIcons[i].sprite  = null;
+                    slotIcons[i].color   = fish.isHallucination
+                        ? new Color(0.55f, 0.05f, 0.05f)
+                        : new Color(0.30f, 0.65f, 0.80f);
+                    slotIcons[i].enabled = true;
+                }
+                else
+                {
+                    slotIcons[i].sprite  = null;
+                    slotIcons[i].enabled = false;
+                }
             }
             else
             {
-                slotIcons[i].sprite = null;
+                slotIcons[i].sprite  = null;
                 slotIcons[i].enabled = false;
             }
         }
