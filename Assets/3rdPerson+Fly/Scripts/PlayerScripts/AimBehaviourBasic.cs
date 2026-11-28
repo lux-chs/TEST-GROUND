@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 using System.Collections;
 
 // AimBehaviour inherits from GenericBehaviour. This class corresponds to aim and strafe behaviour.
@@ -27,35 +27,22 @@ public class AimBehaviourBasic : GenericBehaviour
     public enum PitchAxis { X, Y, Z }
     public PitchAxis bonePitchAxis = PitchAxis.X;                         // Bone local axis that bends forward/backward.
 
-    [Header("Weapon Requirement")]
-    [Tooltip("Optional HotbarManager. Auto-found if left empty.")]
-    public HotbarManager hotbar;
-    public bool requireRifleToAim = true;
-
     private int aimBool;                                                  // Animator parameter hash for Aim.
     private bool aim;                                                     // State boolean for aim.
     private Coroutine activeAimCoroutine;
-
-    public bool IsAiming => aim;
 
     // Start is always called after any Awake functions.
     void Start()
     {
         // Set up the references.
         aimBool = Animator.StringToHash("Aim");
-        if (hotbar == null)
-        {
-            hotbar = FindAnyObjectByType<HotbarManager>();
-        }
     }
 
     // Update is used to set features regardless of the active behaviour.
     void Update()
     {
-        bool canAimWithWeapon = !requireRifleToAim || hotbar == null || hotbar.HasItemTypeEquipped(ItemType.Rifle);
-
         // Check input via legacy axis or direct right mouse button (mouse 1)
-        bool wantsAim = canAimWithWeapon && ((Input.GetAxisRaw(aimButton) != 0) || Input.GetMouseButton(1));
+        bool wantsAim = (Input.GetAxisRaw(aimButton) != 0) || Input.GetMouseButton(1);
 
         // Activate aim
         if (wantsAim && !aim)
