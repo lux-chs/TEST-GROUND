@@ -10,9 +10,11 @@ public class DeadweightHUD : MonoBehaviour
     [Header("Status Bars")]
     public TextMeshProUGUI dayText;
     public Slider healthSlider;
+    public Image healthFillImage;
     public TextMeshProUGUI healthText;
     public Slider insanitySlider;
     public TextMeshProUGUI insanityText;
+    public TextMeshProUGUI sanityPillsText;
 
     [Header("Prompts & Objectives")]
     public TextMeshProUGUI objectiveText;
@@ -24,6 +26,7 @@ public class DeadweightHUD : MonoBehaviour
     [Header("Fishing & Combat")]
     public GameObject fishingProgressRoot;
     public Slider fishingProgressSlider;
+    public TextMeshProUGUI fishingProgressLabel;
     public TextMeshProUGUI ammoText;
     public TextMeshProUGUI bagSummaryText;
     public GameObject hitmarkerObj;
@@ -175,9 +178,25 @@ public class DeadweightHUD : MonoBehaviour
             healthSlider.maxValue = Mathf.Max(1f, max);
             healthSlider.value = current;
         }
+        if (healthFillImage != null)
+        {
+            float pct = max > 0f ? current / max : 1f;
+            Sprite statusSprite = pct <= 0.30f ? BlackwaterUITheme.BarCritical
+                                : pct <= 0.65f ? BlackwaterUITheme.BarHurt
+                                : BlackwaterUITheme.BarSteady;
+            if (statusSprite != null) healthFillImage.sprite = statusSprite;
+        }
         if (healthText != null)
         {
             healthText.text = $"HP {Mathf.CeilToInt(current)}/{Mathf.CeilToInt(max)}";
+        }
+    }
+
+    public void UpdateSanityPills(int pillCount)
+    {
+        if (sanityPillsText != null)
+        {
+            sanityPillsText.text = $"PILLS: {pillCount} [H]";
         }
     }
 

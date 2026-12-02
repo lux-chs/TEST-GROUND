@@ -192,7 +192,12 @@ public class InsanityManager : MonoBehaviour
         RegisterCatch(catchWorldPosition, rolled, rolledWeight);
     }
 
-    public void RegisterCatch(Vector3 catchWorldPosition, CatchEntry preRolledEntry, float weightKg)
+    public void RegisterCatch(
+        Vector3 catchWorldPosition,
+        CatchEntry preRolledEntry,
+        float weightKg,
+        Transform characterTransform = null,
+        bool showPreview = true)
     {
         int catchDay = currentDay;
         bool wasHallucination = IsHallucinating;
@@ -208,6 +213,14 @@ public class InsanityManager : MonoBehaviour
             int remainingCatchesInDay = Mathf.Max(1, targetCatchesToday - catchesToday + 1);
             float insanityGain = Mathf.Max(0f, (dayEndTarget - insanity) / remainingCatchesInDay);
             AddInsanity(insanityGain);
+        }
+
+        // Sync anomaly catches with BlackwaterLoopManager sanity drain (Day 2+)
+        BlackwaterLoopManager loopMgr = BlackwaterLoopManager.Instance;
+        if (loopMgr != null && loopMgr.currentDay >= 2)
+        {
+            float sanityDrain = wasHallucination ? 24f : (loopMgr.currentDay >= 5 ? 10f : 6f);
+            loopMgr.DrainSanity(sanityDrain);
         }
 
         if (catchesToday >= Mathf.Max(1, targetCatchesToday))
@@ -242,7 +255,18 @@ public class InsanityManager : MonoBehaviour
                 hotbar.AddItem(fishData);
             }
 
-            SpawnCatchPreview(picked, catchWorldPosition, wasHallucination, weightKg);
+            if (showPreview)
+            {
+                GameObject preview = CreateCatchPreview(
+                    picked,
+                    catchWorldPosition,
+                    wasHallucination,
+                    weightKg,
+                    characterTransform,
+                    null,
+                    0.2f);
+                if (preview != null) Destroy(preview, 1.5f);
+            }
         }
 
         UpdateUI();
@@ -393,17 +417,52 @@ public class InsanityManager : MonoBehaviour
         return pool[UnityEngine.Random.Range(0, pool.Count)];
     }
 
-    private void SpawnCatchPreview(CatchEntry entry, Vector3 worldPos, bool isHallucination, float weightKg = 2.5f)
+    public GameObject CreateCatchPreview(
+        CatchEntry entry,
+        Vector3 worldPos,
+        bool isHallucination,
+        float weightKg,
+        Transform characterTransform,
+        Transform catchHoldPoint,
+        float displayScale)
     {
+        if (entry == null) return null;
+
+        Transform parent = catchHoldPoint != null ? catchHoldPoint : characterTransform;
+        Vector3 localPosition = catchHoldPoint != null
+            ? Vector3.zero
+            : new Vector3(0f, 1.05f, 0.35f);
         GameObject obj;
         if (entry.previewPrefab != null)
         {
-            obj = Instantiate(entry.previewPrefab, worldPos + Vector3.up * 0.5f, Quaternion.identity);
+            if (parent != null)
+            {
+                obj = Instantiate(entry.previewPrefab, parent, false);
+                obj.transform.localPosition = localPosition;
+                obj.transform.localRotation = Quaternion.identity;
+            }
+            else
+            {
+                obj = Instantiate(entry.previewPrefab, worldPos, Quaternion.identity);
+            }
+
+            obj.transform.localScale = entry.previewPrefab.transform.localScale * displayScale;
         }
         else
         {
             obj = new GameObject($"CatchPreview_{entry.displayName}");
-            obj.transform.position = worldPos + Vector3.up * 0.85f;
+            if (parent != null)
+            {
+                obj.transform.SetParent(parent, false);
+                obj.transform.localPosition = localPosition;
+                obj.transform.localRotation = Quaternion.identity;
+            }
+            else
+            {
+                obj.transform.SetPositionAndRotation(worldPos, Quaternion.identity);
+            }
+            obj.transform.localScale = Vector3.one * displayScale;
+
             float sizeScale = Mathf.Lerp(0.85f, 1.85f, Mathf.InverseLerp(0.8f, 14.0f, weightKg));
 
             if (isHallucination)
@@ -438,7 +497,7 @@ public class InsanityManager : MonoBehaviour
             }
         }
 
-        Destroy(obj, 3.0f);
+        return obj;
     }
 
     private GameObject CreatePlaceholderBoss(Vector3 position)

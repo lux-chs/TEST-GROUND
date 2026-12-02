@@ -89,11 +89,15 @@ public class DeadweightInventoryUI : MonoBehaviour
         }
     }
 
-    public void Open()
+    public void Open(bool startOnShopPage = false)
     {
-        if (panelRoot == null || !FishmongerNPC.IsPlayerNearSeller
+        if (panelRoot == null
+            || (!FishmongerNPC.IsPlayerNearSeller && !HarborNPC.IsPlayerNearShopNpc)
             || (PlayerInventoryUI.Instance != null && PlayerInventoryUI.Instance.IsOpen)) return;
-        ShowSellPage();
+
+        if (startOnShopPage) ShowShopPage();
+        else ShowSellPage();
+
         panelRoot.SetActive(true);
         Time.timeScale = 0f;
         Cursor.lockState = CursorLockMode.None;
@@ -229,16 +233,32 @@ public class DeadweightInventoryUI : MonoBehaviour
         if (shopListContainer == null) return;
         EnsureLayoutGroupStretches(shopListContainer);
 
-        // Sanity Pills (Barnaby)
+        // Sanity Pills (Barnaby) — uses existing salve_tin.png icon
         BlackwaterLoopManager loop = BlackwaterLoopManager.Instance;
         if (loop != null)
         {
             int pillCost = loop.currentDay >= 5 ? loop.pillPrice + 20 : loop.pillPrice;
             Button pillBtn = CreateListButton(shopListContainer,
                 $"SANITY PILL (Owned: {loop.sanityPills})  [BUY ${pillCost}]\n<size=14><color=#B8D9C7>Restores +{Mathf.RoundToInt(loop.pillRestoreAmount)}% Sanity. Press [H] anytime.</color></size>",
-                new Color(0.14f, 0.24f, 0.22f, 0.95f), 76f);
+                new Color(0.14f, 0.24f, 0.22f, 0.95f), 76f, BlackwaterUITheme.IconSanityPill);
             pillBtn.onClick.AddListener(() => { loop.BuySanityPill(); Refresh(); });
             spawnedShopRows.Add(pillBtn.gameObject);
+
+            int spotCost = loop.boatSpotlightLevel == 0 ? 75 : 160;
+            string spotStatus = loop.boatSpotlightLevel >= 2 ? "MAX LEVEL" : $"UPGRADE ${spotCost}";
+            Button spotBtn = CreateListButton(shopListContainer,
+                $"BOAT SPOTLIGHT Lv.{loop.boatSpotlightLevel}/2  [{spotStatus}]\n<size=14><color=#E5D8A8>Pierces dark sanity fog on the water (Sister Mara upgrade).</color></size>",
+                new Color(0.22f, 0.21f, 0.14f, 0.95f), 76f, BlackwaterUITheme.IconSpotlight);
+            spotBtn.interactable = loop.boatSpotlightLevel < 2;
+            spotBtn.onClick.AddListener(() =>
+            {
+                if (loop.UpgradeSpotlight() && BoatController.ActiveBoat != null)
+                {
+                    BoatController.ActiveBoat.RefreshSpotlightVisuals();
+                }
+                Refresh();
+            });
+            spawnedShopRows.Add(spotBtn.gameObject);
         }
 
         // Rods section
@@ -253,6 +273,7 @@ public class DeadweightInventoryUI : MonoBehaviour
                 tier.purchased,
                 tier.price,
                 isEquipped,
+                BlackwaterUITheme.IconNote,
                 () =>
                 {
                     inv.UpgradeRod(tierIdx);
@@ -263,7 +284,7 @@ public class DeadweightInventoryUI : MonoBehaviour
                 });
         }
 
-        // Guns section
+        // Guns section — uses existing Weapon_02_Icon / pistol.png icon
         for (int i = 0; i < inv.gunTiers.Count; i++)
         {
             int tierIdx = i;
@@ -275,6 +296,7 @@ public class DeadweightInventoryUI : MonoBehaviour
                 tier.purchased,
                 tier.price,
                 isEquipped,
+                BlackwaterUITheme.IconPistol,
                 () =>
                 {
                     inv.UpgradeGun(tierIdx);
@@ -286,7 +308,7 @@ public class DeadweightInventoryUI : MonoBehaviour
         }
     }
 
-    private void CreateGearRow(string label, Color bgColor, bool purchased, int price, bool equipped, UnityEngine.Events.UnityAction upgradeAction, UnityEngine.Events.UnityAction equipAction)
+    private void CreateGearRow(string label, Color bgColor, bool purchased, int price, bool equipped, Sprite iconSprite, UnityEngine.Events.UnityAction upgradeAction, UnityEngine.Events.UnityAction equipAction)
     {
         GameObject row = new GameObject("GearRow");
         row.transform.SetParent(shopListContainer, false);
@@ -294,16 +316,29 @@ public class DeadweightInventoryUI : MonoBehaviour
         rowLayout.preferredHeight = 76f;
         rowLayout.minHeight = 76f;
         Image rowImage = row.AddComponent<Image>();
-        rowImage.color = equipped ? new Color(0.18f, 0.38f, 0.26f, 1f) : bgColor;
+        BlackwaterUITheme.ApplySlicedSprite(rowImage, BlackwaterUITheme.Panel, equipped ? new Color(0.24f, 0.48f, 0.34f, 1f) : bgColor);
 
         HorizontalLayoutGroup rowGroup = row.AddComponent<HorizontalLayoutGroup>();
         rowGroup.padding = new RectOffset(10, 10, 5, 5);
-        rowGroup.spacing = 8f;
+        rowGroup.spacing = 10f;
         rowGroup.childAlignment = TextAnchor.MiddleCenter;
         rowGroup.childControlWidth = true;
         rowGroup.childControlHeight = true;
         rowGroup.childForceExpandWidth = false;
         rowGroup.childForceExpandHeight = true;
+
+        if (iconSprite != null)
+        {
+            GameObject iconObj = new GameObject("ItemIcon");
+            iconObj.transform.SetParent(row.transform, false);
+            LayoutElement iconLe = iconObj.AddComponent<LayoutElement>();
+            iconLe.preferredWidth = 54f;
+            iconLe.minWidth = 54f;
+            Image iconImg = iconObj.AddComponent<Image>();
+            iconImg.sprite = iconSprite;
+            iconImg.preserveAspect = true;
+            iconImg.raycastTarget = false;
+        }
 
         GameObject labelObject = new GameObject("GearDescription");
         labelObject.transform.SetParent(row.transform, false);
@@ -335,9 +370,9 @@ public class DeadweightInventoryUI : MonoBehaviour
         layout.minWidth = 118f;
 
         Image image = buttonObject.AddComponent<Image>();
-        image.color = color;
         Button button = buttonObject.AddComponent<Button>();
         button.targetGraphic = image;
+        BlackwaterUITheme.ApplyButtonSprites(button, image, color);
         UIButtonHoverFX hover = buttonObject.AddComponent<UIButtonHoverFX>();
         hover.targetImage = image;
         hover.baseColor = color;
@@ -391,7 +426,7 @@ public class DeadweightInventoryUI : MonoBehaviour
         DeadweightInventory.Instance?.SellAll();
     }
 
-    private Button CreateListButton(Transform parent, string label, Color bgColor, float height)
+    private Button CreateListButton(Transform parent, string label, Color bgColor, float height, Sprite iconSprite = null)
     {
         GameObject obj = new GameObject("ListItemBtn");
         obj.transform.SetParent(parent, false);
@@ -400,18 +435,37 @@ public class DeadweightInventoryUI : MonoBehaviour
         le.minHeight = height;
 
         Image img = obj.AddComponent<Image>();
-        img.color = bgColor;
-
         Button btn = obj.AddComponent<Button>();
+        btn.targetGraphic = img;
+        BlackwaterUITheme.ApplyButtonSprites(btn, img, bgColor);
         UIButtonHoverFX fx = obj.AddComponent<UIButtonHoverFX>();
+        fx.targetImage = img;
         fx.baseColor = bgColor;
+
+        float leftOffset = 12f;
+        if (iconSprite != null)
+        {
+            GameObject iconObj = new GameObject("Icon");
+            iconObj.transform.SetParent(obj.transform, false);
+            RectTransform iconRt = iconObj.AddComponent<RectTransform>();
+            iconRt.anchorMin = new Vector2(0f, 0.5f);
+            iconRt.anchorMax = new Vector2(0f, 0.5f);
+            iconRt.pivot = new Vector2(0f, 0.5f);
+            iconRt.anchoredPosition = new Vector2(10f, 0f);
+            iconRt.sizeDelta = new Vector2(height - 16f, height - 16f);
+            Image iconImg = iconObj.AddComponent<Image>();
+            iconImg.sprite = iconSprite;
+            iconImg.preserveAspect = true;
+            iconImg.raycastTarget = false;
+            leftOffset = height + 4f;
+        }
 
         GameObject txtObj = new GameObject("Label");
         txtObj.transform.SetParent(obj.transform, false);
         RectTransform rt = txtObj.AddComponent<RectTransform>();
         rt.anchorMin = Vector2.zero;
         rt.anchorMax = Vector2.one;
-        rt.offsetMin = new Vector2(12f, 4f);
+        rt.offsetMin = new Vector2(leftOffset, 4f);
         rt.offsetMax = new Vector2(-12f, -4f);
 
         TextMeshProUGUI tmp = txtObj.AddComponent<TextMeshProUGUI>();

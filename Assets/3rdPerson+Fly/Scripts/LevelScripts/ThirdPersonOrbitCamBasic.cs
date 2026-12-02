@@ -1,4 +1,5 @@
-﻿using UnityEngine;
+using UnityEngine;
+using UnityEngine.EventSystems;
 
 // This class corresponds to the 3rd person camera features.
 public class ThirdPersonOrbitCamBasic : MonoBehaviour
@@ -81,10 +82,14 @@ public class ThirdPersonOrbitCamBasic : MonoBehaviour
 			}
 		}
 
-		if (Input.GetMouseButtonDown(0) && Cursor.lockState != CursorLockMode.Locked)
+		if (Input.GetMouseButtonDown(0) && Cursor.lockState != CursorLockMode.Locked && Time.timeScale > 0f)
 		{
-			Cursor.lockState = CursorLockMode.Locked;
-			Cursor.visible = false;
+			bool overUI = EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
+			if (!overUI)
+			{
+				Cursor.lockState = CursorLockMode.Locked;
+				Cursor.visible = false;
+			}
 		}
 
 		// Only rotate camera while the cursor is locked

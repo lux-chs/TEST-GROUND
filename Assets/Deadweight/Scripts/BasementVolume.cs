@@ -8,8 +8,12 @@ using UnityEngine;
 [RequireComponent(typeof(Collider))]
 public class BasementVolume : MonoBehaviour
 {
+    public Transform safeSpawnPoint;
+    public float minSafeY = -20f;
+
     private readonly List<Collider> ignoredGrounds = new List<Collider>();
     private Collider playerCollider;
+    private Transform trackedPlayer;
     private int insideCount;
 
     void Reset()
@@ -18,11 +22,53 @@ public class BasementVolume : MonoBehaviour
         if (col != null) col.isTrigger = true;
     }
 
+    public void ForceIgnoreGroundForPlayer(Transform playerRoot)
+    {
+        if (playerRoot == null) return;
+        trackedPlayer = playerRoot;
+        if (playerCollider == null)
+        {
+            playerCollider = playerRoot.GetComponent<Collider>();
+        }
+        if (playerCollider != null)
+        {
+            SetGroundCollisionIgnored(true);
+        }
+    }
+
+    void FixedUpdate()
+    {
+        if (safeSpawnPoint == null) return;
+
+        if (trackedPlayer == null)
+        {
+            BasicBehaviour bb = FindAnyObjectByType<BasicBehaviour>();
+            if (bb != null) trackedPlayer = bb.transform;
+        }
+
+        if (trackedPlayer != null && trackedPlayer.position.y < minSafeY)
+        {
+            Rigidbody rb = trackedPlayer.GetComponent<Rigidbody>();
+            if (rb != null)
+            {
+#if UNITY_6000_0_OR_NEWER
+                rb.linearVelocity = Vector3.zero;
+#else
+                rb.velocity = Vector3.zero;
+#endif
+                rb.angularVelocity = Vector3.zero;
+                rb.position = safeSpawnPoint.position;
+            }
+            trackedPlayer.position = safeSpawnPoint.position;
+        }
+    }
+
     void OnTriggerEnter(Collider other)
     {
         BasicBehaviour player = other.GetComponentInParent<BasicBehaviour>();
         if (player == null) return;
 
+        trackedPlayer = player.transform;
         if (playerCollider == null)
         {
             playerCollider = player.GetComponent<Collider>();

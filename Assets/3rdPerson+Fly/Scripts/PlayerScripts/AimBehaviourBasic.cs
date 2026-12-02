@@ -1,4 +1,4 @@
-﻿using UnityEngine;
+using UnityEngine;
 using System.Collections;
 
 // AimBehaviour inherits from GenericBehaviour. This class corresponds to aim and strafe behaviour.
@@ -29,20 +29,39 @@ public class AimBehaviourBasic : GenericBehaviour
 
     private int aimBool;                                                  // Animator parameter hash for Aim.
     private bool aim;                                                     // State boolean for aim.
+    public bool IsAiming => aim;
     private Coroutine activeAimCoroutine;
+    private HotbarManager hotbarManager;
 
     // Start is always called after any Awake functions.
     void Start()
     {
         // Set up the references.
         aimBool = Animator.StringToHash("Aim");
+        hotbarManager = FindAnyObjectByType<HotbarManager>();
     }
 
     // Update is used to set features regardless of the active behaviour.
     void Update()
     {
-        // Check input via legacy axis or direct right mouse button (mouse 1)
-        bool wantsAim = (Input.GetAxisRaw(aimButton) != 0) || Input.GetMouseButton(1);
+        // Aiming is reserved for the rifle; other held items must not enter ADS.
+        bool hasRifle = hotbarManager != null && hotbarManager.HasItemTypeEquipped(ItemType.Rifle);
+        bool hasFishingRod = hotbarManager != null && hotbarManager.HasItemTypeEquipped(ItemType.FishingRod);
+        if (hasFishingRod)
+        {
+            if (aim || activeAimCoroutine != null)
+            {
+                DisableAimImmediately();
+            }
+            else
+            {
+                canSprint = true;
+            }
+            behaviourManager.GetAnim.SetBool(aimBool, false);
+            return;
+        }
+
+        bool wantsAim = hasRifle && ((Input.GetAxisRaw(aimButton) != 0) || Input.GetMouseButton(1));
 
         // Activate aim
         if (wantsAim && !aim)
@@ -69,6 +88,26 @@ public class AimBehaviourBasic : GenericBehaviour
 
         // Set aim boolean on the Animator Controller.
         behaviourManager.GetAnim.SetBool(aimBool, aim);
+    }
+
+    private void DisableAimImmediately()
+    {
+        if (activeAimCoroutine != null)
+        {
+            StopCoroutine(activeAimCoroutine);
+            activeAimCoroutine = null;
+        }
+
+        aim = false;
+        canSprint = true;
+
+        if (behaviourManager.GetCamScript != null)
+        {
+            behaviourManager.GetCamScript.ResetTargetOffsets();
+            behaviourManager.GetCamScript.ResetMaxVerticalAngle();
+        }
+
+        behaviourManager.RevokeOverridingBehaviour(this);
     }
 
     // Co-routine to start aiming mode cleanly without duplicate firing.

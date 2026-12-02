@@ -69,6 +69,12 @@ public class BlackwaterLoopManager : MonoBehaviour
         {
             BeginPhase2Voyage(fromJumpscare: false);
         }
+
+        // Sleep / advance to next day from Phase 3 Harbor Night with [N]
+        if (currentPhase == DayPhase.Phase3_Harbor && Input.GetKeyDown(KeyCode.N))
+        {
+            AdvanceToNextDay();
+        }
     }
 
     public void DrainSanity(float amount)
@@ -101,6 +107,7 @@ public class BlackwaterLoopManager : MonoBehaviour
         sanityPills--;
         pillsUsedTotal++;
         RestoreSanity(pillRestoreAmount);
+        DeadweightHUD.Instance?.UpdateSanityPills(sanityPills);
         DeadweightHUD.Instance?.ShowNotification($"Took a Sanity Pill (+{Mathf.RoundToInt(pillRestoreAmount)}% Sanity). Pills left: {sanityPills}", 2.5f);
         return true;
     }
@@ -116,6 +123,7 @@ public class BlackwaterLoopManager : MonoBehaviour
         }
         inv.money -= price;
         sanityPills++;
+        DeadweightHUD.Instance?.UpdateSanityPills(sanityPills);
         DeadweightHUD.Instance?.UpdateBagSummary(inv.CaughtItems.Count, inv.money);
         DeadweightHUD.Instance?.ShowNotification($"Bought Sanity Pill (${price}). Press [H] to use.", 2.4f);
         OnStateChanged?.Invoke();
@@ -246,9 +254,12 @@ public class BlackwaterLoopManager : MonoBehaviour
         currentPhase = DayPhase.Phase1_Fishing;
         jumpscaredToday = false;
         blessingUsedToday = false;
+        BoatController.ActiveBoat?.ResetDailyObjectiveState();
         UpdateSanityVisuals();
+        DeadweightHUD.Instance?.UpdateDay(currentDay);
+        DeadweightHUD.Instance?.UpdateSanityPills(sanityPills);
         DeadweightHUD.Instance?.ShowDayBanner(currentDay);
-        DeadweightHUD.Instance?.SetObjective($"Day {currentDay}/{totalDays} (Fishing): Cast your line. Press [V] to sail back.");
+        DeadweightHUD.Instance?.SetObjective($"Day {currentDay}/{totalDays} (Fishing): Board boat [E], sail to Deep Water, stop & fish [LMB].");
         OnStateChanged?.Invoke();
     }
 

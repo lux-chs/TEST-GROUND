@@ -161,7 +161,7 @@ public class DeadweightInventory : MonoBehaviour
 
     private static bool CanSellAtFishmonger()
     {
-        return FishmongerNPC.IsPlayerNearSeller
+        return (FishmongerNPC.IsPlayerNearSeller || HarborNPC.IsPlayerNearShopNpc)
                && DeadweightInventoryUI.Instance != null
                && DeadweightInventoryUI.Instance.IsOpen;
     }

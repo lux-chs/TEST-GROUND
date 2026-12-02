@@ -1,10 +1,5 @@
 fileFormatVersion: 2
 guid: 9c3cddd6060b7cc4eadfb9cefcf6e7db
-PrefabImporter:
-  externalObjects: {}
-  userData: 
-  assetBundleName: 
-  assetBundleVariant: 
 AssetOrigin:
   serializedVersion: 1
   productId: 245929
@@ -12,3 +7,8 @@ AssetOrigin:
   packageVersion: 1.0
   assetPath: Assets/LowPolyWeapons_LITE/Prefabs/BulletLite_02.prefab
   uploadId: 560060
+PrefabImporter:
+  externalObjects: {}
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 

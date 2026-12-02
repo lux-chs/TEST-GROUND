@@ -32,6 +32,20 @@ public class CutsceneDialogueManager : MonoBehaviour
     private int lineIndex;
     private bool isPlayingCutscene;
 
+    [Header("Cutscene Camera")]
+    public float cameraTransitionSpeed = 4.5f;
+    public float cutsceneFov = 46f;
+
+    private Camera mainCam;
+    private ThirdPersonOrbitCamBasic orbitCam;
+    private Transform playerTransform;
+    private Vector3 savedCamPos;
+    private Quaternion savedCamRot;
+    private float savedCamFov;
+    private Vector3 targetCamPos;
+    private Quaternion targetCamRot;
+    private float cutsceneTimer;
+
     public bool IsPlayingCutscene => isPlayingCutscene;
 
     void Awake()
@@ -48,6 +62,9 @@ public class CutsceneDialogueManager : MonoBehaviour
     {
         if (!isPlayingCutscene) return;
 
+        cutsceneTimer += Time.unscaledDeltaTime;
+        UpdateCutsceneCamera();
+
         if (Input.GetKeyDown(KeyCode.Space) || Input.GetKeyDown(KeyCode.E) || Input.GetKeyDown(KeyCode.Return) || Input.GetMouseButtonDown(0))
         {
             AdvanceLine();
@@ -59,7 +76,10 @@ public class CutsceneDialogueManager : MonoBehaviour
         if (isPlayingCutscene) return;
         activeBoss = boss;
         lineIndex = 0;
+        cutsceneTimer = 0f;
         isPlayingCutscene = true;
+
+        SetupCutsceneCamera();
 
         Time.timeScale = 0f;
         Cursor.lockState = CursorLockMode.None;
@@ -87,6 +107,7 @@ public class CutsceneDialogueManager : MonoBehaviour
     {
         if (lineIndex < 0 || lineIndex >= truthDialogueLines.Count) return;
         DialogueLine current = truthDialogueLines[lineIndex];
+        ComputeCutsceneShot(current.speaker);
         DeadweightHUD.Instance?.ShowDialogue(current.speaker, current.line, lineIndex + 1, truthDialogueLines.Count);
     }
 
@@ -94,6 +115,7 @@ public class CutsceneDialogueManager : MonoBehaviour
     {
         isPlayingCutscene = false;
         DeadweightHUD.Instance?.HideDialogue();
+        RestoreCutsceneCamera();
 
         Time.timeScale = 1f;
         Cursor.lockState = CursorLockMode.Locked;
@@ -109,5 +131,82 @@ public class CutsceneDialogueManager : MonoBehaviour
         }
 
         activeBoss = null;
+    }
+
+    private void SetupCutsceneCamera()
+    {
+        mainCam = Camera.main;
+        if (mainCam == null) return;
+
+        savedCamPos = mainCam.transform.position;
+        savedCamRot = mainCam.transform.rotation;
+        savedCamFov = mainCam.fieldOfView;
+
+        orbitCam = mainCam.GetComponent<ThirdPersonOrbitCamBasic>();
+        if (orbitCam != null) orbitCam.enabled = false;
+
+        GameObject playerObj = GameObject.FindGameObjectWithTag("Player");
+        playerTransform = playerObj != null ? playerObj.transform : null;
+    }
+
+    private void ComputeCutsceneShot(string speaker)
+    {
+        if (mainCam == null) return;
+
+        Transform bossTr = activeBoss != null ? activeBoss.transform : null;
+        if (bossTr == null && playerTransform == null)
+        {
+            targetCamPos = savedCamPos;
+            targetCamRot = savedCamRot;
+            return;
+        }
+
+        Vector3 bossPos = bossTr != null ? bossTr.position + Vector3.up * 1.45f : playerTransform.position + playerTransform.forward * 4f + Vector3.up * 1.45f;
+        Vector3 playerPos = playerTransform != null ? playerTransform.position + Vector3.up * 1.45f : bossPos - Vector3.forward * 4f;
+        Vector3 toBoss = (bossPos - playerPos);
+        Vector3 dir = toBoss.sqrMagnitude > 0.01f ? toBoss.normalized : Vector3.forward;
+        Vector3 right = Vector3.Cross(Vector3.up, dir).normalized;
+
+        if (speaker != null && speaker.IndexOf("Wife", StringComparison.OrdinalIgnoreCase) >= 0)
+        {
+            // Medium close-up on His Wife from over the Fisherman's shoulder
+            targetCamPos = bossPos - dir * 2.6f + right * 0.65f + Vector3.up * 0.15f;
+            targetCamRot = Quaternion.LookRotation((bossPos - targetCamPos).normalized, Vector3.up);
+        }
+        else if (speaker != null && speaker.IndexOf("Fisherman", StringComparison.OrdinalIgnoreCase) >= 0)
+        {
+            // Reverse angle on the Fisherman
+            targetCamPos = playerPos + dir * 2.4f - right * 0.65f + Vector3.up * 0.2f;
+            targetCamRot = Quaternion.LookRotation((playerPos - targetCamPos).normalized, Vector3.up);
+        }
+        else
+        {
+            // Wide two-shot
+            Vector3 mid = (bossPos + playerPos) * 0.5f;
+            targetCamPos = mid + right * 3.8f + Vector3.up * 0.6f;
+            targetCamRot = Quaternion.LookRotation((mid - targetCamPos).normalized, Vector3.up);
+        }
+    }
+
+    private void UpdateCutsceneCamera()
+    {
+        if (mainCam == null) return;
+
+        float dt = Time.unscaledDeltaTime;
+        Vector3 subtleDrift = mainCam.transform.right * (Mathf.Sin(cutsceneTimer * 0.45f) * 0.08f);
+        mainCam.transform.position = Vector3.Lerp(mainCam.transform.position, targetCamPos + subtleDrift, dt * cameraTransitionSpeed);
+        mainCam.transform.rotation = Quaternion.Slerp(mainCam.transform.rotation, targetCamRot, dt * cameraTransitionSpeed);
+        mainCam.fieldOfView = Mathf.Lerp(mainCam.fieldOfView, cutsceneFov, dt * cameraTransitionSpeed);
+    }
+
+    private void RestoreCutsceneCamera()
+    {
+        if (mainCam != null)
+        {
+            mainCam.transform.position = savedCamPos;
+            mainCam.transform.rotation = savedCamRot;
+            mainCam.fieldOfView = savedCamFov;
+        }
+        if (orbitCam != null) orbitCam.enabled = true;
     }
 }

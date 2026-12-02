@@ -62,6 +62,7 @@ public static class DeadweightUIBuilder
         {
             if (player.GetComponent<RifleShooter>() == null) player.gameObject.AddComponent<RifleShooter>();
             if (player.GetComponent<PlayerHealth>() == null) player.gameObject.AddComponent<PlayerHealth>();
+            if (player.GetComponent<FishingController>() == null) player.gameObject.AddComponent<FishingController>();
         }
 
         GameObject managersRoot = GameObject.Find("Deadweight_Managers");
@@ -156,10 +157,43 @@ public static class DeadweightUIBuilder
         vigImg.raycastTarget = false;
         hud.vignetteOverlay = vigImg;
 
-        hud.dayText = CreateLabel(canvasObj.transform, "DayText", "DAY 1", new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(190f, -32f), 26, TextAlignmentOptions.Left);
-        hud.healthText = CreateLabel(canvasObj.transform, "HealthText", "HP 100/100", new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(190f, -66f), 22, TextAlignmentOptions.Left);
-        hud.insanityText = CreateLabel(canvasObj.transform, "InsanityText", "INSANITY 0%", new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(190f, -98f), 22, TextAlignmentOptions.Left);
-        hud.objectiveText = CreateLabel(canvasObj.transform, "ObjectiveText", "Day 1: Fish at the dock", new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -40f), 24, TextAlignmentOptions.Center, 960f);
+        // PSX Horror Status Panel (top-left) with Health Bar, Sanity/Insanity Bar & Sanity Pills Icon
+        GameObject statusPanel = CreatePanel(canvasObj.transform, "StatusPanel", new Vector2(0f, 1f), new Vector2(0f, 1f), new Color(0.85f, 0.88f, 0.90f, 0.92f));
+        RectTransform statusRt = statusPanel.GetComponent<RectTransform>();
+        statusRt.pivot = new Vector2(0f, 1f);
+        statusRt.anchoredPosition = new Vector2(18f, -14f);
+        statusRt.sizeDelta = new Vector2(360f, 152f);
+        Image statusBg = statusPanel.GetComponent<Image>();
+        BlackwaterUITheme.ApplySlicedSprite(statusBg, BlackwaterUITheme.Panel, new Color(0.75f, 0.80f, 0.82f, 0.92f));
+        statusBg.raycastTarget = false;
+
+        hud.dayText = CreateLabel(canvasObj.transform, "DayText", "DAY 1", new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(190f, -32f), 24, TextAlignmentOptions.Left);
+        hud.healthText = CreateLabel(canvasObj.transform, "HealthText", "HP 100/100", new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(190f, -66f), 20, TextAlignmentOptions.Left);
+        hud.insanityText = CreateLabel(canvasObj.transform, "InsanityText", "INSANITY 0%", new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(190f, -98f), 20, TextAlignmentOptions.Left);
+
+        // Sanity Pills HUD badge using existing salve_tin.png icon
+        GameObject pillBadge = new GameObject("SanityPillsBadge");
+        pillBadge.transform.SetParent(statusPanel.transform, false);
+        RectTransform pillRt = pillBadge.AddComponent<RectTransform>();
+        pillRt.anchorMin = new Vector2(0f, 0f);
+        pillRt.anchorMax = new Vector2(0f, 0f);
+        pillRt.pivot = new Vector2(0f, 0f);
+        pillRt.anchoredPosition = new Vector2(14f, 10f);
+        pillRt.sizeDelta = new Vector2(32f, 32f);
+        Image pillIcon = pillBadge.AddComponent<Image>();
+        pillIcon.sprite = BlackwaterUITheme.IconSanityPill;
+        pillIcon.preserveAspect = true;
+        pillIcon.raycastTarget = false;
+        pillIcon.enabled = pillIcon.sprite != null;
+
+        int initialPills = BlackwaterLoopManager.Instance != null ? BlackwaterLoopManager.Instance.sanityPills : 1;
+        hud.sanityPillsText = CreateLabel(statusPanel.transform, "SanityPillsText", $"PILLS: {initialPills} [H]", new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(165f, 26f), 18, TextAlignmentOptions.Left, 220f, new Color(0.76f, 0.94f, 0.82f));
+
+        // PSX Status Bars inside StatusPanel
+        hud.healthSlider = CreateStatusBar(statusPanel.transform, "HealthBar", new Vector2(215f, -54f), new Vector2(130f, 14f), BlackwaterUITheme.BarSteady, new Color(0.32f, 0.78f, 0.44f, 1f), out hud.healthFillImage);
+        hud.insanitySlider = CreateStatusBar(statusPanel.transform, "InsanityBar", new Vector2(215f, -86f), new Vector2(130f, 14f), BlackwaterUITheme.BarPoison, new Color(0.68f, 0.25f, 0.78f, 1f), out _);
+
+        hud.objectiveText = CreateLabel(canvasObj.transform, "ObjectiveText", "Day 1: Board your boat at the pier & sail to Deep Water", new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -40f), 24, TextAlignmentOptions.Center, 960f);
 
         // Boss Health Bar
         GameObject bossRoot = new GameObject("BossHealthBar");
@@ -170,7 +204,7 @@ public static class DeadweightUIBuilder
         bossRt.anchoredPosition = new Vector2(0f, -95f);
         bossRt.sizeDelta = new Vector2(540f, 22f);
         Image bossBg = bossRoot.AddComponent<Image>();
-        bossBg.color = new Color(0.08f, 0.08f, 0.08f, 0.85f);
+        BlackwaterUITheme.ApplySlicedSprite(bossBg, BlackwaterUITheme.ProgressBg, new Color(0.85f, 0.85f, 0.85f, 0.95f));
         bossBg.raycastTarget = false;
         Slider bossSlider = bossRoot.AddComponent<Slider>();
         bossSlider.interactable = false;
@@ -182,7 +216,7 @@ public static class DeadweightUIBuilder
         bossFillRt.offsetMin = Vector2.zero;
         bossFillRt.offsetMax = Vector2.zero;
         Image bossFillImg = bossFill.AddComponent<Image>();
-        bossFillImg.color = new Color(0.75f, 0.1f, 0.15f, 1f);
+        BlackwaterUITheme.ApplySlicedSprite(bossFillImg, BlackwaterUITheme.ProgressFill, new Color(0.82f, 0.16f, 0.20f, 1f));
         bossFillImg.raycastTarget = false;
         bossSlider.fillRect = bossFillRt;
         hud.bossHealthRoot = bossRoot;
@@ -214,7 +248,7 @@ public static class DeadweightUIBuilder
         progRt.anchoredPosition = new Vector2(0f, 165f);
         progRt.sizeDelta = new Vector2(300f, 20f);
         Image progBg = progRoot.AddComponent<Image>();
-        progBg.color = new Color(0.1f, 0.1f, 0.1f, 0.8f);
+        BlackwaterUITheme.ApplySlicedSprite(progBg, BlackwaterUITheme.ProgressBg, new Color(0.85f, 0.85f, 0.85f, 0.92f));
         progBg.raycastTarget = false;
         Slider progSlider = progRoot.AddComponent<Slider>();
         progSlider.interactable = false;
@@ -228,14 +262,27 @@ public static class DeadweightUIBuilder
         fillRt.offsetMin = Vector2.zero;
         fillRt.offsetMax = Vector2.zero;
         Image fillImg = fillArea.AddComponent<Image>();
-        fillImg.color = new Color(0.75f, 0.15f, 0.15f, 0.95f);
+        BlackwaterUITheme.ApplySlicedSprite(fillImg, BlackwaterUITheme.ProgressFill, new Color(0.85f, 0.25f, 0.20f, 0.95f));
         fillImg.raycastTarget = false;
         progSlider.fillRect = fillRt;
         hud.fishingProgressRoot = progRoot;
         hud.fishingProgressSlider = progSlider;
+        hud.fishingProgressLabel = CreateLabel(
+            progRoot.transform,
+            "FishingProgressLabel",
+            "LINE TENSION — RELEASE TO EASE",
+            new Vector2(0.5f, 0.5f),
+            new Vector2(0.5f, 0.5f),
+            Vector2.zero,
+            12,
+            TextAlignmentOptions.Center,
+            300f,
+            Color.white,
+            20f);
 
-        // Cutscene Dialogue Panel
-        GameObject dlgPanel = CreatePanel(canvasObj.transform, "CutsceneDialoguePanel", new Vector2(0.1f, 0.04f), new Vector2(0.9f, 0.30f), new Color(0.04f, 0.04f, 0.06f, 0.94f));
+        // Cutscene Dialogue Panel (uses PSX Horror UI dialogue sprite)
+        GameObject dlgPanel = CreatePanel(canvasObj.transform, "CutsceneDialoguePanel", new Vector2(0.1f, 0.04f), new Vector2(0.9f, 0.30f), new Color(0.82f, 0.85f, 0.88f, 0.96f));
+        BlackwaterUITheme.ApplySlicedSprite(dlgPanel.GetComponent<Image>(), BlackwaterUITheme.Dialogue, new Color(0.76f, 0.80f, 0.84f, 0.96f));
         hud.dialogueRoot = dlgPanel;
         hud.dialogueSpeakerText = CreateLabel(dlgPanel.transform, "Speaker", "His Wife", new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(220f, -32f), 26, TextAlignmentOptions.Left, 400f);
         hud.dialogueBodyText = CreateLabel(dlgPanel.transform, "DialogueBody", "", new Vector2(0.5f, 0.55f), new Vector2(0.5f, 0.55f), Vector2.zero, 24, TextAlignmentOptions.Center, 1300f);
@@ -289,7 +336,98 @@ public static class DeadweightUIBuilder
         BuildPlayerInventoryUI(canvasObj);
         BuildInventoryAndShopUI(canvasObj);
         BuildBlackwaterIntroUI(canvasObj);
+        ApplyPsxThemeToExistingHotbar();
         return hud;
+    }
+
+    private static Slider CreateStatusBar(Transform parent, string name, Vector2 anchoredPos, Vector2 size, Sprite fillSprite, Color fallbackFillColor, out Image fillImage)
+    {
+        GameObject root = new GameObject(name);
+        root.transform.SetParent(parent, false);
+        RectTransform rt = root.AddComponent<RectTransform>();
+        rt.anchorMin = new Vector2(0f, 1f);
+        rt.anchorMax = new Vector2(0f, 1f);
+        rt.pivot = new Vector2(0f, 0.5f);
+        rt.anchoredPosition = anchoredPos;
+        rt.sizeDelta = size;
+
+        Image bg = root.AddComponent<Image>();
+        BlackwaterUITheme.ApplySlicedSprite(bg, BlackwaterUITheme.ProgressBg, new Color(0.8f, 0.8f, 0.8f, 0.9f));
+        bg.raycastTarget = false;
+
+        Slider slider = root.AddComponent<Slider>();
+        slider.interactable = false;
+        slider.minValue = 0f;
+        slider.maxValue = 100f;
+        slider.value = 100f;
+
+        GameObject fillObj = new GameObject("Fill");
+        fillObj.transform.SetParent(root.transform, false);
+        RectTransform fillRt = fillObj.AddComponent<RectTransform>();
+        fillRt.anchorMin = Vector2.zero;
+        fillRt.anchorMax = Vector2.one;
+        fillRt.offsetMin = new Vector2(2f, 2f);
+        fillRt.offsetMax = new Vector2(-2f, -2f);
+
+        fillImage = fillObj.AddComponent<Image>();
+        if (fillSprite != null)
+        {
+            fillImage.sprite = fillSprite;
+            fillImage.type = Image.Type.Simple;
+            fillImage.color = Color.white;
+        }
+        else
+        {
+            fillImage.color = fallbackFillColor;
+        }
+        fillImage.raycastTarget = false;
+        slider.fillRect = fillRt;
+        return slider;
+    }
+
+    private static void ApplyPsxThemeToExistingHotbar()
+    {
+        HotbarManager hotbar = Object.FindAnyObjectByType<HotbarManager>();
+        if (hotbar == null) return;
+
+        if (hotbar.slotRects != null)
+        {
+            foreach (RectTransform slotRt in hotbar.slotRects)
+            {
+                if (slotRt == null) continue;
+                Image slotBg = slotRt.GetComponent<Image>();
+                if (slotBg != null && BlackwaterUITheme.Slot != null)
+                {
+                    BlackwaterUITheme.ApplySlicedSprite(slotBg, BlackwaterUITheme.Slot, new Color(0.85f, 0.88f, 0.90f, 0.92f));
+                }
+            }
+        }
+
+        if (hotbar.selectionIndicator != null)
+        {
+            Image selImg = hotbar.selectionIndicator.GetComponent<Image>();
+            if (selImg != null && BlackwaterUITheme.SlotSelected != null)
+            {
+                BlackwaterUITheme.ApplySlicedSprite(selImg, BlackwaterUITheme.SlotSelected, Color.white);
+            }
+        }
+
+        // Wire existing icons for starting Rod / Rifle if missing
+        if (hotbar.startingItems != null)
+        {
+            foreach (ItemData item in hotbar.startingItems)
+            {
+                if (item == null || item.icon != null) continue;
+                if (item.itemType == ItemType.Rifle && BlackwaterUITheme.IconPistol != null)
+                {
+                    item.icon = BlackwaterUITheme.IconPistol;
+                }
+                else if (item.itemType == ItemType.FishingRod && BlackwaterUITheme.IconNote != null)
+                {
+                    item.icon = BlackwaterUITheme.IconNote;
+                }
+            }
+        }
     }
 
     private static void BuildBlackwaterIntroUI(GameObject canvasObj)
@@ -410,6 +548,8 @@ public static class DeadweightUIBuilder
 
     public static void EnsureWorldPlaceholders()
     {
+        EnsureExpandedPlaneAndSea();
+
         GameObject oldPlaceholder = GameObject.Find("Cabin_House_Placeholder");
         if (oldPlaceholder != null)
         {
@@ -417,23 +557,24 @@ public static class DeadweightUIBuilder
         }
 
         GameObject existingHouse = GameObject.Find("Cabin_House");
-        bool hasWindows = existingHouse != null && existingHouse.transform.Find("Wall_North_Window0") != null;
-        if (existingHouse != null && (existingHouse.GetComponentInChildren<BasementVolume>(true) == null || !hasWindows))
+        if (existingHouse != null && !CabinHouseBuilder.IsUsingRealAssets(existingHouse))
         {
             Object.DestroyImmediate(existingHouse);
             existingHouse = null;
         }
 
-        if (existingHouse == null && Object.FindAnyObjectByType<SleepBedZone>() == null)
+        if (existingHouse == null)
         {
-            // Position cabin at a useful spot in front-left of default origin
+            // Position FurnishedCabin + 3D Basement at a useful spot in front-left of default origin
             CabinHouseBuilder.BuildOrRebuildHouse(new Vector3(-14f, 0f, -4f), removeLegacyRootWalls: false);
         }
-
-        if (Object.FindAnyObjectByType<FishmongerNPC>() == null)
+        else
         {
-            CreateFishmongerPlaceholder(new Vector3(5f, 0f, 4f));
+            CabinHouseBuilder.AlignPlayerCapsuleToFeet();
         }
+
+        EnsureBlackwaterNpcs();
+        EnsurePlayableBoat();
 
         // Remove duplicate floor weapons if player already starts with a weapon in HotbarManager
         BasicBehaviour player = Object.FindAnyObjectByType<BasicBehaviour>();
@@ -448,40 +589,243 @@ public static class DeadweightUIBuilder
         }
     }
 
-    private static void CreateFishmongerPlaceholder(Vector3 pos)
+    public static void EnsureExpandedPlaneAndSea()
     {
-        GameObject npc = new GameObject("Fishmonger_NPC_Placeholder");
-        npc.transform.position = pos;
+        const float shorelineZ = 7.5f;
 
-        GameObject body = GameObject.CreatePrimitive(PrimitiveType.Capsule);
-        body.name = "Body";
-        body.transform.SetParent(npc.transform, false);
-        body.transform.localPosition = new Vector3(0f, 1.0f, 0f);
-        body.transform.localScale = new Vector3(0.7f, 1.0f, 0.7f);
-        Renderer br = body.GetComponent<Renderer>();
-        if (br != null) br.material.color = new Color(0.22f, 0.38f, 0.45f);
+        // 1. LAND: Keep the base Plane strictly on the shore side (z <= 7.5) so it NEVER covers the water!
+        GameObject basePlane = GameObject.Find("Plane");
+        if (basePlane != null)
+        {
+            basePlane.transform.position = new Vector3(0f, 0f, shorelineZ - 50f); // z = -92.5 .. +7.5
+            basePlane.transform.localScale = new Vector3(24f, 1f, 10f);           // 240m wide x 100m shore
+            Renderer landRenderer = basePlane.GetComponent<Renderer>();
+            if (landRenderer != null)
+            {
+                landRenderer.sharedMaterial = CreateUrpLitMaterial(
+                    "HarborLand_Mat",
+                    new Color(0.24f, 0.26f, 0.20f, 1f),
+                    smoothness: 0.12f);
+            }
+        }
 
-        GameObject head = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-        head.name = "Head";
-        head.transform.SetParent(npc.transform, false);
-        head.transform.localPosition = new Vector3(0f, 2.15f, 0f);
-        head.transform.localScale = Vector3.one * 0.45f;
-        Renderer hr = head.GetComponent<Renderer>();
-        if (hr != null) hr.material.color = new Color(0.82f, 0.70f, 0.60f);
+        // 2. SHORELINE SEAWALL & FOAM EDGE: Clear visual boundary between Land and Water
+        if (GameObject.Find("Harbor_Seawall") == null)
+        {
+            GameObject seawall = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            seawall.name = "Harbor_Seawall";
+            seawall.transform.position = new Vector3(0f, 0.02f, shorelineZ);
+            seawall.transform.localScale = new Vector3(240f, 0.48f, 0.9f);
+            Renderer swr = seawall.GetComponent<Renderer>();
+            if (swr != null)
+            {
+                swr.sharedMaterial = CreateUrpLitMaterial("HarborSeawall_Mat", new Color(0.32f, 0.31f, 0.29f, 1f), smoothness: 0.15f);
+            }
+        }
 
-        GameObject stand = GameObject.CreatePrimitive(PrimitiveType.Cube);
-        stand.name = "FishStall";
-        stand.transform.SetParent(npc.transform, false);
-        stand.transform.localPosition = new Vector3(0f, 0.5f, 0.9f);
-        stand.transform.localScale = new Vector3(1.6f, 1.0f, 0.7f);
-        Renderer sr = stand.GetComponent<Renderer>();
-        if (sr != null) sr.material.color = new Color(0.36f, 0.24f, 0.14f);
+        if (GameObject.Find("Harbor_ShoreFoam") == null)
+        {
+            GameObject foam = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            foam.name = "Harbor_ShoreFoam";
+            foam.transform.position = new Vector3(0f, -0.13f, shorelineZ + 0.65f);
+            foam.transform.localScale = new Vector3(240f, 0.04f, 0.65f);
+            Object.DestroyImmediate(foam.GetComponent<Collider>());
+            Renderer fr = foam.GetComponent<Renderer>();
+            if (fr != null)
+            {
+                fr.sharedMaterial = CreateUrpLitMaterial("HarborShoreFoam_Mat", new Color(0.58f, 0.78f, 0.84f, 1f), smoothness: 0.4f);
+            }
+        }
 
-        BoxCollider trig = npc.AddComponent<BoxCollider>();
-        trig.isTrigger = true;
-        trig.center = new Vector3(0f, 1f, 0.5f);
-        trig.size = new Vector3(3.0f, 2.4f, 3.0f);
-        npc.AddComponent<FishmongerNPC>();
+        // 3. WATER: Deep ocean teal-blue sea extending from the shoreline (z = 7.5) out to z = 227.5
+        GameObject sea = GameObject.Find("Blackwater_SeaPlane");
+        if (sea == null)
+        {
+            sea = GameObject.CreatePrimitive(PrimitiveType.Plane);
+            sea.name = "Blackwater_SeaPlane";
+        }
+        sea.transform.position = new Vector3(0f, -0.15f, shorelineZ + 110f); // z = 7.5 .. 227.5
+        sea.transform.localScale = new Vector3(24f, 1f, 22f);                // 240m x 220m navigable sea
+
+        int waterLayer = LayerMask.NameToLayer("Water");
+        if (waterLayer >= 0) sea.layer = waterLayer;
+
+        Renderer seaRenderer = sea.GetComponent<Renderer>();
+        if (seaRenderer != null)
+        {
+            seaRenderer.sharedMaterial = CreateUrpLitMaterial(
+                "BlackwaterSea_Mat",
+                new Color(0.04f, 0.22f, 0.34f, 1f),
+                smoothness: 0.88f,
+                metallic: 0.08f);
+        }
+
+        // 4. WOODEN PIER / FISHING DOCK jutting out from the seawall over the water
+        EnsureWoodenFishingDock(shorelineZ);
+    }
+
+    private static void EnsureWoodenFishingDock(float shorelineZ)
+    {
+        GameObject dock = GameObject.Find("Dock_FishingZone_Placeholder");
+        if (dock == null)
+        {
+            dock = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            dock.name = "Dock_FishingZone_Placeholder";
+        }
+
+        dock.transform.position = new Vector3(0f, 0.30f, shorelineZ + 3.6f); // extends from z=7.1 to z=15.1 over water
+        dock.transform.localScale = new Vector3(4.2f, 0.36f, 8.0f);
+
+        Renderer dockRenderer = dock.GetComponent<Renderer>();
+        if (dockRenderer != null)
+        {
+            dockRenderer.sharedMaterial = CreateUrpLitMaterial("WoodenPierDeck_Mat", new Color(0.36f, 0.24f, 0.14f, 1f), smoothness: 0.18f);
+        }
+
+        // Ensure FishingZone trigger exists on the dock
+        if (dock.GetComponentInChildren<FishingZone>(true) == null)
+        {
+            GameObject triggerZone = new GameObject("FishingTrigger");
+            triggerZone.transform.SetParent(dock.transform, false);
+            triggerZone.transform.localPosition = new Vector3(0f, 2.2f, 0f);
+            BoxCollider bc = triggerZone.AddComponent<BoxCollider>();
+            bc.isTrigger = true;
+            bc.size = new Vector3(1.25f, 4.5f, 1.25f);
+            triggerZone.AddComponent<FishingZone>();
+        }
+
+        // Add wooden support pilings and mooring bollards so the pier visually stands over the water
+        if (dock.transform.Find("PierPilings") == null)
+        {
+            GameObject pilingsRoot = new GameObject("PierPilings");
+            pilingsRoot.transform.SetParent(dock.transform, false);
+            Material pilingMat = CreateUrpLitMaterial("WoodenPierPiling_Mat", new Color(0.22f, 0.14f, 0.08f, 1f), smoothness: 0.12f);
+            Material ropePostMat = CreateUrpLitMaterial("PierBollard_Mat", new Color(0.28f, 0.22f, 0.16f, 1f), smoothness: 0.20f);
+
+            float[] xOffsets = { -0.46f, 0.46f };
+            float[] zOffsets = { -0.42f, 0.0f, 0.44f };
+            foreach (float x in xOffsets)
+            {
+                foreach (float z in zOffsets)
+                {
+                    GameObject post = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                    post.name = "Piling";
+                    post.transform.SetParent(pilingsRoot.transform, false);
+                    post.transform.localPosition = new Vector3(x, -0.6f, z);
+                    post.transform.localScale = new Vector3(0.08f, 2.2f, 0.04f);
+                    Renderer pr = post.GetComponent<Renderer>();
+                    if (pr != null) pr.sharedMaterial = pilingMat;
+
+                    GameObject bollard = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                    bollard.name = "Bollard";
+                    bollard.transform.SetParent(pilingsRoot.transform, false);
+                    bollard.transform.localPosition = new Vector3(x, 0.95f, z);
+                    bollard.transform.localScale = new Vector3(0.06f, 0.85f, 0.03f);
+                    Renderer br = bollard.GetComponent<Renderer>();
+                    if (br != null) br.sharedMaterial = ropePostMat;
+                }
+            }
+        }
+    }
+
+    private static Material CreateUrpLitMaterial(string name, Color color, float smoothness = 0.2f, float metallic = 0f)
+    {
+        Shader shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+        Material mat = new Material(shader) { name = name };
+        if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", color);
+        if (mat.HasProperty("_Color")) mat.SetColor("_Color", color);
+        if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", smoothness);
+        if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", metallic);
+        return mat;
+    }
+
+    public static void EnsureBlackwaterNpcs()
+    {
+        // Remove legacy generic fishmonger placeholder if it is not one of the 4 distinct HarborNPC prefabs
+        GameObject legacyFishmonger = GameObject.Find("Fishmonger_NPC_Placeholder");
+        if (legacyFishmonger != null && legacyFishmonger.GetComponent<HarborNPC>() == null)
+        {
+            Object.DestroyImmediate(legacyFishmonger);
+        }
+
+        HarborNPC[] existingNpcs = Object.FindObjectsByType<HarborNPC>(FindObjectsInactive.Include);
+        bool hasBarnaby = false;
+        bool hasPete = false;
+        bool hasMara = false;
+        bool hasBoy = false;
+
+        foreach (HarborNPC npc in existingNpcs)
+        {
+            if (npc == null) continue;
+            switch (npc.role)
+            {
+                case HarborNPC.NPCRole.Barnaby_Shopkeeper: hasBarnaby = true; break;
+                case HarborNPC.NPCRole.RustyPete_Gunsmith: hasPete = true; break;
+                case HarborNPC.NPCRole.SisterMara_Lighthouse: hasMara = true; break;
+                case HarborNPC.NPCRole.BoyOnPier: hasBoy = true; break;
+            }
+        }
+
+        if (!hasBarnaby)
+        {
+            BlackwaterNpcFactory.SpawnNpc(HarborNPC.NPCRole.Barnaby_Shopkeeper, new Vector3(5.5f, 0f, 3.5f), Quaternion.Euler(0f, -150f, 0f));
+        }
+        if (!hasPete)
+        {
+            BlackwaterNpcFactory.SpawnNpc(HarborNPC.NPCRole.RustyPete_Gunsmith, new Vector3(-5.8f, 0f, 3.8f), Quaternion.Euler(0f, 145f, 0f));
+        }
+        if (!hasMara)
+        {
+            BlackwaterNpcFactory.SpawnNpc(HarborNPC.NPCRole.SisterMara_Lighthouse, new Vector3(9.5f, 0f, 8.2f), Quaternion.Euler(0f, -110f, 0f));
+        }
+        if (!hasBoy)
+        {
+            BlackwaterNpcFactory.SpawnNpc(HarborNPC.NPCRole.BoyOnPier, new Vector3(-1.5f, 0.5f, 10.2f), Quaternion.Euler(0f, 15f, 0f));
+        }
+    }
+
+    public static void EnsurePlayableBoat()
+    {
+        BoatController existing = Object.FindAnyObjectByType<BoatController>();
+        if (existing != null)
+        {
+            existing.bowAxis = BoatController.BowAxis.NegativeX;
+            existing.waterSurfaceY = -0.10f;
+            if (Mathf.Approximately(existing.defaultHelmSeatLocalPos.x, 0f) && existing.defaultHelmSeatLocalPos.z < -0.5f)
+            {
+                existing.defaultHelmSeatLocalPos = new Vector3(0.95f, 0.45f, 0f);
+            }
+            return;
+        }
+
+        GameObject boat = null;
+        Vector3 dockSidePos = new Vector3(4.2f, -0.10f, 12.8f);
+        // Fisher_Boat.fbx bow points along -X, so Y=90 points the bow straight out toward +Z (deep water)
+        Quaternion outwardRot = Quaternion.Euler(0f, 90f, 0f);
+
+#if UNITY_EDITOR
+        GameObject boatPrefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Deadweight/Prefabs/Boat_Placeholder.prefab")
+                             ?? UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Deadweight/Models/Fisher_Boat.fbx");
+        if (boatPrefab != null)
+        {
+            boat = (GameObject)UnityEditor.PrefabUtility.InstantiatePrefab(boatPrefab);
+            boat.name = "Blackwater_FishingBoat";
+            boat.transform.SetPositionAndRotation(dockSidePos, outwardRot);
+        }
+#endif
+        if (boat == null)
+        {
+            boat = new GameObject("Blackwater_FishingBoat");
+            boat.transform.SetPositionAndRotation(dockSidePos, outwardRot);
+            CreateBox(boat.transform, "Hull", new Vector3(0f, 0.35f, 0f), new Vector3(6.2f, 0.7f, 2.4f), new Color(0.84f, 0.85f, 0.87f));
+            CreateBox(boat.transform, "Deck", new Vector3(0f, 0.72f, 0f), new Vector3(5.6f, 0.1f, 2.1f), new Color(0.76f, 0.78f, 0.80f));
+            CreateBox(boat.transform, "Cabin", new Vector3(-1.1f, 1.35f, 0f), new Vector3(1.7f, 1.1f, 1.5f), new Color(0.24f, 0.29f, 0.33f));
+        }
+
+        BoatController ctrl = boat.GetComponent<BoatController>();
+        if (ctrl == null) ctrl = boat.AddComponent<BoatController>();
+        ctrl.bowAxis = BoatController.BowAxis.NegativeX;
+        ctrl.waterSurfaceY = -0.10f;
     }
 
     private static void CreateBox(Transform parent, string name, Vector3 localPos, Vector3 scale, Color color)
@@ -492,7 +836,7 @@ public static class DeadweightUIBuilder
         box.transform.localPosition = localPos;
         box.transform.localScale = scale;
         Renderer r = box.GetComponent<Renderer>();
-        if (r != null) r.material.color = color;
+        if (r != null) r.sharedMaterial = CreateUrpLitMaterial(name + "_Mat", color);
     }
 
     public static void BuildMenuAndLobbyCanvas(DeadweightMenuLobby menuMgr)
@@ -565,10 +909,10 @@ public static class DeadweightUIBuilder
 
         string controlsRef =
             "<b>CONTROLS REFERENCE</b>\n" +
-            "Move: [W A S D]   |   Sprint: [Left Shift]   |   Jump: [Space]\n" +
-            "Hotbar: [1] Fishing Rod   [2] Rifle   (or Mouse Scroll)   |   Drop: [Q]\n" +
-            "Fish / Interact: [E] or [Left Click]   |   Aim: [Right Click]   |   Fire: [Left Click] while aiming\n" +
-            "Reload Rifle: [R]   |   Pause Menu: [Esc] or [P]";
+            "Move / Steer Boat: [W A S D]   |   Sprint: [Left Shift]   |   Jump: [Space]\n" +
+            "Boat: [E] Board / Exit at Pier   |   Stop Boat & Hold [LMB] to Fish   |   [V] Voyage Back\n" +
+            "Hotbar: [1] Fishing Rod   [2] Rifle   |   Sanity Pill: [H]   |   Inventory: [I]\n" +
+            "Aim: [Right Click]   |   Fire: [Left Click]   |   Reload: [R]   |   Pause: [Esc / P]";
         CreateLabel(settingsPanel.transform, "ControlsReference", controlsRef, new Vector2(0.5f, 0.30f), new Vector2(0.5f, 0.30f), Vector2.zero, 19, TextAlignmentOptions.Center, 940f, new Color(0.80f, 0.84f, 0.88f), 140f);
 
         menuMgr.closeSettingsButton = CreateButton(settingsPanel.transform, "CloseSettingsBtn", "DONE / BACK", new Vector2(0.5f, 0.10f), new Vector2(280f, 56f), new Color(0.55f, 0.15f, 0.18f, 1f), 22);
@@ -587,7 +931,21 @@ public static class DeadweightUIBuilder
         rt.offsetMin = Vector2.zero;
         rt.offsetMax = Vector2.zero;
         Image img = panel.AddComponent<Image>();
-        img.color = bgColor;
+        Sprite panelSprite = BlackwaterUITheme.Panel;
+        if (panelSprite != null && bgColor.a < 0.99f && (bgColor.r + bgColor.g + bgColor.b) > 0.01f)
+        {
+            // Keep PSX fog texture visible instead of multiplying it to pure black
+            Color psxTint = new Color(
+                Mathf.Clamp01(bgColor.r * 2.2f + 0.38f),
+                Mathf.Clamp01(bgColor.g * 2.2f + 0.40f),
+                Mathf.Clamp01(bgColor.b * 2.2f + 0.44f),
+                bgColor.a);
+            BlackwaterUITheme.ApplySlicedSprite(img, panelSprite, psxTint);
+        }
+        else
+        {
+            img.color = bgColor;
+        }
         img.raycastTarget = true;
         return panel;
     }
@@ -603,16 +961,20 @@ public static class DeadweightUIBuilder
         rt.sizeDelta = size;
 
         Image img = btnObj.AddComponent<Image>();
-        img.color = bgColor;
         img.raycastTarget = true;
 
         Button btn = btnObj.AddComponent<Button>();
         btn.targetGraphic = img;
         btn.transition = Selectable.Transition.None; // Driven smoothly by UIButtonHoverFX
 
+        Color effectiveColor = BlackwaterUITheme.ButtonNormal != null
+            ? new Color(Mathf.Clamp01(bgColor.r + 0.42f), Mathf.Clamp01(bgColor.g + 0.42f), Mathf.Clamp01(bgColor.b + 0.42f), bgColor.a)
+            : bgColor;
+        BlackwaterUITheme.ApplyButtonSprites(btn, img, effectiveColor);
+
         UIButtonHoverFX hover = btnObj.AddComponent<UIButtonHoverFX>();
         hover.targetImage = img;
-        hover.baseColor = bgColor;
+        hover.baseColor = effectiveColor;
 
         CreateLabel(btnObj.transform, "Label", label, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, fontSize, TextAlignmentOptions.Center, size.x - 16f, Color.white, size.y);
         return btn;
@@ -629,7 +991,7 @@ public static class DeadweightUIBuilder
         rt.sizeDelta = size;
 
         Image bg = root.AddComponent<Image>();
-        bg.color = new Color(0.14f, 0.16f, 0.20f, 1f);
+        BlackwaterUITheme.ApplySlicedSprite(bg, BlackwaterUITheme.SliderTrack, new Color(0.85f, 0.85f, 0.85f, 1f));
         bg.raycastTarget = true;
 
         GameObject fillArea = new GameObject("Fill Area");
@@ -648,7 +1010,7 @@ public static class DeadweightUIBuilder
         fillRt.offsetMin = Vector2.zero;
         fillRt.offsetMax = Vector2.zero;
         Image fillImg = fill.AddComponent<Image>();
-        fillImg.color = new Color(0.68f, 0.18f, 0.20f, 1f);
+        BlackwaterUITheme.ApplySlicedSprite(fillImg, BlackwaterUITheme.SliderFill, new Color(0.88f, 0.35f, 0.35f, 1f));
         fillImg.raycastTarget = false;
 
         GameObject handleSlide = new GameObject("Handle Slide Area");
@@ -664,7 +1026,15 @@ public static class DeadweightUIBuilder
         RectTransform handleRt = handle.AddComponent<RectTransform>();
         handleRt.sizeDelta = new Vector2(22f, size.y + 10f);
         Image handleImg = handle.AddComponent<Image>();
-        handleImg.color = new Color(0.95f, 0.93f, 0.90f, 1f);
+        if (BlackwaterUITheme.Grabber != null)
+        {
+            handleImg.sprite = BlackwaterUITheme.Grabber;
+            handleImg.color = Color.white;
+        }
+        else
+        {
+            handleImg.color = new Color(0.95f, 0.93f, 0.90f, 1f);
+        }
         handleImg.raycastTarget = true;
 
         Slider slider = root.AddComponent<Slider>();
