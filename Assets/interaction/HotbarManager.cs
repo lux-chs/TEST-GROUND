@@ -144,6 +144,32 @@ public class HotbarManager : MonoBehaviour
         return slots[index];
     }
 
+    public bool RemoveItem(ItemData item)
+    {
+        if (item == null || slots == null) return false;
+
+        bool removed = false;
+        bool removedActiveItem = false;
+        for (int i = 0; i < slots.Length; i++)
+        {
+            if (slots[i] != item) continue;
+
+            slots[i] = null;
+            removed = true;
+            if (i == activeSlotIndex) removedActiveItem = true;
+            OnSlotChanged?.Invoke(i, null);
+        }
+
+        if (!removed) return false;
+        if (removedActiveItem && currentEquippedInstance != null)
+        {
+            Destroy(currentEquippedInstance);
+            currentEquippedInstance = null;
+        }
+        UpdateUI();
+        return true;
+    }
+
     public bool AddItem(ItemData item)
     {
         if (item == null) return false;

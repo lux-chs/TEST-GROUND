@@ -8,11 +8,15 @@ public class DeadweightInventoryUI : MonoBehaviour
     public static DeadweightInventoryUI Instance { get; private set; }
 
     public GameObject panelRoot;
+    public GameObject sellPageRoot;
+    public GameObject shopPageRoot;
+    public TextMeshProUGUI titleText;
     public TextMeshProUGUI moneyText;
     public TextMeshProUGUI quotaSleepStatusText;
-    public Button sleepButton;
     public Button sellAllButton;
     public Button closeButton;
+    public Button openShopButton;
+    public Button backToSellPageButton;
 
     // Catch list & inspect area
     public Transform catchListContainer;
@@ -43,6 +47,7 @@ public class DeadweightInventoryUI : MonoBehaviour
     void Start()
     {
         if (panelRoot != null) panelRoot.SetActive(false);
+        ShowSellPage();
 
         if (DeadweightInventory.Instance != null)
         {
@@ -51,8 +56,9 @@ public class DeadweightInventoryUI : MonoBehaviour
 
         if (sellSelectedButton != null) sellSelectedButton.onClick.AddListener(SellSelectedCatch);
         if (sellAllButton != null) sellAllButton.onClick.AddListener(SellAllCatches);
-        if (sleepButton != null) sleepButton.onClick.AddListener(TrySleepFromUI);
         if (closeButton != null) closeButton.onClick.AddListener(Close);
+        if (openShopButton != null) openShopButton.onClick.AddListener(ShowShopPage);
+        if (backToSellPageButton != null) backToSellPageButton.onClick.AddListener(ShowSellPage);
     }
 
     void OnDestroy()
@@ -77,28 +83,17 @@ public class DeadweightInventoryUI : MonoBehaviour
             return;
         }
 
-        if (Input.GetKeyDown(KeyCode.I) || Input.GetKeyDown(KeyCode.Tab))
-        {
-            if (IsOpen) Close();
-            else Open();
-        }
-        else if (IsOpen && Input.GetKeyDown(KeyCode.Escape))
+        if (IsOpen && Input.GetKeyDown(KeyCode.Escape))
         {
             Close();
-        }
-        else if (!IsOpen && Input.GetKeyDown(KeyCode.N))
-        {
-            InsanityManager mgr = InsanityManager.Instance;
-            if (mgr != null && mgr.IsQuotaMetToday && !mgr.IsLastDay)
-            {
-                mgr.SleepToNextDay();
-            }
         }
     }
 
     public void Open()
     {
-        if (panelRoot == null) return;
+        if (panelRoot == null || !FishmongerNPC.IsPlayerNearSeller
+            || (PlayerInventoryUI.Instance != null && PlayerInventoryUI.Instance.IsOpen)) return;
+        ShowSellPage();
         panelRoot.SetActive(true);
         Time.timeScale = 0f;
         Cursor.lockState = CursorLockMode.None;
@@ -128,6 +123,8 @@ public class DeadweightInventoryUI : MonoBehaviour
         DeadweightInventory inv = DeadweightInventory.Instance;
         if (inv == null) return;
 
+        inv.ApplyConfiguredGearPrices();
+
         if (moneyText != null)
         {
             moneyText.text = $"CASH: ${inv.money}";
@@ -139,23 +136,39 @@ public class DeadweightInventoryUI : MonoBehaviour
             if (mgr.IsLastDay)
             {
                 quotaSleepStatusText.text = $"Day {mgr.currentDay}/{mgr.totalDays} (Final Day): {mgr.CatchesToday}/{mgr.TargetCatchesToday} caught";
-                if (sleepButton != null) sleepButton.gameObject.SetActive(false);
             }
             else if (mgr.IsQuotaMetToday)
             {
-                quotaSleepStatusText.text = $"Day {mgr.currentDay}/{mgr.totalDays} Quota Met! Ready to sleep.";
-                if (sleepButton != null) sleepButton.gameObject.SetActive(true);
+                quotaSleepStatusText.text = $"Day {mgr.currentDay}/{mgr.totalDays} Quota Met! Go to your cabin bed to sleep.";
             }
             else
             {
                 quotaSleepStatusText.text = $"Day {mgr.currentDay}/{mgr.totalDays}: {mgr.CatchesToday}/{mgr.TargetCatchesToday} caught";
-                if (sleepButton != null) sleepButton.gameObject.SetActive(false);
             }
         }
 
         RebuildCatchList(inv);
         RebuildShopList(inv);
         UpdateInspectArea(inv);
+    }
+
+    private void ShowSellPage()
+    {
+        if (sellPageRoot != null) sellPageRoot.SetActive(true);
+        if (shopPageRoot != null) shopPageRoot.SetActive(false);
+        if (titleText != null) titleText.text = "FISH SELLER";
+        if (openShopButton != null) openShopButton.gameObject.SetActive(true);
+        if (backToSellPageButton != null) backToSellPageButton.gameObject.SetActive(false);
+    }
+
+    private void ShowShopPage()
+    {
+        if (sellPageRoot != null) sellPageRoot.SetActive(false);
+        if (shopPageRoot != null) shopPageRoot.SetActive(true);
+        if (titleText != null) titleText.text = "GEAR SHOP";
+        if (openShopButton != null) openShopButton.gameObject.SetActive(false);
+        if (backToSellPageButton != null) backToSellPageButton.gameObject.SetActive(true);
+        Refresh();
     }
 
     private void EnsureLayoutGroupStretches(Transform container)
@@ -216,18 +229,38 @@ public class DeadweightInventoryUI : MonoBehaviour
         if (shopListContainer == null) return;
         EnsureLayoutGroupStretches(shopListContainer);
 
+        // Sanity Pills (Barnaby)
+        BlackwaterLoopManager loop = BlackwaterLoopManager.Instance;
+        if (loop != null)
+        {
+            int pillCost = loop.currentDay >= 5 ? loop.pillPrice + 20 : loop.pillPrice;
+            Button pillBtn = CreateListButton(shopListContainer,
+                $"SANITY PILL (Owned: {loop.sanityPills})  [BUY ${pillCost}]\n<size=14><color=#B8D9C7>Restores +{Mathf.RoundToInt(loop.pillRestoreAmount)}% Sanity. Press [H] anytime.</color></size>",
+                new Color(0.14f, 0.24f, 0.22f, 0.95f), 76f);
+            pillBtn.onClick.AddListener(() => { loop.BuySanityPill(); Refresh(); });
+            spawnedShopRows.Add(pillBtn.gameObject);
+        }
+
         // Rods section
         for (int i = 0; i < inv.rodTiers.Count; i++)
         {
             int tierIdx = i;
             DeadweightInventory.GearTier tier = inv.rodTiers[i];
             bool isEquipped = inv.equippedRodTier == i;
-            string status = isEquipped ? "[EQUIPPED]" : tier.purchased ? "[EQUIP]" : $"[BUY ${tier.price}]";
-            Color bgColor = isEquipped ? new Color(0.18f, 0.38f, 0.26f, 1f) : new Color(0.14f, 0.18f, 0.24f, 0.95f);
-
-            Button btn = CreateListButton(shopListContainer, $"ROD: {tier.gearName}  {status}\n<size=14><color=#B8C7D9>{tier.description}</color></size>", bgColor, 76f);
-            btn.onClick.AddListener(() => inv.BuyOrEquipRod(tierIdx));
-            spawnedShopRows.Add(btn.gameObject);
+            CreateGearRow(
+                $"ROD: {tier.gearName}\n<size=14><color=#B8C7D9>{tier.description}</color></size>",
+                new Color(0.14f, 0.18f, 0.24f, 0.95f),
+                tier.purchased,
+                tier.price,
+                isEquipped,
+                () =>
+                {
+                    inv.UpgradeRod(tierIdx);
+                },
+                () =>
+                {
+                    inv.EquipRod(tierIdx);
+                });
         }
 
         // Guns section
@@ -236,13 +269,93 @@ public class DeadweightInventoryUI : MonoBehaviour
             int tierIdx = i;
             DeadweightInventory.GearTier tier = inv.gunTiers[i];
             bool isEquipped = inv.equippedGunTier == i;
-            string status = isEquipped ? "[EQUIPPED]" : tier.purchased ? "[EQUIP]" : $"[BUY ${tier.price}]";
-            Color bgColor = isEquipped ? new Color(0.18f, 0.38f, 0.26f, 1f) : new Color(0.20f, 0.15f, 0.16f, 0.95f);
-
-            Button btn = CreateListButton(shopListContainer, $"GUN: {tier.gearName}  {status}\n<size=14><color=#D9B8B8>{tier.description}</color></size>", bgColor, 76f);
-            btn.onClick.AddListener(() => inv.BuyOrEquipGun(tierIdx));
-            spawnedShopRows.Add(btn.gameObject);
+            CreateGearRow(
+                $"GUN: {tier.gearName}\n<size=14><color=#D9B8B8>{tier.description}</color></size>",
+                new Color(0.20f, 0.15f, 0.16f, 0.95f),
+                tier.purchased,
+                tier.price,
+                isEquipped,
+                () =>
+                {
+                    inv.UpgradeGun(tierIdx);
+                },
+                () =>
+                {
+                    inv.EquipGun(tierIdx);
+                });
         }
+    }
+
+    private void CreateGearRow(string label, Color bgColor, bool purchased, int price, bool equipped, UnityEngine.Events.UnityAction upgradeAction, UnityEngine.Events.UnityAction equipAction)
+    {
+        GameObject row = new GameObject("GearRow");
+        row.transform.SetParent(shopListContainer, false);
+        LayoutElement rowLayout = row.AddComponent<LayoutElement>();
+        rowLayout.preferredHeight = 76f;
+        rowLayout.minHeight = 76f;
+        Image rowImage = row.AddComponent<Image>();
+        rowImage.color = equipped ? new Color(0.18f, 0.38f, 0.26f, 1f) : bgColor;
+
+        HorizontalLayoutGroup rowGroup = row.AddComponent<HorizontalLayoutGroup>();
+        rowGroup.padding = new RectOffset(10, 10, 5, 5);
+        rowGroup.spacing = 8f;
+        rowGroup.childAlignment = TextAnchor.MiddleCenter;
+        rowGroup.childControlWidth = true;
+        rowGroup.childControlHeight = true;
+        rowGroup.childForceExpandWidth = false;
+        rowGroup.childForceExpandHeight = true;
+
+        GameObject labelObject = new GameObject("GearDescription");
+        labelObject.transform.SetParent(row.transform, false);
+        LayoutElement labelLayout = labelObject.AddComponent<LayoutElement>();
+        labelLayout.flexibleWidth = 1f;
+        TextMeshProUGUI labelText = labelObject.AddComponent<TextMeshProUGUI>();
+        labelText.text = label;
+        labelText.fontSize = 17f;
+        labelText.color = Color.white;
+        labelText.alignment = TextAlignmentOptions.Left;
+        labelText.raycastTarget = false;
+
+        Button upgradeButton = CreateActionButton(row.transform, purchased ? "OWNED" : $"UPGRADE ${price}", purchased ? new Color(0.20f, 0.24f, 0.28f, 1f) : new Color(0.48f, 0.36f, 0.16f, 1f));
+        upgradeButton.interactable = !purchased;
+        upgradeButton.onClick.AddListener(upgradeAction);
+
+        Button equipButton = CreateActionButton(row.transform, equipped ? "EQUIPPED" : "EQUIP", new Color(0.22f, 0.42f, 0.30f, 1f));
+        equipButton.interactable = purchased && !equipped;
+        equipButton.onClick.AddListener(equipAction);
+        spawnedShopRows.Add(row);
+    }
+
+    private Button CreateActionButton(Transform parent, string label, Color color)
+    {
+        GameObject buttonObject = new GameObject(label.Replace(' ', '_'));
+        buttonObject.transform.SetParent(parent, false);
+        LayoutElement layout = buttonObject.AddComponent<LayoutElement>();
+        layout.preferredWidth = 118f;
+        layout.minWidth = 118f;
+
+        Image image = buttonObject.AddComponent<Image>();
+        image.color = color;
+        Button button = buttonObject.AddComponent<Button>();
+        button.targetGraphic = image;
+        UIButtonHoverFX hover = buttonObject.AddComponent<UIButtonHoverFX>();
+        hover.targetImage = image;
+        hover.baseColor = color;
+
+        GameObject textObject = new GameObject("Label");
+        textObject.transform.SetParent(buttonObject.transform, false);
+        RectTransform rect = textObject.AddComponent<RectTransform>();
+        rect.anchorMin = Vector2.zero;
+        rect.anchorMax = Vector2.one;
+        rect.offsetMin = new Vector2(4f, 2f);
+        rect.offsetMax = new Vector2(-4f, -2f);
+        TextMeshProUGUI text = textObject.AddComponent<TextMeshProUGUI>();
+        text.text = label;
+        text.fontSize = 15f;
+        text.color = Color.white;
+        text.alignment = TextAlignmentOptions.Center;
+        text.raycastTarget = false;
+        return button;
     }
 
     private void UpdateInspectArea(DeadweightInventory inv)
@@ -276,16 +389,6 @@ public class DeadweightInventoryUI : MonoBehaviour
     private void SellAllCatches()
     {
         DeadweightInventory.Instance?.SellAll();
-    }
-
-    private void TrySleepFromUI()
-    {
-        InsanityManager mgr = InsanityManager.Instance;
-        if (mgr != null && mgr.IsQuotaMetToday && !mgr.IsLastDay)
-        {
-            Close();
-            mgr.SleepToNextDay();
-        }
     }
 
     private Button CreateListButton(Transform parent, string label, Color bgColor, float height)

@@ -215,7 +215,7 @@ public class InsanityManager : MonoBehaviour
             if (currentDay < totalDays && !quotaMetToday)
             {
                 quotaMetToday = true;
-                DeadweightHUD.Instance?.ShowNotification($"Day {currentDay} quota complete! Sleep at your cabin bed (or press [N]) for Day {currentDay + 1}.", 4.0f);
+                DeadweightHUD.Instance?.ShowNotification($"Day {currentDay} quota complete! Go to your cabin bed to sleep for Day {currentDay + 1}.", 4.0f);
             }
         }
 
@@ -223,7 +223,15 @@ public class InsanityManager : MonoBehaviour
 
         if (picked != null)
         {
-            DeadweightInventory.Instance?.AddCatch(picked.displayName, picked.flavorText, weightKg, wasHallucination, catchDay);
+            FishItemData fishData = ScriptableObject.CreateInstance<FishItemData>();
+            fishData.itemName = picked.displayName;
+            fishData.itemType = ItemType.Fish;
+            fishData.flavorText = picked.flavorText;
+            fishData.weightKg = weightKg;
+            fishData.isHallucination = wasHallucination;
+            fishData.sellValue = Mathf.Max(5, Mathf.RoundToInt(weightKg * (wasHallucination ? 18f : 12f)));
+            fishData.caughtOnDay = catchDay;
+            DeadweightInventory.Instance?.AddCatch(picked.displayName, picked.flavorText, weightKg, wasHallucination, catchDay, fishData);
             string prefix = wasHallucination ? $"DAY {catchDay} — HALLUCINATION: " : $"DAY {catchDay} — Caught: ";
             DeadweightHUD.Instance?.ShowNotification($"{prefix}{picked.displayName} ({weightKg:0.0} kg)\n<i>{picked.flavorText}</i>", 4.0f);
 
@@ -231,14 +239,6 @@ public class InsanityManager : MonoBehaviour
             HotbarManager hotbar = FindAnyObjectByType<HotbarManager>();
             if (hotbar != null)
             {
-                FishItemData fishData = ScriptableObject.CreateInstance<FishItemData>();
-                fishData.itemName      = picked.displayName;
-                fishData.itemType      = ItemType.Fish;
-                fishData.flavorText    = picked.flavorText;
-                fishData.weightKg      = weightKg;
-                fishData.isHallucination = wasHallucination;
-                fishData.sellValue     = Mathf.Max(5, Mathf.RoundToInt(weightKg * (wasHallucination ? 18f : 12f)));
-                fishData.caughtOnDay   = catchDay;
                 hotbar.AddItem(fishData);
             }
 
@@ -493,7 +493,7 @@ public class InsanityManager : MonoBehaviour
         {
             if (quotaMetToday && !IsLastDay)
             {
-                DeadweightHUD.Instance?.SetObjective($"Day {currentDay}/{totalDays}: Quota Complete! Sleep at bed or press [N] for Day {currentDay + 1}");
+                DeadweightHUD.Instance?.SetObjective($"Day {currentDay}/{totalDays}: Quota Complete! Go to your cabin bed to sleep for Day {currentDay + 1}");
             }
             else if (IsInsanityVisible)
             {

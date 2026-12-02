@@ -20,15 +20,15 @@ public class FishingZone : MonoBehaviour
     public GameObject bobberPrefab;
 
     [Header("Normal Fishing Timing")]
-    public float minBiteDelay = 1.5f;
-    public float maxBiteDelay = 3.2f;
-    public float biteWindowDuration = 3.2f;
-    public int reelTapsRequired = 3;
+    public float minBiteDelay = 2.25f;
+    public float maxBiteDelay = 4.5f;
+    public float biteWindowDuration = 2.5f;
+    public int reelTapsRequired = 4;
     public float castCooldown = 0.5f;
 
     [Header("Peak Insanity Boss Struggle Settings")]
-    public int bossReelTapsRequired = 10;
-    public float bossStruggleDecayRate = 0.85f;
+    public int bossReelTapsRequired = 12;
+    public float bossStruggleDecayRate = 1.0f;
     public float bossBiteDelay = 2.0f;
 
     [Header("Visuals & Audio (Optional)")]
@@ -57,6 +57,11 @@ public class FishingZone : MonoBehaviour
 
     public FishingState CurrentState => state;
     public bool IsFishing => state != FishingState.Idle;
+
+    void Awake()
+    {
+        ApplyDifficultyBaseline();
+    }
 
     void Reset()
     {
@@ -246,21 +251,21 @@ public class FishingZone : MonoBehaviour
             hookedWeightKg = Random.Range(1.0f, 12.0f);
         }
 
-        // Scale reel difficulty by weight: light (<3 kg) = 1 tap, medium = 2-3, heavy (>=7.5 kg) = 4-6 + line slip
+        // Heavier fish need more taps and lose progress faster while the player pauses.
         if (hookedWeightKg < 3.0f)
         {
-            currentTargetTaps = 1;
-            currentDecayRate = 0f;
+            currentTargetTaps = Mathf.Max(2, reelTapsRequired);
+            currentDecayRate = 0.18f;
         }
         else if (hookedWeightKg < 7.5f)
         {
-            currentTargetTaps = hookedWeightKg < 5.0f ? 2 : 3;
-            currentDecayRate = 0.25f;
+            currentTargetTaps = reelTapsRequired + (hookedWeightKg < 5.0f ? 1 : 2);
+            currentDecayRate = 0.45f;
         }
         else
         {
-            currentTargetTaps = Mathf.Clamp(Mathf.RoundToInt(2f + hookedWeightKg / 3.0f), 4, 6);
-            currentDecayRate = Mathf.Lerp(0.45f, 0.70f, Mathf.InverseLerp(7.5f, 14.0f, hookedWeightKg));
+            currentTargetTaps = Mathf.Clamp(Mathf.RoundToInt(4f + hookedWeightKg / 3.0f), 7, 9);
+            currentDecayRate = Mathf.Lerp(0.70f, 0.95f, Mathf.InverseLerp(7.5f, 14.0f, hookedWeightKg));
         }
     }
 
@@ -284,6 +289,16 @@ public class FishingZone : MonoBehaviour
                 decayMultiplier = 1f;
                 break;
         }
+    }
+
+    public void ApplyDifficultyBaseline()
+    {
+        minBiteDelay = Mathf.Max(minBiteDelay, 2.25f);
+        maxBiteDelay = Mathf.Max(Mathf.Max(maxBiteDelay, minBiteDelay), 4.5f);
+        biteWindowDuration = Mathf.Clamp(biteWindowDuration, 1.5f, 2.5f);
+        reelTapsRequired = Mathf.Max(reelTapsRequired, 4);
+        bossReelTapsRequired = Mathf.Max(bossReelTapsRequired, 12);
+        bossStruggleDecayRate = Mathf.Max(bossStruggleDecayRate, 1f);
     }
 
     private void BeginReeling()
