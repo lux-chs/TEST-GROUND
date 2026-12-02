@@ -9,7 +9,6 @@ public class RifleShooter : MonoBehaviour
     public Camera aimCamera;
 
     [Header("Weapon Stats")]
-    public bool allowHipFire = true;
     public float damage = 35f;
     public float headshotMultiplier = 2f;
     public float range = 100f;
@@ -64,8 +63,8 @@ public class RifleShooter : MonoBehaviour
             return;
         }
 
-        bool canAimFire = allowHipFire || (aimBehaviour != null && aimBehaviour.IsAiming);
-        if (canAimFire && Input.GetMouseButtonDown(0) && Time.time >= nextFireTime && !isReloading)
+        bool isAiming = aimBehaviour != null && aimBehaviour.IsAiming;
+        if (isAiming && Input.GetMouseButtonDown(0) && Time.time >= nextFireTime && !isReloading)
         {
             TryFire();
         }

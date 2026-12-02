@@ -338,7 +338,7 @@ public class DeadweightMenuLobby : MonoBehaviour
         {
             loadoutInfoText.text = slotIndex == 0
                 ? "<b>EQUIPPED PREVIEW: OLD FISHING ROD [Slot 1]</b>\nCast from the wooden dock with [E] or [Left Click] to reel in catches."
-                : "<b>EQUIPPED PREVIEW: HUNTING RIFLE [Slot 2]</b>\nHold [Right Click] for left-shoulder ADS and [Left Click] to fire (12-round mag, [R] reload).";
+                : "<b>EQUIPPED PREVIEW: HUNTING RIFLE [Slot 2]</b>\nHold [Right Click] to aim, then press [Left Click] to fire (12-round mag, [R] reload).";
         }
     }
 
@@ -419,6 +419,8 @@ public class DeadweightMenuLobby : MonoBehaviour
         RifleShooter shooter = FindAnyObjectByType<RifleShooter>();
         PlayerHealth health = FindAnyObjectByType<PlayerHealth>();
 
+        if (zone != null) zone.ApplyDifficultyBaseline();
+
         if (insanity != null)
         {
             switch (selectedDifficulty)
@@ -447,11 +449,12 @@ public class DeadweightMenuLobby : MonoBehaviour
             health.maxHealth = baseMaxHealth;
             health.Heal(health.maxHealth);
         }
-        if (zone != null && baseBossTaps > 0)
+        if (zone != null)
         {
-            zone.bossReelTapsRequired = selectedDifficulty == DifficultyTier.Nightmare ? baseBossTaps + 3 : baseBossTaps;
-            zone.bossStruggleDecayRate = 0.85f;
-            zone.maxBiteDelay = 3.2f;
+            int harderBossTaps = Mathf.Max(12, Mathf.Max(baseBossTaps, zone.bossReelTapsRequired));
+            zone.bossReelTapsRequired = selectedDifficulty == DifficultyTier.Nightmare ? harderBossTaps + 3 : harderBossTaps;
+            zone.bossStruggleDecayRate = Mathf.Max(zone.bossStruggleDecayRate, 1.0f);
+            zone.maxBiteDelay = Mathf.Max(zone.maxBiteDelay, 4.5f);
         }
 
         switch (selectedPerk)
@@ -459,7 +462,7 @@ public class DeadweightMenuLobby : MonoBehaviour
             case SupplyPerk.ReinforcedTackle:
                 if (zone != null)
                 {
-                    zone.maxBiteDelay = 2.1f;
+                    zone.maxBiteDelay = 2.75f;
                     zone.bossReelTapsRequired = Mathf.Max(6, zone.bossReelTapsRequired - 3);
                     zone.bossStruggleDecayRate = 0.5f;
                 }

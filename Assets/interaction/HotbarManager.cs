@@ -74,6 +74,43 @@ public class HotbarManager : MonoBehaviour
         }
     }
 
+    public bool HasItemTypeEquipped(ItemType type)
+    {
+        ItemData active = ActiveItem;
+        return active != null && active.itemType == type;
+    }
+
+    public ItemData GetSlotItem(int index)
+    {
+        if (slots == null || index < 0 || index >= slots.Length) return null;
+        return slots[index];
+    }
+
+    public bool RemoveItem(ItemData item)
+    {
+        if (item == null || slots == null) return false;
+
+        bool removed = false;
+        bool removedActiveItem = false;
+        for (int i = 0; i < slots.Length; i++)
+        {
+            if (slots[i] != item) continue;
+
+            slots[i] = null;
+            removed = true;
+            if (i == activeSlotIndex) removedActiveItem = true;
+            OnSlotChanged?.Invoke(i, null);
+        }
+
+        if (!removed) return false;
+        if (removedActiveItem && currentEquippedInstance != null)
+        {
+            Destroy(currentEquippedInstance);
+            currentEquippedInstance = null;
+        }
+        UpdateUI();
+        return true;
+    }
     public bool AddItem(ItemData item)
     {
         // Place directly into active slot if empty

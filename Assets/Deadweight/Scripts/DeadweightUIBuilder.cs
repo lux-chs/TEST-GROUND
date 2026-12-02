@@ -94,14 +94,22 @@ public static class DeadweightUIBuilder
             managersRoot.AddComponent<DeadweightInventory>();
         }
 
+        if (Object.FindAnyObjectByType<BlackwaterLoopManager>() == null)
+        {
+            managersRoot.AddComponent<BlackwaterLoopManager>();
+        }
+
         EnsureWorldPlaceholders();
 
         DeadweightHUD hud = Object.FindAnyObjectByType<DeadweightHUD>();
         DeadweightInventoryUI invUi = hud != null ? hud.GetComponentInChildren<DeadweightInventoryUI>(true) : null;
+        PlayerInventoryUI playerInventoryUi = hud != null ? hud.GetComponentInChildren<PlayerInventoryUI>(true) : null;
         bool needsHudRebuild = hud == null || hud.dialogueRoot == null || hud.bossHealthRoot == null
                                || hud.bagSummaryText == null || hud.dayBannerRoot == null || flowMgr.pausePanel == null
-                               || invUi == null || invUi.catchListContainer == null
+                               || invUi == null || invUi.catchListContainer == null || invUi.sellPageRoot == null || invUi.shopPageRoot == null
+                               || invUi.openShopButton == null || invUi.backToSellPageButton == null
                                || invUi.catchListContainer.GetComponentInParent<ScrollRect>(true) == null;
+        needsHudRebuild = needsHudRebuild || playerInventoryUi == null || playerInventoryUi.itemListContainer == null;
         if (needsHudRebuild)
         {
             if (hud != null) Object.DestroyImmediate(hud.gameObject);
@@ -195,7 +203,7 @@ public static class DeadweightUIBuilder
 
         // Ammo & Bag Summary
         hud.ammoText = CreateLabel(canvasObj.transform, "AmmoText", "AMMO: 12 / 12", new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-190f, 60f), 24, TextAlignmentOptions.Right);
-        hud.bagSummaryText = CreateLabel(canvasObj.transform, "BagSummaryText", "BAG: 0  |  $0  [I] Inspect / Shop", new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-240f, -32f), 21, TextAlignmentOptions.Right, 420f);
+        hud.bagSummaryText = CreateLabel(canvasObj.transform, "BagSummaryText", "BAG: 0  |  $0  [I] Inventory", new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-240f, -32f), 21, TextAlignmentOptions.Right, 420f);
 
         // Fishing Progress Bar
         GameObject progRoot = new GameObject("FishingProgressBar");
@@ -278,9 +286,26 @@ public static class DeadweightUIBuilder
         hud.dayBannerText.fontStyle = FontStyles.Bold;
         dayBanner.SetActive(false);
 
+        BuildPlayerInventoryUI(canvasObj);
         BuildInventoryAndShopUI(canvasObj);
-
+        BuildBlackwaterIntroUI(canvasObj);
         return hud;
+    }
+
+    private static void BuildBlackwaterIntroUI(GameObject canvasObj)
+    {
+        BlackwaterIntroUI intro = canvasObj.GetComponent<BlackwaterIntroUI>();
+        if (intro == null) intro = canvasObj.AddComponent<BlackwaterIntroUI>();
+
+        GameObject root = CreatePanel(canvasObj.transform, "BlackwaterIntroPanel", Vector2.zero, Vector2.one, new Color(0f, 0f, 0f, 1f));
+        TextMeshProUGUI txt = CreateLabel(root.transform, "IntroText", "", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, 28, TextAlignmentOptions.Center, 1200f, new Color(0.92f, 0.90f, 0.86f), 260f);
+        CanvasGroup cg = txt.gameObject.AddComponent<CanvasGroup>();
+        cg.alpha = 0f;
+
+        intro.introRoot = root;
+        intro.introText = txt;
+        intro.textCanvasGroup = cg;
+        root.SetActive(false);
     }
 
     private static void BuildInventoryAndShopUI(GameObject canvasObj)
@@ -291,31 +316,61 @@ public static class DeadweightUIBuilder
         GameObject invPanel = CreatePanel(canvasObj.transform, "InventoryShopPanel", new Vector2(0.08f, 0.08f), new Vector2(0.92f, 0.92f), new Color(0.04f, 0.05f, 0.08f, 0.96f));
         ui.panelRoot = invPanel;
 
-        CreateLabel(invPanel.transform, "InvTitle", "CATCH BAG & GEAR SHOP", new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(240f, -36f), 28, TextAlignmentOptions.Left, 440f);
-        ui.moneyText = CreateLabel(invPanel.transform, "MoneyText", "CASH: $0", new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-360f, -36f), 26, TextAlignmentOptions.Right, 260f, new Color(0.45f, 0.90f, 0.55f));
-        ui.closeButton = CreateButton(invPanel.transform, "CloseInvBtn", "CLOSE [I]", new Vector2(0.93f, 0.95f), new Vector2(140f, 40f), new Color(0.38f, 0.18f, 0.18f, 1f), 18);
+        ui.titleText = CreateLabel(invPanel.transform, "InvTitle", "FISH SELLER", new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(220f, -36f), 28, TextAlignmentOptions.Left, 380f);
+        ui.moneyText = CreateLabel(invPanel.transform, "MoneyText", "CASH: $0", new Vector2(0.60f, 1f), new Vector2(0.60f, 1f), new Vector2(0f, -36f), 24, TextAlignmentOptions.Center, 220f, new Color(0.45f, 0.90f, 0.55f));
+        ui.closeButton = CreateButton(invPanel.transform, "CloseSellerBtn", "CLOSE [ESC]", new Vector2(0.93f, 0.95f), new Vector2(140f, 40f), new Color(0.38f, 0.18f, 0.18f, 1f), 18);
 
-        ui.quotaSleepStatusText = CreateLabel(invPanel.transform, "QuotaStatus", "Day 1/5: 0/4 caught", new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -36f), 20, TextAlignmentOptions.Center, 520f);
-        ui.sleepButton = CreateButton(invPanel.transform, "SleepBtn", "SLEEP TO NEXT DAY [N]", new Vector2(0.5f, 0.87f), new Vector2(300f, 42f), new Color(0.22f, 0.42f, 0.58f, 1f), 18);
-        ui.sleepButton.gameObject.SetActive(false);
+        ui.quotaSleepStatusText = CreateLabel(invPanel.transform, "QuotaStatus", "Day 1/5: 0/4 caught", new Vector2(0.38f, 1f), new Vector2(0.38f, 1f), new Vector2(0f, -36f), 18, TextAlignmentOptions.Center, 360f);
+        ui.openShopButton = CreateButton(invPanel.transform, "OpenShopBtn", "GEAR SHOP", new Vector2(0.79f, 0.95f), new Vector2(170f, 40f), new Color(0.20f, 0.32f, 0.42f, 1f), 17);
+        ui.backToSellPageButton = CreateButton(invPanel.transform, "BackToSellPageBtn", "SELL FISH", new Vector2(0.79f, 0.95f), new Vector2(170f, 40f), new Color(0.20f, 0.32f, 0.42f, 1f), 17);
 
-        // Left: Caught Fish List (scrollable)
-        CreateLabel(invPanel.transform, "CatchHeader", "CAUGHT ITEMS (Click to Inspect)", new Vector2(0.04f, 0.80f), new Vector2(0.04f, 0.80f), new Vector2(190f, 0f), 19, TextAlignmentOptions.Left, 380f);
-        ui.catchListContainer = CreateScrollableList(invPanel.transform, "CatchListBox", new Vector2(0.04f, 0.31f), new Vector2(0.47f, 0.77f), 6f);
+        ui.sellPageRoot = CreatePageRoot(invPanel.transform, "SellFishPage");
+        CreateLabel(ui.sellPageRoot.transform, "CatchHeader", "CATCHES TO SELL (SELECT ONE TO INSPECT)", new Vector2(0.04f, 0.84f), new Vector2(0.04f, 0.84f), new Vector2(240f, 0f), 19, TextAlignmentOptions.Left, 480f);
+        ui.catchListContainer = CreateScrollableList(ui.sellPageRoot.transform, "CatchListBox", new Vector2(0.04f, 0.34f), new Vector2(0.96f, 0.81f), 6f);
 
-        // Bottom-Left: Inspect Details
-        GameObject inspectBox = CreatePanel(invPanel.transform, "InspectBox", new Vector2(0.04f, 0.10f), new Vector2(0.47f, 0.29f), new Color(0.08f, 0.10f, 0.14f, 0.95f));
+        GameObject inspectBox = CreatePanel(ui.sellPageRoot.transform, "InspectBox", new Vector2(0.04f, 0.12f), new Vector2(0.96f, 0.31f), new Color(0.08f, 0.10f, 0.14f, 0.95f));
         ui.inspectTitleText = CreateLabel(inspectBox.transform, "InspectTitle", "No Catch Selected", new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(240f, -24f), 21, TextAlignmentOptions.Left, 440f);
         ui.inspectStatsText = CreateLabel(inspectBox.transform, "InspectStats", "", new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(310f, -54f), 16, TextAlignmentOptions.Left, 580f, new Color(0.75f, 0.85f, 0.95f));
         ui.inspectFlavorText = CreateLabel(inspectBox.transform, "InspectFlavor", "", new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(310f, -18f), 16, TextAlignmentOptions.Left, 580f, new Color(0.85f, 0.85f, 0.85f));
-        ui.sellSelectedButton = CreateButton(invPanel.transform, "SellSelectedBtn", "SELL SELECTED", new Vector2(0.14f, 0.045f), new Vector2(200f, 40f), new Color(0.22f, 0.48f, 0.28f, 1f), 17);
-        ui.sellAllButton = CreateButton(invPanel.transform, "SellAllBtn", "SELL ALL", new Vector2(0.36f, 0.045f), new Vector2(180f, 40f), new Color(0.48f, 0.36f, 0.16f, 1f), 17);
+        ui.sellSelectedButton = CreateButton(ui.sellPageRoot.transform, "SellSelectedBtn", "SELL SELECTED", new Vector2(0.72f, 0.055f), new Vector2(220f, 42f), new Color(0.22f, 0.48f, 0.28f, 1f), 17);
+        ui.sellAllButton = CreateButton(ui.sellPageRoot.transform, "SellAllBtn", "SELL ALL", new Vector2(0.91f, 0.055f), new Vector2(180f, 42f), new Color(0.48f, 0.36f, 0.16f, 1f), 17);
 
-        // Right: Rods & Guns Shop (scrollable)
-        CreateLabel(invPanel.transform, "ShopHeader", "UPGRADE SHOP (Rods & Guns)", new Vector2(0.52f, 0.80f), new Vector2(0.52f, 0.80f), new Vector2(190f, 0f), 19, TextAlignmentOptions.Left, 380f);
-        ui.shopListContainer = CreateScrollableList(invPanel.transform, "ShopListBox", new Vector2(0.52f, 0.06f), new Vector2(0.96f, 0.77f), 8f);
+        ui.shopPageRoot = CreatePageRoot(invPanel.transform, "GearShopPage");
+        CreateLabel(ui.shopPageRoot.transform, "ShopHeader", "BUY UPGRADES, THEN EQUIP THEM SEPARATELY", new Vector2(0.04f, 0.84f), new Vector2(0.04f, 0.84f), new Vector2(240f, 0f), 19, TextAlignmentOptions.Left, 540f);
+        ui.shopListContainer = CreateScrollableList(ui.shopPageRoot.transform, "ShopListBox", new Vector2(0.04f, 0.08f), new Vector2(0.96f, 0.81f), 8f);
 
+        ui.sellPageRoot.SetActive(true);
+        ui.shopPageRoot.SetActive(false);
         invPanel.SetActive(false);
+    }
+
+    private static void BuildPlayerInventoryUI(GameObject canvasObj)
+    {
+        PlayerInventoryUI ui = canvasObj.GetComponent<PlayerInventoryUI>();
+        if (ui == null) ui = canvasObj.AddComponent<PlayerInventoryUI>();
+
+        GameObject panel = CreatePanel(canvasObj.transform, "PlayerInventoryPanel", new Vector2(0.24f, 0.16f), new Vector2(0.76f, 0.84f), new Color(0.04f, 0.05f, 0.08f, 0.96f));
+        ui.panelRoot = panel;
+        CreateLabel(panel.transform, "InventoryTitle", "INVENTORY", new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -42f), 30, TextAlignmentOptions.Center, 420f);
+        ui.moneyText = CreateLabel(panel.transform, "InventoryMoney", "CASH: $0", new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-210f, -40f), 21, TextAlignmentOptions.Right, 180f);
+        ui.closeButton = CreateButton(panel.transform, "CloseInventoryBtn", "CLOSE [I]", new Vector2(0.91f, 0.92f), new Vector2(130f, 38f), new Color(0.38f, 0.18f, 0.18f, 1f), 16);
+        CreateLabel(panel.transform, "InventoryHint", "Visit the fish seller and press [E] to sell catches.", new Vector2(0.5f, 0.86f), new Vector2(0.5f, 0.86f), Vector2.zero, 17, TextAlignmentOptions.Center, 600f);
+        CreateLabel(panel.transform, "InventoryListHeader", "CAUGHT FISH", new Vector2(0.06f, 0.79f), new Vector2(0.06f, 0.79f), new Vector2(160f, 0f), 18, TextAlignmentOptions.Left, 320f);
+        ui.itemListContainer = CreateScrollableList(panel.transform, "InventoryItemList", new Vector2(0.06f, 0.10f), new Vector2(0.94f, 0.75f), 6f);
+        ui.emptyMessage = CreateLabel(panel.transform, "InventoryEmptyMessage", "No fish caught yet.", new Vector2(0.5f, 0.43f), new Vector2(0.5f, 0.43f), Vector2.zero, 20, TextAlignmentOptions.Center, 500f);
+        panel.SetActive(false);
+    }
+
+    private static GameObject CreatePageRoot(Transform parent, string name)
+    {
+        GameObject page = new GameObject(name);
+        page.transform.SetParent(parent, false);
+        RectTransform rect = page.AddComponent<RectTransform>();
+        rect.anchorMin = Vector2.zero;
+        rect.anchorMax = Vector2.one;
+        rect.offsetMin = Vector2.zero;
+        rect.offsetMax = Vector2.zero;
+        return page;
     }
 
     private static Transform CreateScrollableList(Transform parent, string name, Vector2 anchorMin, Vector2 anchorMax, float spacing)
@@ -512,7 +567,7 @@ public static class DeadweightUIBuilder
             "<b>CONTROLS REFERENCE</b>\n" +
             "Move: [W A S D]   |   Sprint: [Left Shift]   |   Jump: [Space]\n" +
             "Hotbar: [1] Fishing Rod   [2] Rifle   (or Mouse Scroll)   |   Drop: [Q]\n" +
-            "Fish / Interact: [E] or [Left Click]   |   Aim & Shoot: [Right Click] + [Left Click]\n" +
+            "Fish / Interact: [E] or [Left Click]   |   Aim: [Right Click]   |   Fire: [Left Click] while aiming\n" +
             "Reload Rifle: [R]   |   Pause Menu: [Esc] or [P]";
         CreateLabel(settingsPanel.transform, "ControlsReference", controlsRef, new Vector2(0.5f, 0.30f), new Vector2(0.5f, 0.30f), Vector2.zero, 19, TextAlignmentOptions.Center, 940f, new Color(0.80f, 0.84f, 0.88f), 140f);
 

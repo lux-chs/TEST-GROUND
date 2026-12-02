@@ -94,6 +94,11 @@ public class GameFlowManager : MonoBehaviour
             return;
         }
 
+        if (PlayerInventoryUI.Instance != null && PlayerInventoryUI.Instance.IsOpen)
+        {
+            return;
+        }
+
         if (currentState == GameState.MainMenu || currentState == GameState.Lobby)
         {
             return;
@@ -133,7 +138,18 @@ public class GameFlowManager : MonoBehaviour
         if (pausePanel != null) pausePanel.SetActive(false);
         LockCursor();
         InsanityManager mgr = InsanityManager.Instance;
-        if (mgr != null)
+        if (BlackwaterIntroUI.Instance != null)
+        {
+            BlackwaterIntroUI.Instance.PlayIntroSequence(() =>
+            {
+                DeadweightHUD.Instance?.ShowNotification(
+                    "Barnaby: \"New boat, new debt. Hope you've got a strong stomach, kid.\"\n" +
+                    "\"If the edges of your vision start going black... stop fishing and come home [V].\"",
+                    5.5f);
+                if (mgr != null) mgr.TriggerWakeUpForDay(mgr.currentDay);
+            });
+        }
+        else if (mgr != null)
         {
             mgr.TriggerWakeUpForDay(mgr.currentDay);
         }

@@ -265,7 +265,7 @@ public class DeadweightHUD : MonoBehaviour
     {
         if (bagSummaryText != null)
         {
-            bagSummaryText.text = $"BAG: {catchCount}  |  ${money}  [I] Inspect / Shop";
+            bagSummaryText.text = $"BAG: {catchCount}  |  ${money}  [I] Inventory";
         }
     }
 
