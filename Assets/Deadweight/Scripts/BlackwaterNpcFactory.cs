@@ -1,5 +1,6 @@
 using TMPro;
 using UnityEngine;
+using UnityEngine.Rendering;
 #if UNITY_EDITOR
 using UnityEditor;
 #endif
@@ -14,6 +15,7 @@ public static class BlackwaterNpcFactory
     public const string RustyPetePrefabName = "NPC_RustyPete_Gunsmith";
     public const string SisterMaraPrefabName = "NPC_SisterMara_Lighthouse";
     public const string BoyOnPierPrefabName = "NPC_BoyOnPier";
+    public const string ForemanVancePrefabName = "NPC_ForemanVance_QuestGiver";
 
     public static string GetPrefabName(HarborNPC.NPCRole role)
     {
@@ -23,6 +25,7 @@ public static class BlackwaterNpcFactory
             HarborNPC.NPCRole.RustyPete_Gunsmith => RustyPetePrefabName,
             HarborNPC.NPCRole.SisterMara_Lighthouse => SisterMaraPrefabName,
             HarborNPC.NPCRole.BoyOnPier => BoyOnPierPrefabName,
+            HarborNPC.NPCRole.ForemanVance_QuestGiver => ForemanVancePrefabName,
             _ => BarnabyPrefabName
         };
     }
@@ -72,6 +75,7 @@ public static class BlackwaterNpcFactory
             HarborNPC.NPCRole.RustyPete_Gunsmith => BuildRustyPete(),
             HarborNPC.NPCRole.SisterMara_Lighthouse => BuildSisterMara(),
             HarborNPC.NPCRole.BoyOnPier => BuildBoyOnPier(),
+            HarborNPC.NPCRole.ForemanVance_QuestGiver => BuildForemanVance(),
             _ => BuildBarnaby()
         };
     }
@@ -96,7 +100,7 @@ public static class BlackwaterNpcFactory
         CreatePart("RustedTackleBox", PrimitiveType.Cube, root.transform, new Vector3(-0.55f, 1.12f, 1.05f), new Vector3(0.44f, 0.24f, 0.28f), new Color(0.54f, 0.30f, 0.18f));
         CreatePart("SanityPillJar", PrimitiveType.Cylinder, root.transform, new Vector3(0.48f, 1.12f, 1.02f), new Vector3(0.16f, 0.14f, 0.16f), new Color(0.28f, 0.76f, 0.52f));
 
-        ConfigureNpcComponents(root, HarborNPC.NPCRole.Barnaby_Shopkeeper, "BARNABY\n<size=65%>Shopkeeper — Fish & Pills</size>", new Vector3(0f, 1.1f, 0.6f), new Vector3(3.4f, 2.4f, 3.4f));
+        ConfigureNpcComponents(root, HarborNPC.NPCRole.Barnaby_Shopkeeper, "BARNABY\n<size=65%>Shopkeeper — Fish, Pills & Perks</size>", new Vector3(0f, 1.1f, 0.6f), new Vector3(3.4f, 2.4f, 3.4f));
         root.AddComponent<FishmongerNPC>();
         return root;
     }
@@ -136,13 +140,9 @@ public static class BlackwaterNpcFactory
 
         // Lantern staff + glowing lantern orb + Point Light
         CreatePart("LanternStaff", PrimitiveType.Cylinder, root.transform, new Vector3(0.48f, 1.15f, 0.28f), new Vector3(0.06f, 1.15f, 0.06f), new Color(0.26f, 0.20f, 0.14f));
-        GameObject lantern = CreatePart("BrassLantern", PrimitiveType.Sphere, root.transform, new Vector3(0.48f, 2.18f, 0.42f), new Vector3(0.24f, 0.30f, 0.24f), new Color(1.0f, 0.88f, 0.48f));
-        Renderer lr = lantern.GetComponent<Renderer>();
-        if (lr != null && lr.sharedMaterial != null)
-        {
-            lr.sharedMaterial.EnableKeyword("_EMISSION");
-            lr.sharedMaterial.SetColor("_EmissionColor", new Color(1.0f, 0.82f, 0.35f) * 2.0f);
-        }
+        CreatePart("BrassLantern", PrimitiveType.Sphere, root.transform, new Vector3(0.48f, 2.18f, 0.42f), new Vector3(0.24f, 0.30f, 0.24f), new Color(1.0f, 0.88f, 0.48f), null, new Color(1.0f, 0.82f, 0.35f) * 2.0f);
+
+        GameObject lantern = root.transform.Find("BrassLantern").gameObject;
 
         GameObject lightObj = new GameObject("LanternLight");
         lightObj.transform.SetParent(lantern.transform, false);
@@ -171,6 +171,42 @@ public static class BlackwaterNpcFactory
         return root;
     }
 
+    private static GameObject BuildForemanVance()
+    {
+        GameObject root = new GameObject(ForemanVancePrefabName);
+
+        // Stern dock supervisor in soaked dark-olive captain's coat, peaked cap, clipboard & rusted lantern
+        CreatePart("CaptainsCoat", PrimitiveType.Capsule, root.transform, new Vector3(0f, 1.02f, 0f), new Vector3(0.84f, 1.04f, 0.76f), new Color(0.11f, 0.16f, 0.18f));
+        CreatePart("CoatCollar", PrimitiveType.Cylinder, root.transform, new Vector3(0f, 1.72f, 0f), new Vector3(0.56f, 0.14f, 0.54f), new Color(0.08f, 0.12f, 0.14f));
+        CreatePart("Head", PrimitiveType.Sphere, root.transform, new Vector3(0f, 2.05f, 0f), new Vector3(0.44f, 0.46f, 0.44f), new Color(0.80f, 0.66f, 0.56f));
+        CreatePart("Mustache", PrimitiveType.Cube, root.transform, new Vector3(0f, 1.94f, 0.21f), new Vector3(0.24f, 0.06f, 0.08f), new Color(0.32f, 0.30f, 0.28f));
+        CreatePart("CaptainCap_Crown", PrimitiveType.Cylinder, root.transform, new Vector3(0f, 2.28f, 0f), new Vector3(0.52f, 0.09f, 0.52f), new Color(0.09f, 0.12f, 0.17f));
+        CreatePart("CaptainCap_Band", PrimitiveType.Cylinder, root.transform, new Vector3(0f, 2.21f, 0f), new Vector3(0.48f, 0.04f, 0.48f), new Color(0.76f, 0.62f, 0.24f));
+        CreatePart("CaptainCap_Visor", PrimitiveType.Cube, root.transform, new Vector3(0f, 2.19f, 0.23f), new Vector3(0.42f, 0.04f, 0.24f), new Color(0.06f, 0.07f, 0.09f));
+
+        // Clipboard held at left side
+        CreatePart("Clipboard_Board", PrimitiveType.Cube, root.transform, new Vector3(-0.46f, 1.18f, 0.34f), new Vector3(0.28f, 0.38f, 0.04f), new Color(0.42f, 0.27f, 0.14f), Quaternion.Euler(22f, -20f, 8f));
+        CreatePart("Clipboard_Paper", PrimitiveType.Cube, root.transform, new Vector3(-0.45f, 1.19f, 0.365f), new Vector3(0.22f, 0.30f, 0.015f), new Color(0.90f, 0.88f, 0.82f), Quaternion.Euler(22f, -20f, 8f));
+
+        // Rusted lantern held on right side with warm amber glow
+        CreatePart("LanternHandle", PrimitiveType.Cylinder, root.transform, new Vector3(0.48f, 1.24f, 0.28f), new Vector3(0.05f, 0.18f, 0.05f), new Color(0.32f, 0.20f, 0.12f));
+        GameObject lantern = CreatePart("RustedLantern", PrimitiveType.Cylinder, root.transform, new Vector3(0.48f, 1.02f, 0.30f), new Vector3(0.20f, 0.22f, 0.20f), new Color(0.95f, 0.66f, 0.28f), null, new Color(1.0f, 0.62f, 0.20f) * 1.8f);
+
+        GameObject lightObj = new GameObject("VanceLanternLight");
+        lightObj.transform.SetParent(lantern.transform, false);
+        Light pointLight = lightObj.AddComponent<Light>();
+        pointLight.type = LightType.Point;
+        pointLight.color = new Color(1.0f, 0.74f, 0.38f);
+        pointLight.intensity = 2.0f;
+        pointLight.range = 7.5f;
+
+        // Harbor tally barrel beside Vance
+        CreatePart("TallyBarrel", PrimitiveType.Cylinder, root.transform, new Vector3(-0.92f, 0.48f, 0.25f), new Vector3(0.62f, 0.48f, 0.62f), new Color(0.34f, 0.22f, 0.12f));
+
+        ConfigureNpcComponents(root, HarborNPC.NPCRole.ForemanVance_QuestGiver, "FOREMAN VANCE\n<size=65%>Harbor Master — Daily Quest</size>", new Vector3(0f, 1.1f, 0.4f), new Vector3(3.6f, 2.4f, 3.6f));
+        return root;
+    }
+
     private static void ConfigureNpcComponents(GameObject root, HarborNPC.NPCRole role, string labelText, Vector3 triggerCenter, Vector3 triggerSize)
     {
         BoxCollider trigger = root.AddComponent<BoxCollider>();
@@ -194,7 +230,15 @@ public static class BlackwaterNpcFactory
         nameObj.AddComponent<NpcNameplateBillboard>();
     }
 
-    private static GameObject CreatePart(string name, PrimitiveType type, Transform parent, Vector3 localPos, Vector3 localScale, Color color, Quaternion? localRot = null)
+    private static GameObject CreatePart(
+        string name,
+        PrimitiveType type,
+        Transform parent,
+        Vector3 localPos,
+        Vector3 localScale,
+        Color color,
+        Quaternion? localRot = null,
+        Color? emissionColor = null)
     {
         GameObject go = GameObject.CreatePrimitive(type);
         go.name = name;
@@ -205,11 +249,98 @@ public static class BlackwaterNpcFactory
         Renderer renderer = go.GetComponent<Renderer>();
         if (renderer != null)
         {
-            Material mat = new Material(Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard"));
-            mat.color = color;
-            renderer.sharedMaterial = mat;
+            string matName = $"{parent.name}_{name}_Mat";
+            renderer.sharedMaterial = GetOrCreateNpcMaterial(matName, color, emissionColor);
         }
         return go;
+    }
+
+    /// <summary>
+    /// Creates or loads a persistent Material asset (in Editor) using the active render pipeline's
+    /// Lit/Standard shader so saved NPC prefabs never lose their materials and turn pink.
+    /// </summary>
+    public static Material GetOrCreateNpcMaterial(string matName, Color color, Color? emissionColor = null)
+    {
+        Shader shader = GraphicsSettings.currentRenderPipeline != null
+            ? (Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard"))
+            : Shader.Find("Standard");
+
+#if UNITY_EDITOR
+        const string folder = "Assets/Deadweight/Materials/NPCs";
+        if (!AssetDatabase.IsValidFolder("Assets/Deadweight/Materials"))
+            AssetDatabase.CreateFolder("Assets/Deadweight", "Materials");
+        if (!AssetDatabase.IsValidFolder(folder))
+            AssetDatabase.CreateFolder("Assets/Deadweight/Materials", "NPCs");
+
+        string matPath = $"{folder}/{matName}.mat";
+        Material existing = AssetDatabase.LoadAssetAtPath<Material>(matPath);
+        if (existing == null)
+        {
+            existing = new Material(shader) { name = matName };
+            AssetDatabase.CreateAsset(existing, matPath);
+        }
+        else if (existing.shader != shader)
+        {
+            existing.shader = shader;
+        }
+
+        ApplyColorToMaterial(existing, color, emissionColor);
+        EditorUtility.SetDirty(existing);
+        return existing;
+#else
+        Material mat = new Material(shader) { name = matName };
+        ApplyColorToMaterial(mat, color, emissionColor);
+        return mat;
+#endif
+    }
+
+    private static void ApplyColorToMaterial(Material mat, Color color, Color? emissionColor)
+    {
+        if (mat == null) return;
+        if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", color);
+        if (mat.HasProperty("_Color")) mat.SetColor("_Color", color);
+        if (mat.HasProperty("_Glossiness")) mat.SetFloat("_Glossiness", 0.25f);
+        if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", 0.25f);
+        if (emissionColor.HasValue)
+        {
+            mat.EnableKeyword("_EMISSION");
+            if (mat.HasProperty("_EmissionColor")) mat.SetColor("_EmissionColor", emissionColor.Value);
+        }
+    }
+
+    /// <summary>
+    /// Checks if any HarborNPC in the scene has missing or broken (pink) materials and replaces
+    /// it in-place with a freshly built NPC using valid persistent Standard/Lit materials.
+    /// </summary>
+    public static void RepairBrokenSceneNpcs()
+    {
+        HarborNPC[] npcs = Object.FindObjectsByType<HarborNPC>(FindObjectsInactive.Include);
+        foreach (HarborNPC npc in npcs)
+        {
+            if (npc == null) continue;
+            bool broken = false;
+            foreach (Renderer r in npc.GetComponentsInChildren<Renderer>(true))
+            {
+                if (r == null || r is MeshRenderer == false) continue;
+                if (r.GetComponent<TextMeshPro>() != null) continue;
+                if (r.sharedMaterial == null || r.sharedMaterial.shader == null || r.sharedMaterial.shader.name == "Hidden/InternalErrorShader")
+                {
+                    broken = true;
+                    break;
+                }
+            }
+
+            if (broken)
+            {
+                Vector3 pos = npc.transform.position;
+                Quaternion rot = npc.transform.rotation;
+                HarborNPC.NPCRole role = npc.role;
+                DeadweightUIBuilder.SafeDestroyGameObject(npc.gameObject);
+
+                GameObject rebuilt = BuildNpcHierarchy(role);
+                rebuilt.transform.SetPositionAndRotation(pos, rot);
+            }
+        }
     }
 
     private static void AttachExistingProp(Transform parent, string assetPath, string instanceName, Vector3 localPos, Quaternion localRot, Vector3 localScale)

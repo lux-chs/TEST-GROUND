@@ -17,7 +17,7 @@ public static class CabinHouseBuilder
 {
     public const string CabinMarkerName = "FurnishedCabin_Root";
     public const string BasementMarkerName = "Basement3D_Root";
-    public const string VersionMarkerName = "CabinAsset_V4_ClearWalkway";
+    public const string VersionMarkerName = "CabinAsset_V8_WestShedCutsceneBasement";
 
     private const string ResourcesCabinPath = "Deadweight/FurnishedCabin_Full";
     private const string ResourcesBasementPath = "Deadweight/Basement_3D";
@@ -64,16 +64,18 @@ public static class CabinHouseBuilder
         // ── 1. Instantiate & Scale FurnishedCabin (PFB_Building_Full) ────────
         Bounds cabinBounds = new Bounds(origin + new Vector3(0f, 2.2f, 0f), new Vector3(14f, 4.4f, 14f));
         GameObject cabinAsset = LoadPrefabAsset(ResourcesCabinPath, EditorCabinAssetPath);
+        GameObject cabinInst = null;
+        float cabinScale = 1.25f;
 
         if (cabinAsset != null)
         {
-            GameObject cabinInst = InstantiateAsset(cabinAsset, ht);
+            cabinInst = InstantiateAsset(cabinAsset, ht);
             cabinInst.name = CabinMarkerName;
             cabinInst.transform.localPosition = Vector3.zero;
             cabinInst.transform.localRotation = Quaternion.identity;
 
             // Compute proper 3rd-person scale from player height vs bed & building height
-            float cabinScale = ComputeCabinScale(cabinInst, playerHeight);
+            cabinScale = ComputeCabinScale(cabinInst, playerHeight);
             cabinInst.transform.localScale = Vector3.one * cabinScale;
 
             // Ensure non-convex colliders without duplicating existing _COL meshes
@@ -82,8 +84,12 @@ public static class CabinHouseBuilder
 
             if (TryComputeRendererBounds(cabinInst, out Bounds scaledBounds))
             {
-                // Detect the real interior walkable floor Y (instead of raw min.y which can include foundations)
-                float detectedFloorY = DetectWalkableFloorY(cabinInst, scaledBounds, scaledBounds.min.y);
+                // Detect the real interior walkable floor Y directly from PFB_Building_Base (never skewed by furniture)
+                float detectedFloorY = MeasureCabinInteriorFloorY(cabinInst);
+                if (float.IsNaN(detectedFloorY))
+                {
+                    detectedFloorY = DetectWalkableFloorY(cabinInst, scaledBounds, scaledBounds.min.y);
+                }
 
                 // Keep cabin cleanly inland away from Harbor_Seawall (at z = 7.5)
                 float targetCenterZ = origin.z;
@@ -93,17 +99,18 @@ public static class CabinHouseBuilder
                     targetCenterZ -= (projectedMaxZ - 4.5f);
                 }
 
-                // Seat the interior floor right near ground level (origin.y + 0.02m) so the player touches the floor cleanly
+                // Seat the interior floor flush just above exterior ground (origin.y + 0.004m) so the invisible
+                // exterior Plane collider at y = 0 never sits above the cabin floor and blocks the player's feet.
                 Vector3 offset = new Vector3(
                     origin.x - scaledBounds.center.x,
-                    (origin.y + 0.02f) - detectedFloorY,
+                    (origin.y + 0.004f) - detectedFloorY,
                     targetCenterZ - scaledBounds.center.z);
                 cabinInst.transform.position += offset;
                 Physics.SyncTransforms();
                 TryComputeRendererBounds(cabinInst, out cabinBounds);
 
-                // Disable any overhead-only colliders (hanging lights, fans, beams) that could block walking between rooms
-                DisableOverheadColliders(cabinInst, origin.y + 0.02f, playerHeight);
+                // Disable overhead-only colliders and ankle-high floor/rug/threshold snags
+                DisableWalkwaySnagColliders(cabinInst, origin.y, playerHeight);
             }
 
             WireFurnishedCabinInteractions(cabinInst, cabinBounds);
@@ -116,91 +123,80 @@ public static class CabinHouseBuilder
             Debug.LogError($"[Deadweight] Could not load FurnishedCabin asset ({ResourcesCabinPath} / {EditorCabinAssetPath}). Run Tools/Deadweight/8. Prepare Furnished Cabin & Basement3D Assets.");
         }
 
-        // ── 2. Instantiate & Scale 3D Basement (Basement.fbx) Underground ────
-        Bounds basementBounds = new Bounds(origin + new Vector3(0f, -5.0f, 0f), new Vector3(12f, 4.5f, 12f));
+        // ── 2. Instantiate Proportionally Scaled 3D Basement + Connected Brick Annex ──
         GameObject basementAsset = LoadPrefabAsset(ResourcesBasementPath, EditorBasementAssetPath);
         GameObject basementInst = null;
-
         if (basementAsset != null)
         {
             basementInst = InstantiateAsset(basementAsset, ht);
             basementInst.name = BasementMarkerName;
-            basementInst.transform.localPosition = Vector3.zero;
-            basementInst.transform.localRotation = Quaternion.identity;
-
-            // Scale basement comfortably for 3rd-person player (ceiling ~2.4x playerHeight, min 4.4m)
-            if (TryComputeRendererBounds(basementInst, out Bounds rawBaseBounds) && rawBaseBounds.size.y > 0.001f)
-            {
-                float targetHeight = Mathf.Max(4.4f, playerHeight * 2.4f);
-                float scaleFromHeight = targetHeight / rawBaseBounds.size.y;
-                float rawHoriz = Mathf.Max(rawBaseBounds.size.x, rawBaseBounds.size.z);
-                float scaleFromWidth = rawHoriz > 0.001f ? (9.5f / rawHoriz) : scaleFromHeight;
-                float baseScale = Mathf.Max(scaleFromHeight, scaleFromWidth);
-                basementInst.transform.localScale *= baseScale;
-            }
-
-            // Position basement centered under cabin, ceiling safely below ground (origin.y - 2.5m)
-            if (TryComputeRendererBounds(basementInst, out Bounds scaledBaseBounds))
-            {
-                float targetMaxY = origin.y - 2.5f;
-                Vector3 offset = new Vector3(
-                    cabinBounds.center.x - scaledBaseBounds.center.x,
-                    targetMaxY - scaledBaseBounds.max.y,
-                    cabinBounds.center.z - scaledBaseBounds.center.z);
-                basementInst.transform.position += offset;
-                TryComputeRendererBounds(basementInst, out basementBounds);
-            }
-
-            EnsureBasementColliders(basementInst);
-            Physics.SyncTransforms();
         }
         else
         {
             Debug.LogError($"[Deadweight] Could not load Basement3D asset ({ResourcesBasementPath} / {EditorBasementAssetPath}). Run Tools/Deadweight/8. Prepare Furnished Cabin & Basement3D Assets.");
         }
 
-        // ── 3. Detect Real Basement Floor & Build Anti-Void Safety Shell ─────
-        float basementFloorY = basementInst != null
-            ? DetectWalkableFloorY(basementInst, basementBounds, basementBounds.min.y + 0.15f)
-            : basementBounds.min.y + 0.15f;
+        BasementAnnexBuilder.CabinAnchorLayout cabinAnchors =
+            BasementAnnexBuilder.MeasureCabinAnchors(cabinInst, cabinBounds, origin.y, cabinScale);
 
-        CreateBasementSafetyEnclosure(ht, basementBounds, basementFloorY);
+        BasementAnnexBuilder.BasementPlacementResult placement =
+            BasementAnnexBuilder.SetupConnectedBasementAndAnnex(ht, basementInst, cabinAnchors, playerHeight);
+
+        Bounds basementBounds = placement.basementWorldBounds;
+        float basementFloorY = placement.basementFloorY;
+
+        // ── 3. Anti-Void Safety Shell Beneath Main Underground Basement ──────
+        CreateBasementSafetyEnclosure(ht, basementBounds, basementFloorY, placement.interiorMaxX + 1.2f);
         Physics.SyncTransforms();
 
-        // Pick guaranteed unobstructed floor points inside the basement
-        FindSafeBasementPoints(
-            basementInst,
-            basementBounds,
-            basementFloorY,
-            out Vector3 basementSpawnPos,
-            out Vector3 keepsakePos);
+        // Verified floor spawn point at the foot of the basement stairs (used by safe recovery & Dev Preview)
+        GameObject basementSpawn = new GameObject("Basement_SpawnPoint");
+        basementSpawn.transform.SetParent(ht, false);
+        basementSpawn.transform.position = placement.bottomOfStairsPos;
+        basementSpawn.transform.rotation = Quaternion.Euler(0f, -90f, 0f);
 
-        // ── 4. Basement Entry / Return Portals (Cabin <-> Basement3D) ────────
-        Transform basementSpawnTransform = SetupBasementPortals(
-            ht,
-            origin,
-            cabinBounds,
-            basementSpawnPos,
-            basementFloorY);
-
-        // ── 5. Basement Collision Volume (ignores exterior terrain/plane while underground) ──
+        // ── 4. Basement Collision Volume (stairwell vestibule + underground hall) ──
+        // Ignores exterior ground Plane whenever the player steps through the cellar door or is underground
         GameObject baseVol = new GameObject("BasementCollisionVolume");
         baseVol.transform.SetParent(ht, false);
-        baseVol.transform.position = basementBounds.center;
-        BoxCollider volCol = baseVol.AddComponent<BoxCollider>();
-        volCol.isTrigger = true;
-        volCol.size = basementBounds.size + new Vector3(4.0f, 4.0f, 4.0f);
-        BasementVolume bv = baseVol.AddComponent<BasementVolume>();
-        bv.safeSpawnPoint = basementSpawnTransform;
-        bv.minSafeY = basementFloorY - 2.0f;
+        baseVol.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
 
-        // ── 6. Basement Lighting ─────────────────────────────────────────────
+        // Trigger A: Underground main basement room (strictly below ground so it never affects the cabin above)
+        float volMinY = basementFloorY - 2.0f;
+        float volMaxY = Mathf.Min(basementBounds.max.y + 0.35f, origin.y - 0.65f);
+        float volH = Mathf.Max(2.0f, volMaxY - volMinY);
+        BoxCollider undergroundCol = baseVol.AddComponent<BoxCollider>();
+        undergroundCol.isTrigger = true;
+        undergroundCol.center = new Vector3(basementBounds.center.x, (volMinY + volMaxY) * 0.5f, basementBounds.center.z);
+        undergroundCol.size = new Vector3(basementBounds.size.x + 4.0f, volH, basementBounds.size.z + 4.0f);
+
+        // Trigger B: Connected stairwell annex shaft (from just inside the cellar entrance door all the way down)
+        float stairVolMinY = basementFloorY - 0.5f;
+        float stairVolMaxY = placement.shaftTopY + 0.2f;
+        float stairVolMinX = placement.interiorMinX - 0.35f;
+        float stairVolMaxX = placement.interiorMaxX + 0.25f;
+        float stairVolMinZ = placement.interiorMinZ - 0.25f;
+        float stairVolMaxZ = placement.doorPlaneZ + 0.12f;
+        BoxCollider stairwellCol = baseVol.AddComponent<BoxCollider>();
+        stairwellCol.isTrigger = true;
+        stairwellCol.center = new Vector3(
+            (stairVolMinX + stairVolMaxX) * 0.5f,
+            (stairVolMinY + stairVolMaxY) * 0.5f,
+            (stairVolMinZ + stairVolMaxZ) * 0.5f);
+        stairwellCol.size = new Vector3(
+            stairVolMaxX - stairVolMinX,
+            stairVolMaxY - stairVolMinY,
+            stairVolMaxZ - stairVolMinZ);
+
+        BasementVolume bv = baseVol.AddComponent<BasementVolume>();
+        bv.safeSpawnPoint = basementSpawn.transform;
+        bv.minSafeY = basementFloorY - 2.5f;
+        bv.alwaysKeepBasementVisible = true;
+
+        // ── 5. Basement Hall Lighting (moody, atmospheric warm tungsten) ─────
         AddBasementLighting(ht, basementBounds, basementFloorY);
 
-        // ── 7. Basement Keepsake / Truth Door inside Basement3D ──────────────
-        CreateBasementKeepsakeDoor(ht, keepsakePos);
-
-        // ── 8. Fallback SleepBedZone if PFB_Bed wasn't found inside cabin ────
+        // ── 6. Fallback SleepBedZone if PFB_Bed wasn't found inside cabin ────
         if (house.GetComponentInChildren<SleepBedZone>(true) == null)
         {
             GameObject sleepTrigger = new GameObject("SleepTrigger_Fallback");
@@ -233,6 +229,14 @@ public static class CabinHouseBuilder
         CapsuleCollider cap = player.GetComponent<CapsuleCollider>();
         if (cap == null) return;
 
+        if (Application.isPlaying)
+        {
+            if (player.GetComponent<PlayerGroundAlignment>() == null)
+            {
+                player.AddComponent<PlayerGroundAlignment>();
+            }
+        }
+
         // Find the visual character's actual foot height from SkinnedMeshRenderers (ignoring held weapons/rods)
         SkinnedMeshRenderer[] smrs = player.GetComponentsInChildren<SkinnedMeshRenderer>(false);
         if (smrs == null || smrs.Length == 0) return;
@@ -258,13 +262,17 @@ public static class CabinHouseBuilder
         float scaleY = Mathf.Abs(player.transform.lossyScale.y);
         if (scaleY < 0.01f) scaleY = 1f;
 
-        // Convert world-space foot Y and visual height to player-local space
-        float feetLocalY = (visualBounds.min.y - player.transform.position.y) / scaleY;
-        float visualLocalHeight = visualBounds.size.y / scaleY;
+        // The humanoid Animator always plants the feet on the transform pivot (local y = 0).
+        // SkinnedMeshRenderer.bounds are conservative/padded (especially in bind/T-pose before the
+        // Animator has evaluated), so using bounds.min.y pushed the capsule ~9cm BELOW the soles and
+        // the player hovered above every floor. Anchor the capsule bottom to the pivot instead.
+        const float feetLocalY = 0f;
+        float visualTopLocalY = (visualBounds.max.y - player.transform.position.y) / scaleY;
+        float visualLocalHeight = Mathf.Max(visualTopLocalY - feetLocalY, 0.8f);
 
         float currentBottomLocalY = cap.center.y - cap.height * 0.5f;
-        // If capsule bottom is off from the visual feet by more than 3cm, snap it cleanly to the feet
-        if (Mathf.Abs(currentBottomLocalY - feetLocalY) > 0.03f || cap.height > visualLocalHeight * 1.15f)
+        // If capsule bottom is off from the feet pivot by more than 1cm, snap it cleanly to the feet
+        if (Mathf.Abs(currentBottomLocalY - feetLocalY) > 0.01f || cap.height > visualLocalHeight * 1.15f)
         {
             float targetHeight = Mathf.Clamp(visualLocalHeight * 0.96f, 1.2f, 2.4f);
             cap.height = targetHeight;
@@ -274,6 +282,12 @@ public static class CabinHouseBuilder
             if (!Application.isPlaying) EditorUtility.SetDirty(cap);
 #endif
             Debug.Log($"[Deadweight] Aligned Player CapsuleCollider to visual feet (height={cap.height:F2}, center.y={cap.center.y:F2}, radius={cap.radius:F2}).");
+        }
+
+        if (Application.isPlaying)
+        {
+            Rigidbody rb = player.GetComponent<Rigidbody>();
+            if (rb != null) rb.WakeUp();
         }
     }
 
@@ -318,26 +332,29 @@ public static class CabinHouseBuilder
 
     private static float ComputeCabinScale(GameObject cabinInst, float playerHeight)
     {
-        float scaleFromBed = 2.15f;
+        // FurnishedCabin (PFB_Building_Full) is authored near 1:1 metric scale.
+        // Target realistic human proportions (~1.25x for a 1.89m player: waist-high tables/counters,
+        // ~2.35m doorways, and comfortable 3rd-person camera ceiling clearance).
+        float scaleFromBed = 1.25f;
         Transform bed = FindBedTransform(cabinInst.transform);
         if (bed != null && TryComputeRendererBounds(bed.gameObject, out Bounds bedBounds))
         {
             float nativeBedLen = Mathf.Max(bedBounds.size.x, bedBounds.size.z);
             if (nativeBedLen > 0.3f)
             {
-                // Bed ~1.6x player height so rooms and ceiling beams clear the 3rd-person capsule comfortably
-                scaleFromBed = (playerHeight * 1.60f) / nativeBedLen;
+                // Realistic bed length ~1.12x player height (~2.1m for a 1.89m player)
+                scaleFromBed = (playerHeight * 1.12f) / nativeBedLen;
             }
         }
 
-        float scaleFromHeight = 2.15f;
+        float scaleFromHeight = 1.25f;
         if (TryComputeRendererBounds(cabinInst, out Bounds b) && b.size.y > 0.5f)
         {
-            // Exterior cabin height >= 3.15x player height so even the low living/dining drop beam clears the player's capsule
-            scaleFromHeight = (playerHeight * 3.15f) / b.size.y;
+            // Realistic single-story cabin roof peak ~2.45x player height (~4.6m exterior, ~2.8m interior ceiling)
+            scaleFromHeight = (playerHeight * 2.45f) / b.size.y;
         }
 
-        return Mathf.Clamp(Mathf.Max(scaleFromBed, scaleFromHeight), 2.15f, 3.2f);
+        return Mathf.Clamp(Mathf.Min(scaleFromBed, scaleFromHeight), 1.15f, 1.38f);
     }
 
     private static void EnsureCabinColliders(GameObject cabinRoot)
@@ -353,41 +370,143 @@ public static class CabinHouseBuilder
             }
         }
 
-        // Disable colliders on dining chairs and overhead fixtures so the dining-to-living walkway is completely open
+        // Check the FULL ancestor path (not just immediate parent) so nested child meshes under
+        // chairs, carpets, rugs, coffee tables, lamps, and curtains never block the walkway.
         foreach (Collider c in cabinRoot.GetComponentsInChildren<Collider>(true))
         {
             if (c == null || c.isTrigger) continue;
-            string n = c.gameObject.name.ToLowerInvariant();
-            string pn = c.transform.parent != null ? c.transform.parent.name.ToLowerInvariant() : string.Empty;
-            if (n.Contains("chair") || pn.Contains("chair") ||
-                n.Contains("light") || pn.Contains("light") ||
-                n.Contains("lamp") || pn.Contains("lamp") ||
-                n.Contains("curtain") || pn.Contains("curtain") ||
-                n.Contains("carpet") || pn.Contains("carpet") ||
-                n.Contains("rug") || pn.Contains("rug") ||
-                n.Contains("fan") || pn.Contains("fan"))
+            string path = GetRelativeHierarchyPathLower(c.transform, cabinRoot.transform);
+
+            if (path.Contains("chair") ||
+                path.Contains("carpet") ||
+                path.Contains("rug") ||
+                path.Contains("towel") ||
+                path.Contains("basket") ||
+                path.Contains("light") ||
+                path.Contains("lamp") ||
+                path.Contains("curtain") ||
+                path.Contains("fan") ||
+                path.Contains("pillow") ||
+                path.Contains("cushion") ||
+                path.Contains("mirror") ||
+                path.Contains("plant"))
+            {
+                c.enabled = false;
+                continue;
+            }
+
+            // Slightly trim horizontal BoxColliders on sofas & tables so the living-to-dining aisle stays generous
+            if (c is BoxCollider box && (path.Contains("sofa") || path.Contains("table")))
+            {
+                box.size = new Vector3(box.size.x * 0.86f, box.size.y, box.size.z * 0.86f);
+            }
+        }
+    }
+
+    public static void RefreshExistingCabinColliders(GameObject cabinRoot, float floorY)
+    {
+        if (cabinRoot == null) return;
+        EnsureCabinColliders(cabinRoot);
+        Physics.SyncTransforms();
+        DisableWalkwaySnagColliders(cabinRoot, floorY, MeasurePlayerHeight());
+    }
+
+    public static float MeasureCabinInteriorFloorY(GameObject cabinRoot)
+    {
+        if (cabinRoot == null) return float.NaN;
+
+        Collider shellCollider = null;
+        foreach (MeshCollider mc in cabinRoot.GetComponentsInChildren<MeshCollider>(true))
+        {
+            if (mc == null || mc.isTrigger || !mc.enabled) continue;
+            string n = mc.gameObject.name.ToLowerInvariant();
+            string m = mc.sharedMesh != null ? mc.sharedMesh.name.ToLowerInvariant() : string.Empty;
+            if (n.Contains("building_base") || m.Contains("building_col"))
+            {
+                shellCollider = mc;
+                break;
+            }
+        }
+
+        if (shellCollider != null)
+        {
+            Bounds sb = shellCollider.bounds;
+            var hitYs = new List<float>();
+            float startY = sb.min.y + Mathf.Min(sb.size.y * 0.45f, 2.0f);
+            float maxDist = sb.size.y + 1.0f;
+
+            for (int ix = -2; ix <= 2; ix++)
+            {
+                for (int iz = -2; iz <= 2; iz++)
+                {
+                    Vector3 origin = new Vector3(
+                        sb.center.x + ix * sb.extents.x * 0.28f,
+                        startY,
+                        sb.center.z + iz * sb.extents.z * 0.28f);
+
+                    Ray ray = new Ray(origin, Vector3.down);
+                    if (shellCollider.Raycast(ray, out RaycastHit hit, maxDist) && hit.normal.y > 0.7f)
+                    {
+                        if (hit.point.y <= sb.min.y + sb.size.y * 0.25f)
+                        {
+                            hitYs.Add(hit.point.y);
+                        }
+                    }
+                }
+            }
+
+            if (hitYs.Count > 0)
+            {
+                hitYs.Sort();
+                return hitYs[hitYs.Count / 4];
+            }
+        }
+
+        if (TryComputeRendererBounds(cabinRoot, out Bounds b))
+        {
+            return DetectWalkableFloorY(cabinRoot, b, float.NaN);
+        }
+
+        return float.NaN;
+    }
+
+    private static void DisableWalkwaySnagColliders(GameObject cabinRoot, float floorY, float playerHeight)
+    {
+        // 1. Disable overhead-only colliders (beams, hanging lights, exhaust hoods) above chest height.
+        // 2. Disable ankle-high non-structural colliders (rugs, floor trims, threshold lips <= 0.25m high)
+        //    that force a Rigidbody+CapsuleCollider player to jump just to walk across a room.
+        float overheadThresholdY = floorY + playerHeight * 0.72f;
+        float ankleSnagMaxY = floorY + 0.28f;
+
+        foreach (Collider c in cabinRoot.GetComponentsInChildren<Collider>(true))
+        {
+            if (c == null || c.isTrigger || !c.enabled) continue;
+            string objName = c.gameObject.name.ToLowerInvariant();
+            if (objName.Contains("building_col") || objName.Contains("building_base")) continue; // Keep main architectural shell
+
+            Bounds b = c.bounds;
+            if (b.min.y > overheadThresholdY)
+            {
+                c.enabled = false;
+            }
+            else if (b.max.y <= ankleSnagMaxY && b.size.y <= 0.28f)
             {
                 c.enabled = false;
             }
         }
     }
 
-    private static void DisableOverheadColliders(GameObject cabinRoot, float floorY, float playerHeight)
+    private static string GetRelativeHierarchyPathLower(Transform t, Transform root)
     {
-        // Any non-wall collider whose bottom sits above waist/chest height (beams, hanging lights, exhaust hoods)
-        // can block the player's capsule when walking between rooms — disable those overhead colliders.
-        float overheadThresholdY = floorY + playerHeight * 0.72f;
-        foreach (Collider c in cabinRoot.GetComponentsInChildren<Collider>(true))
+        var sb = new System.Text.StringBuilder(64);
+        Transform cur = t;
+        while (cur != null && cur != root)
         {
-            if (c == null || c.isTrigger || !c.enabled) continue;
-            string n = c.gameObject.name.ToLowerInvariant();
-            if (n.Contains("building_col")) continue; // Keep main architectural shell
-
-            if (c.bounds.min.y > overheadThresholdY)
-            {
-                c.enabled = false;
-            }
+            if (sb.Length > 0) sb.Insert(0, '/');
+            sb.Insert(0, cur.name);
+            cur = cur.parent;
         }
+        return sb.ToString().ToLowerInvariant();
     }
 
     private static void EnsureBasementColliders(GameObject basementRoot)
@@ -452,35 +571,85 @@ public static class CabinHouseBuilder
         return hitYs[hitYs.Count / 2]; // Median walkable floor height
     }
 
-    private static void CreateBasementSafetyEnclosure(Transform parent, Bounds b, float floorY)
+    private static void CreateBasementSafetyEnclosure(Transform parent, Bounds b, float floorY, float eastClearX)
     {
         GameObject safety = new GameObject("Basement_SafetyColliders");
         safety.transform.SetParent(parent, false);
 
-        float padW = b.size.x + 6.0f;
-        float padD = b.size.z + 6.0f;
-        float wallH = b.size.y + 4.0f;
+        float minX = b.min.x - 1.5f;
+        float maxX = Mathf.Max(b.max.x + 1.5f, eastClearX);
+        float centerX = (minX + maxX) * 0.5f;
+        float padW = (maxX - minX) + 4.0f;
+        float padD = b.size.z + 8.0f;
 
         // Solid invisible safety floor directly flush beneath the basement floor so player can NEVER fall into the void
         CreateInvisibleCollider(safety.transform, "Basement_SafetyFloor",
-            new Vector3(b.center.x, floorY - 0.52f, b.center.z),
+            new Vector3(centerX, floorY - 0.52f, b.center.z),
             new Vector3(padW, 1.0f, padD));
 
-        // Safety perimeter walls around outer bounds
+        // Safety perimeter walls strictly underground (never poking up through the cabin floor at y = 0)
+        // and placed outside the entire stairwell footprint so they NEVER block the bottom of the stairs.
         float wallThick = 0.6f;
-        float wallY = floorY + wallH * 0.5f - 0.5f;
+        float wallMinY = floorY - 0.5f;
+        float wallMaxY = Mathf.Min(b.max.y + 0.3f, -1.5f);
+        float wallH = Mathf.Max(2.2f, wallMaxY - wallMinY);
+        float wallY = wallMinY + wallH * 0.5f;
         CreateInvisibleCollider(safety.transform, "Basement_SafetyWall_N",
-            new Vector3(b.center.x, wallY, b.min.z - 0.5f),
+            new Vector3(centerX, wallY, b.min.z - 2.0f),
             new Vector3(padW, wallH, wallThick));
         CreateInvisibleCollider(safety.transform, "Basement_SafetyWall_S",
-            new Vector3(b.center.x, wallY, b.max.z + 0.5f),
+            new Vector3(centerX, wallY, b.max.z + 2.0f),
             new Vector3(padW, wallH, wallThick));
         CreateInvisibleCollider(safety.transform, "Basement_SafetyWall_W",
-            new Vector3(b.min.x - 0.5f, wallY, b.center.z),
+            new Vector3(minX - 0.5f, wallY, b.center.z),
             new Vector3(wallThick, wallH, padD));
         CreateInvisibleCollider(safety.transform, "Basement_SafetyWall_E",
-            new Vector3(b.max.x + 0.5f, wallY, b.center.z),
+            new Vector3(maxX + 0.5f, wallY, b.center.z),
             new Vector3(wallThick, wallH, padD));
+    }
+
+    /// <summary>
+    /// Ensures any already-built Cabin_House underground basement safety walls stay
+    /// strictly below ground level (y <= -1.5m) so they can never poke up through the cabin floor.
+    /// Note: BasementCollisionVolume is intentionally NOT clamped so its stairwell vestibule trigger
+    /// remains active at y = 0 inside the cellar doorway.
+    /// </summary>
+    public static void ClampExistingBasementSafetyColliders(GameObject houseRoot, float groundY = 0f)
+    {
+        if (houseRoot == null) return;
+
+        float maxWallTopY = groundY - 1.5f;
+        int fixedCount = 0;
+
+        Transform safetyRoot = houseRoot.transform.Find("Basement_SafetyColliders");
+        if (safetyRoot != null)
+        {
+            foreach (BoxCollider bc in safetyRoot.GetComponentsInChildren<BoxCollider>(true))
+            {
+                if (bc == null || !bc.gameObject.name.Contains("SafetyWall")) continue;
+                Bounds b = bc.bounds;
+                if (b.max.y > maxWallTopY)
+                {
+                    float minY = b.min.y;
+                    float newH = Mathf.Max(2.0f, maxWallTopY - minY);
+                    float scaleY = Mathf.Abs(bc.transform.lossyScale.y);
+                    if (scaleY < 0.001f) scaleY = 1f;
+
+                    Vector3 pos = bc.transform.position;
+                    pos.y = minY + newH * 0.5f;
+                    bc.transform.position = pos;
+                    bc.center = new Vector3(bc.center.x, 0f, bc.center.z);
+                    bc.size = new Vector3(bc.size.x, newH / scaleY, bc.size.z);
+                    fixedCount++;
+                }
+            }
+        }
+
+        if (fixedCount > 0)
+        {
+            Physics.SyncTransforms();
+            Debug.Log($"[Deadweight] Clamped {fixedCount} underground Basement_SafetyWall collider(s) below y={maxWallTopY:F2}m so they never block the cabin interior.");
+        }
     }
 
     private static void CreateInvisibleCollider(Transform parent, string name, Vector3 worldPos, Vector3 size)
@@ -674,141 +843,6 @@ public static class CabinHouseBuilder
         return null;
     }
 
-    private static Transform SetupBasementPortals(
-        Transform houseRoot,
-        Vector3 origin,
-        Bounds cabinBounds,
-        Vector3 basementSpawnPos,
-        float basementFloorY)
-    {
-        // Spawn point inside the 3D basement on verified solid floor
-        GameObject basementSpawn = new GameObject("Basement_SpawnPoint");
-        basementSpawn.transform.SetParent(houseRoot, false);
-        basementSpawn.transform.position = new Vector3(basementSpawnPos.x, basementFloorY + 0.15f, basementSpawnPos.z);
-        basementSpawn.transform.rotation = Quaternion.Euler(0f, -90f, 0f);
-
-        // Exterior Cellar Hatch grounded cleanly at origin.y right beside the FurnishedCabin
-        Vector3 cellarWorldPos = new Vector3(
-            cabinBounds.max.x + 1.4f,
-            origin.y,
-            cabinBounds.center.z);
-
-        GameObject cabinReturnSpawn = new GameObject("Cabin_CellarReturnSpawn");
-        cabinReturnSpawn.transform.SetParent(houseRoot, false);
-        cabinReturnSpawn.transform.position = cellarWorldPos + new Vector3(1.4f, 0.15f, 0f);
-        cabinReturnSpawn.transform.rotation = Quaternion.Euler(0f, 90f, 0f);
-
-        CreateBasementHatchVisualAndPortal(
-            houseRoot,
-            "BasementHatch_Exterior",
-            cellarWorldPos,
-            "Press [E] to Enter Basement",
-            basementSpawn.transform);
-
-        CreateBasementHatchVisualAndPortal(
-            houseRoot,
-            "BasementReturn_Portal",
-            new Vector3(basementSpawnPos.x + 1.1f, basementFloorY, basementSpawnPos.z),
-            "Press [E] to Return to Cabin",
-            cabinReturnSpawn.transform);
-
-        return basementSpawn.transform;
-    }
-
-    private static void CreateBasementHatchVisualAndPortal(
-        Transform parent,
-        string name,
-        Vector3 worldPos,
-        string promptText,
-        Transform destination)
-    {
-        GameObject root = new GameObject(name);
-        root.transform.SetParent(parent, false);
-        root.transform.position = worldPos;
-
-        Color woodDark = new Color(0.22f, 0.14f, 0.09f);
-        Color ironCol = new Color(0.24f, 0.24f, 0.26f);
-
-        GameObject hatchDeck = CreateBox(root.transform, "HatchDoor", new Vector3(0f, 0.05f, 0f), new Vector3(1.6f, 0.10f, 1.6f), woodDark);
-        Collider deckCol = hatchDeck.GetComponent<Collider>();
-        if (deckCol != null) deckCol.enabled = false;
-
-        GameObject handle = CreateBox(root.transform, "HatchRing", new Vector3(0.48f, 0.12f, 0f), new Vector3(0.18f, 0.04f, 0.28f), ironCol);
-        Collider handleCol = handle.GetComponent<Collider>();
-        if (handleCol != null) handleCol.enabled = false;
-
-        GameObject lampObj = new GameObject("HatchLantern");
-        lampObj.transform.SetParent(root.transform, false);
-        lampObj.transform.localPosition = new Vector3(0f, 1.4f, 0f);
-        Light lantern = lampObj.AddComponent<Light>();
-        lantern.type = LightType.Point;
-        lantern.color = new Color(1f, 0.78f, 0.45f);
-        lantern.intensity = 1.2f;
-        lantern.range = 5f;
-
-        BoxCollider trig = root.AddComponent<BoxCollider>();
-        trig.isTrigger = true;
-        trig.center = new Vector3(0f, 1.1f, 0f);
-        trig.size = new Vector3(2.6f, 2.4f, 2.6f);
-
-        BasementPortal portal = root.AddComponent<BasementPortal>();
-        portal.promptText = promptText;
-        portal.destinationPoint = destination;
-    }
-
-    private static void CreateBasementKeepsakeDoor(Transform parent, Vector3 worldPos)
-    {
-        Color doorCol = new Color(0.28f, 0.17f, 0.10f);
-        Color trimCol = new Color(0.20f, 0.13f, 0.08f);
-
-        GameObject root = new GameObject("Basement_KeepsakeDoor");
-        root.transform.SetParent(parent, false);
-        root.transform.position = worldPos;
-
-        GameObject frame = new GameObject("KeepsakeFrame");
-        frame.transform.SetParent(root.transform, false);
-        CreateBox(frame.transform, "Jamb_L", new Vector3(0f, 1.25f, -0.82f), new Vector3(0.20f, 2.5f, 0.09f), trimCol);
-        CreateBox(frame.transform, "Jamb_R", new Vector3(0f, 1.25f,  0.82f), new Vector3(0.20f, 2.5f, 0.09f), trimCol);
-        CreateBox(frame.transform, "Lintel", new Vector3(0f, 2.46f, 0f),     new Vector3(0.22f, 0.11f, 1.72f), trimCol);
-
-        GameObject pivot = new GameObject("DoorPivot");
-        pivot.transform.SetParent(root.transform, false);
-        pivot.transform.localPosition = new Vector3(0f, 0f, -0.76f);
-        CreateBox(pivot.transform, "DoorLeaf", new Vector3(0f, 1.22f, 0.76f), new Vector3(0.09f, 2.42f, 1.52f), doorCol);
-
-        GameObject keepsakes = new GameObject("FamilyKeepsakes");
-        keepsakes.transform.SetParent(root.transform, false);
-        keepsakes.transform.localPosition = new Vector3(-0.70f, 0.35f, 0f);
-        CreateBox(keepsakes.transform, "MemoryBox", Vector3.zero, new Vector3(0.55f, 0.45f, 0.75f), new Color(0.42f, 0.26f, 0.14f));
-        CreateBox(keepsakes.transform, "FamilyPhotoFrame", new Vector3(0f, 0.36f, 0f), new Vector3(0.05f, 0.32f, 0.28f), new Color(0.85f, 0.80f, 0.72f));
-
-        GameObject lightObj = new GameObject("BasementRevealLight");
-        lightObj.transform.SetParent(root.transform, false);
-        lightObj.transform.localPosition = new Vector3(-0.35f, 1.9f, 0f);
-        Light revealLight = lightObj.AddComponent<Light>();
-        revealLight.type = LightType.Point;
-        revealLight.intensity = 2.0f;
-        revealLight.range = 7f;
-        revealLight.enabled = false;
-
-        BoxCollider trig = root.AddComponent<BoxCollider>();
-        trig.isTrigger = true;
-        trig.center = new Vector3(0.35f, 1.2f, 0f);
-        trig.size = new Vector3(3.0f, 2.6f, 3.0f);
-
-        BasementDoor bd = root.AddComponent<BasementDoor>();
-        bd.doorPivot = pivot.transform;
-        bd.keepsakeDisplayRoot = keepsakes;
-        bd.basementRevealLight = revealLight;
-
-        GameObject graveRoot = GameObject.Find("Grave_Epilogue_Placeholder");
-        if (graveRoot != null)
-        {
-            Transform cam = graveRoot.transform.Find("GraveCameraView");
-            if (cam != null) bd.graveCameraViewPoint = cam;
-        }
-    }
-
     private static void AddCabinLighting(Transform parent, Bounds b)
     {
         float ceilingLightY = b.min.y + Mathf.Min(b.size.y * 0.68f, 3.3f);
@@ -828,15 +862,21 @@ public static class CabinHouseBuilder
 
     private static void AddBasementLighting(Transform parent, Bounds b, float floorY)
     {
-        float bulbY = Mathf.Max(floorY + 2.6f, b.max.y - 0.65f);
+        float bulbY = Mathf.Min(floorY + 2.48f, b.max.y - 0.28f);
+        float spanX = b.extents.x * 0.58f;
+
+        // Three moody warm hanging bulbs spaced along the textured concrete basement hall
+        CreatePointLight(parent, "BasementBulb_StairEntry",
+            new Vector3(b.center.x + spanX, bulbY, b.center.z),
+            new Color(0.95f, 0.78f, 0.50f), 1.35f, 10.0f);
 
         CreatePointLight(parent, "BasementBulb_Center",
             new Vector3(b.center.x, bulbY, b.center.z),
-            new Color(0.95f, 0.84f, 0.65f), 2.2f, Mathf.Max(14f, b.size.magnitude * 0.9f));
+            new Color(0.90f, 0.76f, 0.54f), 1.25f, 10.5f);
 
-        CreatePointLight(parent, "BasementBulb_Accent",
-            new Vector3(b.center.x - b.extents.x * 0.4f, bulbY, b.center.z),
-            new Color(0.85f, 0.72f, 0.55f), 1.4f, 11f);
+        CreatePointLight(parent, "BasementBulb_FarEnd",
+            new Vector3(b.center.x - spanX, bulbY, b.center.z),
+            new Color(0.84f, 0.68f, 0.46f), 1.10f, 9.5f);
     }
 
     private static void CreatePointLight(Transform parent, string name, Vector3 worldPos, Color color, float intensity, float range)

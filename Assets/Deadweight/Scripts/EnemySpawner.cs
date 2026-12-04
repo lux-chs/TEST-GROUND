@@ -9,25 +9,105 @@ public class EnemySpawner : MonoBehaviour
     public List<Transform> shorelineSpawnPoints = new List<Transform>();
 
     [Header("Spawning Rules")]
-    public float minInsanityToSpawn = 50f;
-    public float baseSpawnInterval = 14f;
-    public float minSpawnInterval = 6f;
-    public int maxActiveAtPeak = 4;
-    public float fallbackMinRadius = 14f;
-    public float fallbackMaxRadius = 24f;
+    public float minInsanityToSpawn = 30f;
+    public float baseSpawnInterval = 24f;
+    public float minSpawnInterval = 13f;
+    public float catchSpawnCooldown = 18f;
+    public int maxActiveAtPeak = 2;
+    public float minPlayerSpawnDistance = 22f;
+    public float fallbackMinRadius = 24f;
+    public float fallbackMaxRadius = 36f;
+    public float cabinSafePadding = 5.5f;
     public LayerMask groundMask = ~0;
 
     private readonly List<ShadowEnemy> activeEnemies = new List<ShadowEnemy>();
     private float nextSpawnTime;
+    private float nextCatchSpawnTime;
+    private bool spawnedInvisibleDay4ThisShift;
+    private FishingController playerFishing;
+
+    private static bool cachedCabinBoundsValid;
+    private static Bounds cachedCabinBounds;
+
+    public static bool IsPositionInCabinSafeZone(Vector3 worldPos, float extraPadding = 5.5f)
+    {
+        // Underground basement is always a safe sanctuary
+        if (worldPos.y < -0.5f) return true;
+
+        Bounds b = GetCabinSafeBounds(extraPadding);
+        return worldPos.x >= b.min.x && worldPos.x <= b.max.x
+            && worldPos.z >= b.min.z && worldPos.z <= b.max.z;
+    }
+
+    public static Bounds GetCabinSafeBounds(float padding = 5.5f)
+    {
+        if (!cachedCabinBoundsValid)
+        {
+            GameObject house = GameObject.Find("Cabin_House");
+            if (house != null)
+            {
+                Transform cabinRoot = house.transform.Find(CabinHouseBuilder.CabinMarkerName) ?? house.transform;
+                Renderer[] rends = cabinRoot.GetComponentsInChildren<Renderer>(true);
+                bool init = false;
+                Bounds combined = new Bounds(new Vector3(-14f, 4f, -18f), new Vector3(24f, 10f, 36f));
+                foreach (Renderer r in rends)
+                {
+                    if (r == null) continue;
+                    if (!init)
+                    {
+                        combined = r.bounds;
+                        init = true;
+                    }
+                    else
+                    {
+                        combined.Encapsulate(r.bounds);
+                    }
+                }
+                cachedCabinBounds = combined;
+                cachedCabinBoundsValid = true;
+            }
+            else
+            {
+                cachedCabinBounds = new Bounds(new Vector3(-14f, 4f, -18f), new Vector3(24f, 10f, 36f));
+            }
+        }
+
+        Bounds padded = cachedCabinBounds;
+        padded.Expand(new Vector3(padding * 2f, 8f, padding * 2f));
+        // Keep the wooden pier (z >= 7) outside the cabin safe zone
+        if (padded.max.z > 5.2f)
+        {
+            Vector3 min = padded.min;
+            Vector3 max = padded.max;
+            max.z = 5.2f;
+            padded.SetMinMax(min, max);
+        }
+        return padded;
+    }
 
     void Start()
     {
+        cachedCabinBoundsValid = false;
         if (playerTransform == null)
         {
             BasicBehaviour player = FindAnyObjectByType<BasicBehaviour>();
-            if (player != null) playerTransform = player.transform;
+            if (player != null)
+            {
+                playerTransform = player.transform;
+                playerFishing = player.GetComponent<FishingController>();
+            }
         }
-        nextSpawnTime = Time.time + 5f;
+        else
+        {
+            playerFishing = playerTransform.GetComponent<FishingController>();
+        }
+        // Enforce balanced minimum spawn distance even if scene had old 14m serialized values
+        fallbackMinRadius = Mathf.Max(fallbackMinRadius, 24f);
+        fallbackMaxRadius = Mathf.Max(fallbackMaxRadius, 36f);
+        minPlayerSpawnDistance = Mathf.Max(minPlayerSpawnDistance, 22f);
+        baseSpawnInterval = Mathf.Max(baseSpawnInterval, 22f);
+        minSpawnInterval = Mathf.Max(minSpawnInterval, 12f);
+        nextSpawnTime = Time.time + 12f;
     }
 
     void Update()
@@ -36,7 +116,26 @@ public class EnemySpawner : MonoBehaviour
         if (GameFlowManager.Instance != null && !GameFlowManager.Instance.IsGameplayActive) return;
 
         InsanityManager insanityMgr = InsanityManager.Instance;
-        if (insanityMgr == null || insanityMgr.insanity < minInsanityToSpawn) return;
+        if (insanityMgr == null) return;
+
+        // Never spawn enemies during peaceful Morning Free Roam or sky transitions
+        if (insanityMgr.CurrentPhase == InsanityManager.DailyPhase.Morning_FreeRoam
+            || insanityMgr.CurrentPhase == InsanityManager.DailyPhase.TransitioningToSunset)
+        {
+            return;
+        }
+
+        // Never spawn enemies while player is safely inside/at the Cabin House
+        if (IsPositionInCabinSafeZone(playerTransform.position, cabinSafePadding)) return;
+
+        // Pause timed spawns while player is mid-bite or reeling in a fish so fishing feels fair
+        if (playerFishing != null && (playerFishing.CurrentState == FishingController.FishingState.Hooked
+                                      || playerFishing.CurrentState == FishingController.FishingState.Reeling))
+        {
+            return;
+        }
+
+        if (insanityMgr.insanity < minInsanityToSpawn) return;
 
         CleanupDeadReferences();
 
@@ -49,29 +148,62 @@ public class EnemySpawner : MonoBehaviour
         }
     }
 
+    public void OnQuestShiftStarted(int day)
+    {
+        spawnedInvisibleDay4ThisShift = false;
+        nextSpawnTime = Time.time + 16f;
+        nextCatchSpawnTime = Time.time + 12f;
+        if (day == 4 && DeadweightMenuLobby.ActiveDifficulty == DeadweightMenuLobby.DifficultyTier.Standard)
+        {
+            SpawnInvisibleDay4Shadow();
+        }
+    }
+
+    public void SpawnInvisibleDay4Shadow()
+    {
+        if (spawnedInvisibleDay4ThisShift || playerTransform == null) return;
+        if (IsPositionInCabinSafeZone(playerTransform.position, cabinSafePadding)) return;
+        spawnedInvisibleDay4ThisShift = true;
+        ShadowEnemy stalker = SpawnEnemy(isInvisibleVariant: true);
+        if (stalker != null)
+        {
+            DeadweightHUD.Instance?.ShowNotification("A cold draft cuts across the pier... Something unseen stalks you in the dark.", 4.2f);
+        }
+    }
+
     public void OnCatchTriggered(float currentInsanity)
     {
-        if (currentInsanity < minInsanityToSpawn || playerTransform == null) return;
+        if (playerTransform == null) return;
+        if (IsPositionInCabinSafeZone(playerTransform.position, cabinSafePadding)) return;
+
+        InsanityManager mgr = InsanityManager.Instance;
+        if (mgr != null && mgr.currentDay == 4 && DeadweightMenuLobby.ActiveDifficulty == DeadweightMenuLobby.DifficultyTier.Standard && !spawnedInvisibleDay4ThisShift)
+        {
+            SpawnInvisibleDay4Shadow();
+            nextCatchSpawnTime = Time.time + catchSpawnCooldown;
+            return;
+        }
+
+        if (currentInsanity < minInsanityToSpawn || Time.time < nextCatchSpawnTime) return;
 
         CleanupDeadReferences();
         int allowed = GetMaxAllowedEnemies(currentInsanity);
-        int toSpawn = currentInsanity >= 75f ? 2 : 1;
-
-        for (int i = 0; i < toSpawn && activeEnemies.Count < allowed; i++)
+        if (activeEnemies.Count < allowed)
         {
             SpawnEnemy();
+            nextCatchSpawnTime = Time.time + catchSpawnCooldown;
+            nextSpawnTime = Mathf.Max(nextSpawnTime, Time.time + minSpawnInterval);
         }
     }
 
     private int GetMaxAllowedEnemies(float insanity)
     {
         if (insanity < minInsanityToSpawn) return 0;
-        if (insanity < 50f) return Mathf.Min(1, maxActiveAtPeak);
-        if (insanity < 75f) return Mathf.Min(2, maxActiveAtPeak);
-        return maxActiveAtPeak;
+        if (insanity < 60f) return Mathf.Min(1, maxActiveAtPeak);
+        return Mathf.Max(1, maxActiveAtPeak);
     }
 
-    public ShadowEnemy SpawnEnemy()
+    public ShadowEnemy SpawnEnemy(bool isInvisibleVariant = false)
     {
         Vector3 spawnPos = ChooseSpawnPosition();
         GameObject enemyObj = enemyPrefab != null
@@ -80,6 +212,12 @@ public class EnemySpawner : MonoBehaviour
 
         ShadowEnemy enemy = enemyObj.GetComponent<ShadowEnemy>();
         if (enemy == null) enemy = enemyObj.AddComponent<ShadowEnemy>();
+
+        if (isInvisibleVariant)
+        {
+            enemyObj.name = "InvisibleShadowEnemy_Day4";
+            enemy.SetInvisibleVariant(true);
+        }
 
         enemy.OnDied += HandleEnemyDied;
         activeEnemies.Add(enemy);
@@ -110,22 +248,52 @@ public class EnemySpawner : MonoBehaviour
 
     private Vector3 ChooseSpawnPosition()
     {
+        float minDist = Mathf.Max(20f, minPlayerSpawnDistance);
+
         if (shorelineSpawnPoints != null && shorelineSpawnPoints.Count > 0)
         {
-            Transform best = shorelineSpawnPoints[Random.Range(0, shorelineSpawnPoints.Count)];
-            if (best != null) return best.position;
+            for (int attempt = 0; attempt < shorelineSpawnPoints.Count; attempt++)
+            {
+                Transform best = shorelineSpawnPoints[Random.Range(0, shorelineSpawnPoints.Count)];
+                if (best == null) continue;
+                if (IsPositionInCabinSafeZone(best.position, cabinSafePadding)) continue;
+                if (playerTransform != null && Vector3.Distance(best.position, playerTransform.position) < minDist) continue;
+                return best.position;
+            }
         }
 
-        float angle = Random.Range(0f, Mathf.PI * 2f);
-        float dist = Random.Range(fallbackMinRadius, fallbackMaxRadius);
-        Vector3 candidate = playerTransform.position + new Vector3(Mathf.Cos(angle) * dist, 5f, Mathf.Sin(angle) * dist);
+        float minR = Mathf.Max(minDist, fallbackMinRadius);
+        float maxR = Mathf.Max(minR + 6f, fallbackMaxRadius);
+        Vector3 origin = playerTransform != null ? playerTransform.position : Vector3.zero;
 
-        if (Physics.Raycast(candidate, Vector3.down, out RaycastHit hit, 25f, groundMask, QueryTriggerInteraction.Ignore))
+        // Try up to 20 candidates outside the Cabin House safe zone and at safe distance from the player
+        for (int attempt = 0; attempt < 20; attempt++)
         {
-            return hit.point + Vector3.up * 0.05f;
+            float angle = Random.Range(0f, Mathf.PI * 2f);
+            float dist = Random.Range(minR, maxR);
+            Vector3 candidate = origin + new Vector3(Mathf.Cos(angle) * dist, 5f, Mathf.Sin(angle) * dist);
+            if (IsPositionInCabinSafeZone(candidate, cabinSafePadding)) continue;
+
+            if (Physics.Raycast(candidate, Vector3.down, out RaycastHit hit, 25f, groundMask, QueryTriggerInteraction.Ignore))
+            {
+                Vector3 pos = hit.point + Vector3.up * 0.05f;
+                if (!IsPositionInCabinSafeZone(pos, cabinSafePadding) && Vector3.Distance(pos, origin) >= minDist)
+                {
+                    return pos;
+                }
+            }
+            else
+            {
+                Vector3 flat = new Vector3(candidate.x, 0.05f, candidate.z);
+                if (!IsPositionInCabinSafeZone(flat, cabinSafePadding))
+                {
+                    return flat;
+                }
+            }
         }
 
-        return playerTransform.position + new Vector3(Mathf.Cos(angle) * dist, 0f, Mathf.Sin(angle) * dist);
+        // Safe fallback far down the east shoreline away from the Cabin House
+        return new Vector3(Mathf.Max(24f, origin.x + minR), 0.05f, Mathf.Min(5.5f, origin.z));
     }
 
     private GameObject CreatePlaceholderShadowEnemy(Vector3 position)

@@ -69,7 +69,7 @@ public static class DeadweightSceneSetup
         if (hotbar != null)
         {
             Undo.RecordObject(hotbar, "Wire Deadweight Starting Loadout");
-            hotbar.startingItems = new ItemData[] { rodData, rifleData, null, null };
+            hotbar.startingItems = new ItemData[] { null, rodData, rifleData, null };
             EditorUtility.SetDirty(hotbar);
         }
 
@@ -81,6 +81,7 @@ public static class DeadweightSceneSetup
     {
         CleanMissingScriptsInScene(logIfZero: false);
         CreateAndWireItemData();
+        LowPolyEnvironmentAssetImporter.EnsureAssetsPrepared(forceRebuild: false);
         DeadweightPlaceholderPrefabs.CreateAllPlaceholderPrefabs();
         DeadweightUIBuilder.EnsureEventSystemReady();
         DeadweightUIBuilder.EnsureGameplaySystemsAndUI();
@@ -126,7 +127,7 @@ public static class DeadweightSceneSetup
 
         // Prepare FurnishedCabin + Basement3D assets & rebuild Cabin_House
         Basement3DAssetImporter.EnsureAssetsPrepared(forceRebuild: false);
-        GameObject house = CabinHouseBuilder.BuildOrRebuildHouse(new Vector3(-14f, 0f, -4f), removeLegacyRootWalls: true);
+        GameObject house = CabinHouseBuilder.BuildOrRebuildHouse(new Vector3(-14f, 0f, -18f), removeLegacyRootWalls: true);
         Undo.RegisterCreatedObjectUndo(house, "Build Furnished Cabin & Basement");
 
         // Basement Door (wired inside Cabin_House if created, otherwise fallback)
@@ -213,11 +214,49 @@ public static class DeadweightSceneSetup
     public static void RebuildCabinHouseMenu()
     {
         Basement3DAssetImporter.EnsureAssetsPrepared(forceRebuild: true);
-        GameObject house = CabinHouseBuilder.BuildOrRebuildHouse(new Vector3(-14f, 0f, -4f), removeLegacyRootWalls: true);
+        GameObject house = CabinHouseBuilder.BuildOrRebuildHouse(new Vector3(-14f, 0f, -18f), removeLegacyRootWalls: true);
         Undo.RegisterCreatedObjectUndo(house, "Rebuild Furnished Cabin & Basement");
         Selection.activeGameObject = house;
         EditorSceneManager.MarkSceneDirty(EditorSceneManager.GetActiveScene());
         Debug.Log("[Deadweight] Rebuilt Cabin_House using FurnishedCabin (PFB_Building_Full) and Basement3D (Basement.fbx).");
+    }
+
+    [MenuItem("Tools/Deadweight/12. Rebuild Low Poly Environment (Terrain & Water)")]
+    public static void RebuildLowPolyEnvironmentMenu()
+    {
+        LowPolyEnvironmentAssetImporter.EnsureAssetsPrepared(forceRebuild: false);
+        PSXGraveyardAssetImporter.EnsureAssetsPrepared(forceRebuild: true);
+        DeadweightPlaceholderPrefabs.CreateDistinctNpcPrefabs();
+        BlackwaterNpcFactory.RepairBrokenSceneNpcs();
+        GameObject env = LowPolyEnvironmentBuilder.BuildOrRebuildEnvironment(shorelineZ: 7.5f, forceRebuild: true);
+        GameObject grave = PSXGraveyardBuilder.BuildOrRebuildGraveyard(forceRebuild: true);
+        if (env != null)
+        {
+            Undo.RegisterCreatedObjectUndo(env, "Rebuild Low Poly Environment");
+            Selection.activeGameObject = env;
+        }
+        if (grave != null)
+        {
+            Undo.RegisterCreatedObjectUndo(grave, "Rebuild PSX Horror Graveyard");
+        }
+        AssetDatabase.SaveAssets();
+        EditorSceneManager.MarkSceneDirty(EditorSceneManager.GetActiveScene());
+        Debug.Log("[Deadweight] Rebuilt LowPoly_Environment, PSX Horror Graveyard, and Harbor NPCs.");
+    }
+
+    [MenuItem("Tools/Deadweight/14. Rebuild PSX Horror Graveyard")]
+    public static void RebuildPSXGraveyardMenu()
+    {
+        PSXGraveyardAssetImporter.EnsureAssetsPrepared(forceRebuild: true);
+        GameObject grave = PSXGraveyardBuilder.BuildOrRebuildGraveyard(forceRebuild: true);
+        if (grave != null)
+        {
+            Undo.RegisterCreatedObjectUndo(grave, "Rebuild PSX Horror Graveyard");
+            Selection.activeGameObject = grave;
+        }
+        AssetDatabase.SaveAssets();
+        EditorSceneManager.MarkSceneDirty(EditorSceneManager.GetActiveScene());
+        Debug.Log("[Deadweight] Rebuilt PSX Horror Graveyard on the east harbor clearing.");
     }
 
     [MenuItem("Tools/Deadweight/6. Apply Boat Color Palette")]

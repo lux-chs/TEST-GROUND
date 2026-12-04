@@ -1,8 +1,10 @@
 using System.Collections;
+using System.Collections.Generic;
 using UnityEngine;
 
 public class BossEnemy : MonoBehaviour, IDamageable
 {
+    public static readonly List<BossEnemy> ActiveBosses = new List<BossEnemy>();
     [Header("Boss Identity & Stats")]
     public string bossDisplayName = "THE DROWNING ECHO";
     public float maxHealth = 350f;
@@ -36,6 +38,16 @@ public class BossEnemy : MonoBehaviour, IDamageable
     private Color[] baseColors;
 
     public bool IsDefeated => isDefeated;
+
+    void OnEnable()
+    {
+        if (!ActiveBosses.Contains(this)) ActiveBosses.Add(this);
+    }
+
+    void OnDisable()
+    {
+        ActiveBosses.Remove(this);
+    }
 
     void Awake()
     {
@@ -176,6 +188,7 @@ public class BossEnemy : MonoBehaviour, IDamageable
     {
         isDefeated = true;
         isLunging = false;
+        ActiveBosses.Remove(this);
         SetAnimatorFloat("Speed", 0f);
         DeadweightHUD.Instance?.HideBossBar();
 

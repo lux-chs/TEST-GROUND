@@ -1,9 +1,10 @@
-﻿using UnityEngine;
+using UnityEngine;
 
 // FlyBehaviour inherits from GenericBehaviour. This class corresponds to the flying behaviour.
 public class FlyBehaviour : GenericBehaviour
 {
 	public string flyButton = "Fly";              // Default fly button.
+	public bool allowFlyMode = false;             // Disabled in Blackwater so [F] is reserved cleanly for Pickup / Boat Deck.
 	public float flySpeed = 4.0f;                 // Default flying speed.
 	public float sprintFactor = 2.0f;             // How much sprinting affects fly speed.
 	public float flyMaxVerticalAngle = 60f;       // Angle to clamp camera vertical movement when flying.
@@ -25,6 +26,8 @@ public class FlyBehaviour : GenericBehaviour
 	// Update is used to set features regardless the active behaviour.
 	void Update()
 	{
+		if (!allowFlyMode) return;
+
 		// Toggle fly by input, only if there is no overriding state or temporary transitions.
 		if (Input.GetButtonDown(flyButton) && !behaviourManager.IsOverriding() 
 			&& !behaviourManager.GetTempLockStatus(behaviourManager.GetDefaultBehaviour))

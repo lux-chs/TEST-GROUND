@@ -20,6 +20,7 @@ public static class BlackwaterUITheme
 
     private static BlackwaterUIAssets cachedAssets;
     private static readonly Dictionary<string, Sprite> runtimeSpriteCache = new Dictionary<string, Sprite>();
+    private static Sprite cachedCoolerIcon;
 
     public static BlackwaterUIAssets Assets
     {
@@ -51,11 +52,16 @@ public static class BlackwaterUITheme
     public static Sprite SlotSelected => GetSprite(Assets != null ? Assets.slotSelected : null, FogThemeRoot + "/slot_selected.png", new Vector4(5, 19, 5, 18));
     public static Sprite SlotEquipped => GetSprite(Assets != null ? Assets.slotEquipped : null, FogThemeRoot + "/slot_equipped.png", new Vector4(5, 19, 5, 18));
     public static Sprite MenuBand => GetSprite(Assets != null ? Assets.menuBand : null, FogThemeRoot + "/menu_band.png", new Vector4(4, 7, 16, 6));
+    public static Sprite MenuHover => GetSprite(Assets != null ? Assets.menuHover : null, FogThemeRoot + "/menu_hover.png", new Vector4(4, 7, 16, 6));
+    public static Sprite Divider => GetSprite(Assets != null ? Assets.divider : null, FogThemeRoot + "/divider.png", Vector4.zero);
 
     public static Sprite BarSteady => GetSprite(Assets != null ? Assets.barSteady : null, StatusRoot + "/bar_steady.png", Vector4.zero);
     public static Sprite BarHurt => GetSprite(Assets != null ? Assets.barHurt : null, StatusRoot + "/bar_hurt.png", Vector4.zero);
     public static Sprite BarCritical => GetSprite(Assets != null ? Assets.barCritical : null, StatusRoot + "/bar_critical.png", Vector4.zero);
     public static Sprite BarPoison => GetSprite(Assets != null ? Assets.barPoison : null, StatusRoot + "/bar_poison.png", Vector4.zero);
+    public static Sprite EcgSteady => GetSprite(Assets != null ? Assets.ecgSteady : null, StatusRoot + "/ecg_steady.png", Vector4.zero);
+    public static Sprite EcgHurt => GetSprite(Assets != null ? Assets.ecgHurt : null, StatusRoot + "/ecg_hurt.png", Vector4.zero);
+    public static Sprite EcgCritical => GetSprite(Assets != null ? Assets.ecgCritical : null, StatusRoot + "/ecg_critical.png", Vector4.zero);
 
     public static Sprite IconSanityPill => GetSprite(Assets != null ? Assets.iconSanityPill : null, IconsLargeRoot + "/salve_tin.png", Vector4.zero);
     public static Sprite IconPistol => GetSprite(Assets != null ? Assets.iconPistol : null, WeaponIconPath, Vector4.zero)
@@ -65,6 +71,79 @@ public static class BlackwaterUITheme
     public static Sprite IconFirstAid => GetSprite(Assets != null ? Assets.iconFirstAid : null, IconsLargeRoot + "/first_aid_kit.png", Vector4.zero);
     public static Sprite IconNote => GetSprite(Assets != null ? Assets.iconNote : null, IconsLargeRoot + "/note.png", Vector4.zero);
     public static Sprite IconKey => GetSprite(Assets != null ? Assets.iconKey : null, IconsLargeRoot + "/key_skeleton.png", Vector4.zero);
+    public static Sprite IconCooler => GetOrCreateCoolerIcon();
+
+    private static Sprite GetOrCreateCoolerIcon()
+    {
+        if (cachedCoolerIcon != null) return cachedCoolerIcon;
+
+        const int w = 32;
+        const int h = 32;
+        Texture2D tex = new Texture2D(w, h, TextureFormat.RGBA32, false)
+        {
+            name = "Icon_FishCooler_Procedural",
+            filterMode = FilterMode.Point,
+            wrapMode = TextureWrapMode.Clamp
+        };
+
+        Color clear = new Color(0f, 0f, 0f, 0f);
+        Color outline = new Color(0.08f, 0.11f, 0.14f, 1f);
+        Color bodyDark = new Color(0.14f, 0.36f, 0.50f, 1f);
+        Color bodyMid = new Color(0.20f, 0.50f, 0.68f, 1f);
+        Color bodyLight = new Color(0.30f, 0.64f, 0.80f, 1f);
+        Color lidWhite = new Color(0.92f, 0.94f, 0.96f, 1f);
+        Color lidShade = new Color(0.74f, 0.79f, 0.84f, 1f);
+        Color latchCol = new Color(0.24f, 0.27f, 0.30f, 1f);
+        Color handleCol = new Color(0.84f, 0.88f, 0.91f, 1f);
+        Color baseTrim = new Color(0.18f, 0.21f, 0.24f, 1f);
+
+        Color[] px = new Color[w * h];
+        for (int i = 0; i < px.Length; i++) px[i] = clear;
+
+        void FillRect(int x0, int y0, int x1, int y1, Color c)
+        {
+            for (int y = Mathf.Max(0, y0); y <= Mathf.Min(h - 1, y1); y++)
+            for (int x = Mathf.Max(0, x0); x <= Mathf.Min(w - 1, x1); x++)
+                px[y * w + x] = c;
+        }
+
+        // Side carry handles
+        FillRect(2, 13, 4, 18, outline);
+        FillRect(3, 14, 4, 17, handleCol);
+        FillRect(27, 13, 29, 18, outline);
+        FillRect(27, 14, 28, 17, handleCol);
+
+        // Main cooler outline
+        FillRect(4, 6, 27, 24, outline);
+        // Bottom skid trim
+        FillRect(5, 7, 26, 8, baseTrim);
+        // Marine blue insulated body
+        FillRect(5, 9, 26, 18, bodyMid);
+        FillRect(5, 9, 26, 10, bodyDark);
+        FillRect(6, 16, 25, 17, bodyLight);
+        // Vertical cooler ribs
+        FillRect(9, 10, 10, 17, bodyDark);
+        FillRect(15, 10, 16, 17, bodyDark);
+        FillRect(21, 10, 22, 17, bodyDark);
+        // White insulated overhanging lid
+        FillRect(3, 19, 28, 25, outline);
+        FillRect(4, 20, 27, 24, lidWhite);
+        FillRect(4, 20, 27, 20, lidShade);
+        // Lid top recessed ridge
+        FillRect(7, 23, 24, 23, lidShade);
+        // Two front draw latches spanning lid seam
+        FillRect(9, 16, 11, 21, outline);
+        FillRect(10, 17, 10, 20, latchCol);
+        FillRect(20, 16, 22, 21, outline);
+        FillRect(21, 17, 21, 20, latchCol);
+
+        tex.SetPixels(px);
+        tex.Apply();
+
+        cachedCoolerIcon = Sprite.Create(tex, new Rect(0, 0, w, h), new Vector2(0.5f, 0.5f), 32f);
+        cachedCoolerIcon.name = "Icon_FishCooler_Sprite";
+        return cachedCoolerIcon;
+    }
 
     public static void ApplySlicedSprite(Image image, Sprite sprite, Color tint)
     {

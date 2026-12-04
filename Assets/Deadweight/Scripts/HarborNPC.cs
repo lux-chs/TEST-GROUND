@@ -9,7 +9,8 @@ public class HarborNPC : MonoBehaviour
         Barnaby_Shopkeeper,
         RustyPete_Gunsmith,
         SisterMara_Lighthouse,
-        BoyOnPier
+        BoyOnPier,
+        ForemanVance_QuestGiver
     }
 
     private static int nearbyShopNpcCount;
@@ -28,94 +29,286 @@ public class HarborNPC : MonoBehaviour
 
     void Update()
     {
-        if (!PlayerInRange || Time.timeScale == 0f) return;
+        if (!PlayerInRange || BlackwaterInputGuard.IsUiBlockingGameplay) return;
 
         // Avoid conflicting prompts while steering/riding the boat
         if (BoatController.ActiveBoat != null && BoatController.ActiveBoat.IsPlayerAboard) return;
 
+        InsanityManager mgr = InsanityManager.Instance;
         BlackwaterLoopManager loop = BlackwaterLoopManager.Instance;
-        int day = loop != null ? loop.currentDay : 1;
+        int day = mgr != null ? mgr.currentDay : (loop != null ? loop.currentDay : 1);
 
         string prompt = role switch
         {
-            NPCRole.Barnaby_Shopkeeper => "Barnaby (Shopkeeper): [E] Sell Fish & Buy Sanity Pills",
+            NPCRole.ForemanVance_QuestGiver => GetForemanPrompt(mgr, day),
+            NPCRole.Barnaby_Shopkeeper => day < 3
+                ? "Barnaby (Shopkeeper): [E] Sell Fish & Harbor Gear"
+                : (loop != null && !loop.pillsUnlocked
+                    ? "Barnaby (Shopkeeper): [E] Unlock Sanity Pills & Shop (Day 3)"
+                    : "Barnaby (Shopkeeper): [E] Sell Fish, Buy Pills & Perks"),
             NPCRole.RustyPete_Gunsmith => day < 3
                 ? "Rusty Pete (Gunsmith): [E] Talk"
-                : "Rusty Pete (Gunsmith): [E] Upgrade Gun (Damage / Reload / Clip)",
-            NPCRole.SisterMara_Lighthouse => "Sister Mara (Lighthouse): [E] Upgrade Boat Spotlight  |  [F] Daily Sanity Blessing",
+                : (loop != null && !loop.gunUnlocked
+                    ? "Rusty Pete (Gunsmith): [E] Claim Hunting Rifle (Day 3 Unlock)"
+                    : "Rusty Pete (Gunsmith): [E] Upgrade Gun (Damage / Reload / Clip)"),
+            NPCRole.SisterMara_Lighthouse => day < 3
+                ? "Sister Mara (Lighthouse): [E] Talk  |  [B] Daily Sanity Blessing"
+                : (loop != null && !loop.spotlightUnlocked
+                    ? "Sister Mara (Lighthouse): [E] Unlock Boat Spotlight (Day 3)  |  [B] Daily Sanity Blessing"
+                    : "Sister Mara (Lighthouse): [E] Upgrade Boat Spotlight  |  [B] Daily Sanity Blessing"),
             NPCRole.BoyOnPier => "Boy on the Pier: [E] Talk",
-            _ => "Press [E] to Talk"
+            _ => "[E] Talk"
         };
         DeadweightHUD.Instance?.ShowPrompt(prompt);
 
-        if (Input.GetKeyDown(KeyCode.E))
+        if (Input.GetKeyDown(KeyCode.E) && BlackwaterInputGuard.TryConsumeInteract())
         {
             DeadweightHUD.Instance?.HidePrompt();
             InteractPrimary();
         }
-        else if (role == NPCRole.SisterMara_Lighthouse && Input.GetKeyDown(KeyCode.F))
+        else if (role == NPCRole.SisterMara_Lighthouse && Input.GetKeyDown(KeyCode.B))
         {
             DeadweightHUD.Instance?.HidePrompt();
             BlackwaterLoopManager.Instance?.TrySisterMaraBlessing();
         }
     }
 
+    private static string GetForemanPrompt(InsanityManager mgr, int day)
+    {
+        if (mgr == null) return "Foreman Vance (Harbor Master): [E] Talk";
+
+        switch (mgr.CurrentPhase)
+        {
+            case InsanityManager.DailyPhase.Morning_FreeRoam:
+                return $"Foreman Vance (Quest Giver): [E] Start Day {day} Shift (Quota: {mgr.TargetCatchesToday} Fish — Transitions to Sunset)";
+            case InsanityManager.DailyPhase.Sunset_QuestActive:
+                if (mgr.IsLastDay && mgr.IsBossCatchReady)
+                    return "Foreman Vance: [E] Talk (Something massive waits in the deep...)";
+                if (mgr.CanTurnInQuest)
+                    return $"Foreman Vance (Quest Giver): [E] Turn In Day {day} Catch & Finish Shift";
+                return $"Foreman Vance: [E] Check Day {day} Quota ({mgr.CatchesToday}/{mgr.TargetCatchesToday} Fish)";
+            case InsanityManager.DailyPhase.Night_TurnInRequired:
+                return $"Foreman Vance (Quest Giver): [E] Turn In Day {day} Job & Collect Pay";
+            case InsanityManager.DailyPhase.Night_ReadyToSleep:
+                return "Foreman Vance: [E] Talk (Job complete — head to your cabin bed to rest)";
+            default:
+                return "Foreman Vance: [E] Talk";
+        }
+    }
+
     private void InteractPrimary()
     {
+        InsanityManager mgr = InsanityManager.Instance;
         BlackwaterLoopManager loop = BlackwaterLoopManager.Instance;
-        int day = loop != null ? loop.currentDay : 1;
+        int day = mgr != null ? mgr.currentDay : (loop != null ? loop.currentDay : 1);
+        float sanity = mgr != null ? mgr.SanityPercent : (loop != null ? loop.sanity : 100f);
 
         switch (role)
         {
-            case NPCRole.Barnaby_Shopkeeper:
-                if (day >= 5)
-                {
-                    DeadweightHUD.Instance?.ShowNotification("Barnaby: \"Shortages everywhere, kid. Sanity Pill prices went up.\"", 3.0f);
-                }
-                else if (day == 1)
-                {
-                    DeadweightHUD.Instance?.ShowNotification("Barnaby: \"Waters are calm today—fill your hold with cod and mackerel while you can.\"", 3.2f);
-                }
-                DeadweightInventoryUI.Instance?.Open(startOnShopPage: false);
+            case NPCRole.ForemanVance_QuestGiver:
+                InteractForemanVance(mgr, loop, day);
                 break;
 
-            case NPCRole.RustyPete_Gunsmith:
-                if (day < 3)
+            case NPCRole.Barnaby_Shopkeeper:
+                if (day >= 3 && loop != null && !loop.pillsUnlocked)
                 {
-                    DeadweightHUD.Instance?.ShowNotification("Rusty Pete: \"Something woke up in the deep. Come back Day 3—I'll have your gun ready.\"", 3.5f);
+                    loop.UnlockPillsFromStory(transform, playCutscene: true, onComplete: () =>
+                    {
+                        DeadweightInventoryUI.Instance?.Open(startOnShopPage: true, isBarnabyShop: true);
+                    });
                 }
                 else
                 {
-                    DeadweightHUD.Instance?.ShowNotification("Rusty Pete: \"Keep that rifle loaded for the voyage back. Upgrade damage, reload, and clip here.\"", 3.2f);
-                    DeadweightInventoryUI.Instance?.Open(startOnShopPage: true);
+                    ShowBarnabyDialogue(day);
+                    DeadweightInventoryUI.Instance?.Open(startOnShopPage: false, isBarnabyShop: true);
+                }
+                break;
+
+            case NPCRole.RustyPete_Gunsmith:
+                if (day >= 3 && loop != null && !loop.gunUnlocked)
+                {
+                    loop.UnlockGunFromStory(transform, playCutscene: true);
+                }
+                else
+                {
+                    ShowRustyPeteDialogue(day);
+                    if (day >= 3)
+                    {
+                        DeadweightInventoryUI.Instance?.Open(startOnShopPage: true, isBarnabyShop: false);
+                    }
                 }
                 break;
 
             case NPCRole.SisterMara_Lighthouse:
-                if (loop != null && loop.UpgradeSpotlight())
+                if (day >= 3 && loop != null && !loop.spotlightUnlocked)
                 {
-                    if (BoatController.ActiveBoat != null)
+                    loop.UnlockSpotlightFromStory(transform, playCutscene: true);
+                }
+                else
+                {
+                    ShowSisterMaraDialogue(day);
+                    if (day >= 3 && loop != null && loop.UpgradeSpotlight())
                     {
-                        BoatController.ActiveBoat.RefreshSpotlightVisuals();
+                        if (BoatController.ActiveBoat != null)
+                        {
+                            BoatController.ActiveBoat.RefreshSpotlightVisuals();
+                        }
                     }
                 }
                 break;
 
             case NPCRole.BoyOnPier:
-                if (loop != null && loop.JumpscaredToday)
-                {
-                    DeadweightHUD.Instance?.ShowNotification("Boy on the Pier: \"Told you not to stay out when the water goes black... It almost got you.\"", 3.8f);
-                }
-                else if (day >= 6)
-                {
-                    DeadweightHUD.Instance?.ShowNotification("Boy on the Pier: \"The sea remembers everyone who sinks here. Tomorrow is the last night.\"", 3.8f);
-                }
-                else
-                {
-                    DeadweightHUD.Instance?.ShowNotification("Boy on the Pier: \"Don't stay out when the water goes black, mister...\"", 3.2f);
-                }
+                ShowBoyOnPierDialogue(day, sanity, loop != null && loop.JumpscaredToday);
                 break;
         }
+    }
+
+    private static void InteractForemanVance(InsanityManager mgr, BlackwaterLoopManager loop, int day)
+    {
+        if (mgr == null) return;
+
+        if (mgr.CurrentPhase == InsanityManager.DailyPhase.Morning_FreeRoam)
+        {
+            // Story check on Day 3+: Remind player to claim Rusty Pete's gun before heading out into monster waters!
+            if (day >= 3 && loop != null && !loop.gunUnlocked)
+            {
+                DeadweightHUD.Instance?.ShowNotification(
+                    "Foreman Vance: \"Hold on — grab the gun Rusty Pete left for you by the pier before you step aboard! Things wake up at sunset now.\"",
+                    5.2f);
+                return;
+            }
+
+            string startLine = day switch
+            {
+                1 => "Foreman Vance: \"Done walking the dock? Sun's starting to dip—best time to cast a line and clear your head. Today's quota is 5 fish. Hop in the boat, I'll cast off the ropes.\"",
+                2 => "Foreman Vance: \"Hope you stocked up while the sun was high. Fog's rolling in for sunset, and the buyers want 8 fish tonight. Ready to head out?\"",
+                3 => "Foreman Vance: \"Grab the gun Pete left by the pier before you step aboard—things wake up at sunset now. Get me 10 fish and make it back in one piece.\"",
+                4 => "Foreman Vance: \"You've got that hollow look in your eyes already. Folks are whispering about your basement—just keep your head straight. I need 12 fish before pitch-black.\"",
+                _ => "Foreman Vance: \"This is it. Final sunset. Catch 10 fish, face whatever's waiting for you out in the deep, and maybe you'll finally get some peace.\""
+            };
+            DeadweightHUD.Instance?.ShowNotification(startLine, 5.5f);
+            mgr.BeginDailyQuestWithSunsetTransition();
+            return;
+        }
+
+        if (mgr.CanTurnInQuest)
+        {
+            bool zeroSanityFallback = (loop != null && loop.JumpscaredToday) || mgr.SanityPercent <= 0.5f;
+            int wage = mgr.TurnInDailyQuest();
+            string turnInLine;
+            if (zeroSanityFallback)
+            {
+                turnInLine = day switch
+                {
+                    1 => $"Foreman Vance: \"You're already losing your nerve on Day 1? Pull yourself together, get some rest, and try again tomorrow.\" (+${wage} wage)",
+                    2 => $"Foreman Vance: \"Look at you, pale as a ghost. Whatever you think you saw out in that fog, leave it out there. Patch up and rest.\" (+${wage} wage)",
+                    3 => $"Foreman Vance: \"I heard you screaming from the pier! Buy some pills from Barnaby, clean your gun, and get some rest.\" (+${wage} wage)",
+                    _ => $"Foreman Vance: \"You came limping back with wild eyes! Take your medicine and get to bed—tomorrow is your final shift.\" (+${wage} wage)"
+                };
+            }
+            else
+            {
+                turnInLine = day switch
+                {
+                    1 => $"Foreman Vance: \"One, two, three... five. Clean catch. Here's your pay (+${wage}). The job is done—go home and get some rest.\"",
+                    2 => $"Foreman Vance: \"Eight fish. Wait... what are you staring at? They're just mackerel—stop looking at the bucket like you've seen a corpse. Job is done (+${wage}). Go rest.\"",
+                    3 => $"Foreman Vance: \"Ten fish, and you're still breathing. Heard gunshots off the water. Visit Barnaby for pills if your head's spinning. Job is done (+${wage})—you may now rest.\"",
+                    _ => $"Foreman Vance: \"Twelve on the dot. Your hands are shaking. Spend every coin you have on ammo and pills tomorrow morning. Job is done (+${wage})—go rest.\""
+                };
+            }
+            DeadweightHUD.Instance?.ShowNotification(turnInLine, 5.5f);
+            return;
+        }
+
+        if (mgr.CurrentPhase == InsanityManager.DailyPhase.Night_ReadyToSleep)
+        {
+            DeadweightHUD.Instance?.ShowNotification("Foreman Vance: \"Your shift's already logged and paid. Head back to your cabin bed and get some sleep.\"", 3.5f);
+            return;
+        }
+
+        if (mgr.IsLastDay && mgr.IsBossCatchReady)
+        {
+            DeadweightHUD.Instance?.ShowNotification("Foreman Vance: \"Something huge is thrashing beneath the black water. Cast your line and face it.\"", 4.0f);
+            return;
+        }
+
+        int remaining = Mathf.Max(0, mgr.TargetCatchesToday - mgr.CatchesToday);
+        DeadweightHUD.Instance?.ShowNotification($"Foreman Vance: \"Still short by {remaining} fish ({mgr.CatchesToday}/{mgr.TargetCatchesToday}). Bring back the rest before you clock out.\"", 3.5f);
+    }
+
+    private static void ShowBarnabyDialogue(int day)
+    {
+        string line = day switch
+        {
+            1 => "Barnaby: \"Quiet one, aren't you? Bring me whatever you pull out of Blackwater—cod, mackerel, anything. Good work keeps an idle mind busy.\"",
+            2 => "Barnaby: \"You look like you didn't sleep a wink. Pull up anything strange out there? Toss it in the crate and I'll still pay coin for it.\"",
+            3 => "Barnaby: \"You're looking pale around the edges, friend. I just stocked Sanity Pills, HP Pills, and harbor perks under the counter.\"",
+            4 => "Barnaby: \"People around the dock are uneasy—saying you've been locking yourself in your basement. Buy your pills and perks before sunset.\"",
+            _ => "Barnaby: \"One more shift, right? Take every pill and perk you can afford. Don't look at what's hanging off your hook when the water turns black.\""
+        };
+        DeadweightHUD.Instance?.ShowNotification(line, 4.2f);
+    }
+
+    private static void ShowRustyPeteDialogue(int day)
+    {
+        string line = day switch
+        {
+            1 => "Rusty Pete: \"New regular for Vance's quota, huh? Enjoy the calm water while it lasts. Blackwater's quiet now, but she never stays asleep for long.\"",
+            2 => "Rusty Pete: \"Saw shadows circling the buoys before dawn. Bigger than sharks. Come back Day 3—I'll have your gun tuned and ready.\"",
+            3 => "Rusty Pete: \"Things are waking up out there at sunset. Keep your rifle loaded—upgrade damage, reload, and clip size here.\"",
+            4 => "Rusty Pete: \"Heard your shots ringing across the bay last night! Bring me spare coin to tune that barrel—whatever's hunting you is coming in packs tonight.\"",
+            _ => "Rusty Pete: \"A blood-red morning like this means something deep wants to be pulled up. Don't run from it. Finish your quota and settle it tonight.\""
+        };
+        DeadweightHUD.Instance?.ShowNotification(line, 4.2f);
+    }
+
+    private static void ShowSisterMaraDialogue(int day)
+    {
+        string line = day switch
+        {
+            1 => "Sister Mara: \"Blessings on your voyage, traveler. Keep your lantern trimmed—the deep water reflects what a man carries in his heart.\"",
+            2 => "Sister Mara: \"The lighthouse beam barely cut through last night's mist. When the fog thickens, it isn't just weather—it's grief trying to blind you.\"",
+            3 => "Sister Mara: \"Medicine only hides the guilt; it doesn't forgive you. Let me reinforce your boat's spotlight so you can see the truth beneath the surface.\"",
+            4 => "Sister Mara: \"Can you hear it beneath the floorboards? People fear what they think you hide in your house... only you know what's really down there.\"",
+            _ => "Sister Mara: \"Today the water will pull up the heaviest thing you've been carrying. Keep your light burning bright, keep your sanity above the waterline, and listen when she speaks.\""
+        };
+        DeadweightHUD.Instance?.ShowNotification(line, 4.4f);
+    }
+
+    private static void ShowBoyOnPierDialogue(int day, float sanity, bool jumpscaredToday)
+    {
+        string line;
+        if (jumpscaredToday)
+        {
+            line = "Boy on the Pier: \"Told you not to stay out when the water goes black... It almost got you.\"";
+        }
+        else if (day == 1)
+        {
+            line = "Boy on the Pier: \"You're the fisherman from the house up the hill. Don't drop your rod in the deep part—nobody ever goes down to get it.\"";
+        }
+        else if (day == 2)
+        {
+            line = "Boy on the Pier: \"The fish under the pier were whispering about you last night. They said you left the front door open.\"";
+        }
+        else if (day == 3)
+        {
+            line = sanity >= 50f
+                ? "Boy on the Pier: \"Mister Pete gave you a loud boom-stick. Do you think you could have saved them if you had it back then?\""
+                : "Boy on the Pier: \"Why are your hands red, mister? Everybody in town thinks you hid a body in the basement.\"";
+        }
+        else if (day == 4)
+        {
+            line = sanity >= 50f
+                ? "Boy on the Pier: \"Barnaby eats his own candy pills all night long. He still cries in his sleep, though.\""
+                : "Boy on the Pier: \"You were too late walking home, mister. You saw the house from far away and didn't run fast enough.\"";
+        }
+        else
+        {
+            line = sanity >= 50f
+                ? "Boy on the Pier: \"Last day. Whatever's pulling on your line tonight... she's been waiting to talk to you.\""
+                : "Boy on the Pier: \"She's waiting at the bottom, mister. Reel her in. See what you couldn't protect.\"";
+        }
+        DeadweightHUD.Instance?.ShowNotification(line, 4.4f);
     }
 
     void OnTriggerEnter(Collider other)

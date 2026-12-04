@@ -29,6 +29,7 @@ public class DeadweightMenuLobby : MonoBehaviour
     }
 
     public static DeadweightMenuLobby Instance { get; private set; }
+    public static DifficultyTier ActiveDifficulty { get; private set; } = DifficultyTier.Standard;
 
     [Header("Startup")]
     public bool showMenuOnStart = true;
@@ -73,8 +74,9 @@ public class DeadweightMenuLobby : MonoBehaviour
     public GameObject[] extraGameplayUIRoots;
 
     private ScreenMode currentMode = ScreenMode.Hidden;
-    private SupplyPerk selectedPerk = SupplyPerk.ReinforcedTackle;
     private DifficultyTier selectedDifficulty = DifficultyTier.Standard;
+
+    public DifficultyTier SelectedDifficulty => selectedDifficulty;
 
     private Camera mainCam;
     private ThirdPersonOrbitCamBasic orbitCam;
@@ -84,6 +86,12 @@ public class DeadweightMenuLobby : MonoBehaviour
     private float baseRifleDamage = -1f;
     private float baseMaxHealth = -1f;
     private int baseBossTaps = -1;
+
+    // Developer Panel access (Settings > DEVELOPER PANEL -> password prompt)
+    private Button devPanelAccessButton;
+    private GameObject devPasswordOverlay;
+    private TMP_InputField devPasswordField;
+    private TextMeshProUGUI devPasswordErrorText;
 
     public bool IsMenuOrLobbyOpen => currentMode == ScreenMode.MainMenu
                                      || currentMode == ScreenMode.Lobby
@@ -115,7 +123,13 @@ public class DeadweightMenuLobby : MonoBehaviour
         {
             Transform legacyReady = lobbyPanel.transform.Find("ReadyToggleBtn");
             if (legacyReady != null) legacyReady.gameObject.SetActive(false);
+
+            Transform legacyPerk = lobbyPanel.transform.Find("PerkCycleBtn");
+            if (legacyPerk != null) legacyPerk.gameObject.SetActive(false);
         }
+        if (perkCycleButton != null) perkCycleButton.gameObject.SetActive(false);
+        // Rifle is locked until Day 3 (Rusty Pete story unlock) — hide its preview button in the Day 1 Lobby
+        if (previewRifleButton != null) previewRifleButton.gameObject.SetActive(false);
 
         mainCam = Camera.main;
         if (mainCam != null) orbitCam = mainCam.GetComponent<ThirdPersonOrbitCamBasic>();
@@ -128,7 +142,13 @@ public class DeadweightMenuLobby : MonoBehaviour
         WireButtons();
         InitializeSettingsValues();
 
-        if (showMenuOnStart)
+        if (DeadweightCheckpoint.PendingCheckpointRestore)
+        {
+            selectedDifficulty = DeadweightCheckpoint.SavedDifficulty;
+            ActiveDifficulty = selectedDifficulty;
+            ResumeFromCheckpointImmediate();
+        }
+        else if (showMenuOnStart)
         {
             OpenMainMenu();
         }
@@ -158,7 +178,7 @@ public class DeadweightMenuLobby : MonoBehaviour
 
         if (currentMode == ScreenMode.Lobby)
         {
-            if (Input.GetKeyDown(KeyCode.Escape))
+            if (Input.GetKeyDown(KeyCode.Escape) && BlackwaterInputGuard.TryConsumeEscape())
             {
                 OpenMainMenu();
                 return;
@@ -170,8 +190,15 @@ public class DeadweightMenuLobby : MonoBehaviour
             }
         }
 
+        if (devPasswordOverlay != null && devPasswordOverlay.activeSelf
+            && Input.GetKeyDown(KeyCode.Escape) && BlackwaterInputGuard.TryConsumeEscape())
+        {
+            HideDevPasswordPrompt();
+            return;
+        }
+
         if ((currentMode == ScreenMode.SettingsFromMenu || currentMode == ScreenMode.SettingsFromLobby || currentMode == ScreenMode.SettingsFromPause)
-            && Input.GetKeyDown(KeyCode.Escape))
+            && Input.GetKeyDown(KeyCode.Escape) && BlackwaterInputGuard.TryConsumeEscape())
         {
             CloseSettings();
             return;
@@ -201,9 +228,8 @@ public class DeadweightMenuLobby : MonoBehaviour
         BindButton(menuSettingsButton, () => OpenSettings(ScreenMode.SettingsFromMenu));
         BindButton(menuQuitButton, QuitGame);
 
-        BindButton(previewRodButton, () => PreviewHotbarSlot(0));
-        BindButton(previewRifleButton, () => PreviewHotbarSlot(1));
-        BindButton(perkCycleButton, CyclePerk);
+        BindButton(previewRodButton, () => PreviewHotbarSlot(1));
+        BindButton(previewRifleButton, () => PreviewHotbarSlot(2));
         BindButton(difficultyCycleButton, CycleDifficulty);
         BindButton(startRunButton, StartGameplayRun);
         BindButton(backToMenuButton, OpenMainMenu);
@@ -282,7 +308,7 @@ public class DeadweightMenuLobby : MonoBehaviour
         SetGameplayWorldState(activeGameplay: false);
         GameFlowManager.Instance?.SetMenuOrLobbyState(inLobby: true);
 
-        PreviewHotbarSlot(0);
+        PreviewHotbarSlot(1);
         RefreshLobbyLabels();
     }
 
@@ -302,7 +328,128 @@ public class DeadweightMenuLobby : MonoBehaviour
         if (mainMenuPanel != null) mainMenuPanel.SetActive(false);
         if (lobbyPanel != null) lobbyPanel.SetActive(false);
         if (settingsPanel != null) settingsPanel.SetActive(true);
+        EnsureDevPanelAccessUI();
+        HideDevPasswordPrompt();
         UpdateFullscreenLabel();
+    }
+
+    // ------------------------------------------------------------------
+    // Developer Panel access (password protected, Settings only)
+    // ------------------------------------------------------------------
+
+    private void EnsureDevPanelAccessUI()
+    {
+        if (settingsPanel == null || devPanelAccessButton != null) return;
+
+        Transform panel = settingsPanel.transform;
+
+        // Small, low-key button in the bottom-right corner of Settings
+        devPanelAccessButton = DeadweightUIBuilder.CreateButton(panel, "DevPanelAccessBtn", "DEVELOPER PANEL",
+            new Vector2(0.86f, 0.10f), new Vector2(210f, 44f), new Color(0.16f, 0.12f, 0.24f, 1f), 16);
+        BindButton(devPanelAccessButton, ShowDevPasswordPrompt);
+
+        // Password overlay (covers the whole Settings panel so nothing behind it can be clicked)
+        devPasswordOverlay = DeadweightUIBuilder.CreatePanel(panel, "DevPasswordOverlay", Vector2.zero, Vector2.one, new Color(0f, 0f, 0f, 0.995f));
+        Transform overlay = devPasswordOverlay.transform;
+
+        DeadweightUIBuilder.CreateLabel(overlay, "DevPwHeader", "DEVELOPER ACCESS", new Vector2(0.5f, 0.66f), new Vector2(0.5f, 0.66f), Vector2.zero, 32, TextAlignmentOptions.Center, 700f, Color.white);
+        DeadweightUIBuilder.CreateLabel(overlay, "DevPwHint", "Enter password", new Vector2(0.5f, 0.58f), new Vector2(0.5f, 0.58f), Vector2.zero, 19, TextAlignmentOptions.Center, 600f, new Color(0.80f, 0.84f, 0.90f));
+
+        devPasswordField = CreatePasswordField(overlay, new Vector2(0.5f, 0.49f), new Vector2(380f, 54f));
+        devPasswordField.onSubmit.AddListener(_ => SubmitDevPassword());
+
+        devPasswordErrorText = DeadweightUIBuilder.CreateLabel(overlay, "DevPwError", "", new Vector2(0.5f, 0.41f), new Vector2(0.5f, 0.41f), Vector2.zero, 18, TextAlignmentOptions.Center, 600f, new Color(1f, 0.42f, 0.42f));
+
+        Button unlockBtn = DeadweightUIBuilder.CreateButton(overlay, "DevPwUnlockBtn", "UNLOCK", new Vector2(0.40f, 0.31f), new Vector2(200f, 52f), new Color(0.18f, 0.32f, 0.22f, 1f), 20);
+        BindButton(unlockBtn, SubmitDevPassword);
+
+        Button cancelBtn = DeadweightUIBuilder.CreateButton(overlay, "DevPwCancelBtn", "CANCEL", new Vector2(0.60f, 0.31f), new Vector2(200f, 52f), new Color(0.55f, 0.15f, 0.18f, 1f), 20);
+        BindButton(cancelBtn, HideDevPasswordPrompt);
+
+        devPasswordOverlay.SetActive(false);
+    }
+
+    private static TMP_InputField CreatePasswordField(Transform parent, Vector2 anchorCenter, Vector2 size)
+    {
+        GameObject fieldObj = new GameObject("DevPasswordField");
+        fieldObj.transform.SetParent(parent, false);
+        RectTransform rt = fieldObj.AddComponent<RectTransform>();
+        rt.anchorMin = anchorCenter;
+        rt.anchorMax = anchorCenter;
+        rt.anchoredPosition = Vector2.zero;
+        rt.sizeDelta = size;
+
+        Image bg = fieldObj.AddComponent<Image>();
+        bg.color = new Color(0.10f, 0.11f, 0.14f, 1f);
+        bg.raycastTarget = true;
+
+        GameObject area = new GameObject("Text Area");
+        area.transform.SetParent(fieldObj.transform, false);
+        RectTransform areaRt = area.AddComponent<RectTransform>();
+        areaRt.anchorMin = Vector2.zero;
+        areaRt.anchorMax = Vector2.one;
+        areaRt.offsetMin = new Vector2(14f, 6f);
+        areaRt.offsetMax = new Vector2(-14f, -6f);
+        area.AddComponent<RectMask2D>();
+
+        TextMeshProUGUI placeholder = DeadweightUIBuilder.CreateLabel(area.transform, "Placeholder", "Password...", Vector2.zero, Vector2.one, Vector2.zero, 22, TextAlignmentOptions.MidlineLeft, 0f, new Color(0.6f, 0.62f, 0.66f, 0.7f), 0f);
+        placeholder.fontStyle = FontStyles.Italic;
+        TextMeshProUGUI text = DeadweightUIBuilder.CreateLabel(area.transform, "Text", "", Vector2.zero, Vector2.one, Vector2.zero, 22, TextAlignmentOptions.MidlineLeft, 0f, Color.white, 0f);
+
+        // Keep inactive while adding & wiring TMP_InputField so OnEnable sees textComponent/textViewport ready
+        fieldObj.SetActive(false);
+        TMP_InputField input = fieldObj.AddComponent<TMP_InputField>();
+        input.targetGraphic = bg;
+        input.textViewport = areaRt;
+        input.textComponent = text;
+        input.placeholder = placeholder;
+        input.contentType = TMP_InputField.ContentType.Password;
+        input.asteriskChar = '*';
+        input.characterLimit = 24;
+        input.lineType = TMP_InputField.LineType.SingleLine;
+        input.restoreOriginalTextOnEscape = false;
+        fieldObj.SetActive(true);
+        return input;
+    }
+
+    private void ShowDevPasswordPrompt()
+    {
+        if (devPasswordOverlay == null) return;
+
+        devPasswordOverlay.SetActive(true);
+        devPasswordOverlay.transform.SetAsLastSibling();
+        if (devPasswordErrorText != null) devPasswordErrorText.text = "";
+        if (devPasswordField != null)
+        {
+            devPasswordField.text = "";
+            devPasswordField.Select();
+            devPasswordField.ActivateInputField();
+        }
+    }
+
+    private void HideDevPasswordPrompt()
+    {
+        if (devPasswordField != null) devPasswordField.text = "";
+        if (devPasswordOverlay != null) devPasswordOverlay.SetActive(false);
+    }
+
+    private void SubmitDevPassword()
+    {
+        string entered = devPasswordField != null ? devPasswordField.text : "";
+        if (!DeadweightDevPreviewPanel.TryUnlock(entered))
+        {
+            if (devPasswordErrorText != null) devPasswordErrorText.text = "Incorrect password";
+            if (devPasswordField != null)
+            {
+                devPasswordField.text = "";
+                devPasswordField.ActivateInputField();
+            }
+            return;
+        }
+
+        HideDevPasswordPrompt();
+        CloseSettings();
+        DeadweightDevPreviewPanel.OpenUnlockedPanel();
     }
 
     private void CloseSettings()
@@ -329,6 +476,10 @@ public class DeadweightMenuLobby : MonoBehaviour
 
     private void PreviewHotbarSlot(int slotIndex)
     {
+        if (slotIndex == 2 && (BlackwaterLoopManager.Instance == null || !BlackwaterLoopManager.Instance.gunUnlocked))
+        {
+            return;
+        }
         if (hotbar != null)
         {
             hotbar.SelectSlot(slotIndex);
@@ -336,40 +487,24 @@ public class DeadweightMenuLobby : MonoBehaviour
 
         if (loadoutInfoText != null)
         {
-            loadoutInfoText.text = slotIndex == 0
-                ? "<b>EQUIPPED PREVIEW: OLD FISHING ROD [Slot 1]</b>\nCast from the wooden dock with [E] or [Left Click] to reel in catches."
-                : "<b>EQUIPPED PREVIEW: HUNTING RIFLE [Slot 2]</b>\nHold [Right Click] to aim, then press [Left Click] to fire (12-round mag, [R] reload).";
+            loadoutInfoText.text = slotIndex == 1
+                ? "<b>EQUIPPED PREVIEW: OLD FISHING ROD [Slot 2]</b>\nAim over water and hold [Left Click] to cast & reel catches ([Right Click] cancels)."
+                : "<b>EQUIPPED PREVIEW: HUNTING RIFLE [Slot 3]</b>\nHold [Right Click] to aim, then press [Left Click] to fire (12-round mag, [R] reload).";
         }
-    }
-
-    private void CyclePerk()
-    {
-        selectedPerk = (SupplyPerk)(((int)selectedPerk + 1) % 3);
-        RefreshLobbyLabels();
     }
 
     private void CycleDifficulty()
     {
         selectedDifficulty = (DifficultyTier)(((int)selectedDifficulty + 1) % 3);
+        ActiveDifficulty = selectedDifficulty;
         RefreshLobbyLabels();
     }
 
     private void RefreshLobbyLabels()
     {
-        if (perkLabelText != null)
+        if (perkCycleButton != null)
         {
-            switch (selectedPerk)
-            {
-                case SupplyPerk.ReinforcedTackle:
-                    perkLabelText.text = "SUPPLY PERK: Reinforced Tackle (Faster Bite & Easier Boss Reel)  [Click to Change]";
-                    break;
-                case SupplyPerk.HollowPointShells:
-                    perkLabelText.text = "SUPPLY PERK: Hollow-Point Shells (+30% Rifle Damage)  [Click to Change]";
-                    break;
-                case SupplyPerk.HeavyRaincoat:
-                    perkLabelText.text = "SUPPLY PERK: Heavy Raincoat (140 Max HP)  [Click to Change]";
-                    break;
-            }
+            perkCycleButton.gameObject.SetActive(false);
         }
 
         if (difficultyLabelText != null)
@@ -377,13 +512,13 @@ public class DeadweightMenuLobby : MonoBehaviour
             switch (selectedDifficulty)
             {
                 case DifficultyTier.Story:
-                    difficultyLabelText.text = "DIFFICULTY: Story (3 Catches to Peak, Lighter Shadows)  [Click to Change]";
+                    difficultyLabelText.text = "DIFFICULTY: Story (Lighter Shadows)  [Click to Change]";
                     break;
                 case DifficultyTier.Standard:
-                    difficultyLabelText.text = "DIFFICULTY: Standard (4 Days to Peak, Balanced Horror)  [Click to Change]";
+                    difficultyLabelText.text = "DIFFICULTY: Standard (Balanced Horror + Day 4 Unseen Shadow)  [Click to Change]";
                     break;
                 case DifficultyTier.Nightmare:
-                    difficultyLabelText.text = "DIFFICULTY: Nightmare (5 Days to Peak, Relentless Shadows)  [Click to Change]";
+                    difficultyLabelText.text = "DIFFICULTY: Nightmare (Relentless Shadows)  [Click to Change]";
                     break;
             }
         }
@@ -393,6 +528,22 @@ public class DeadweightMenuLobby : MonoBehaviour
         {
             startRunButton.interactable = true;
         }
+    }
+
+    private void ResumeFromCheckpointImmediate()
+    {
+        ApplyLobbyModifiers();
+
+        currentMode = ScreenMode.Hidden;
+        if (settingsPanel != null) settingsPanel.SetActive(false);
+        if (lobbyPanel != null) lobbyPanel.SetActive(false);
+        if (mainMenuPanel != null) mainMenuPanel.SetActive(false);
+        if (menuCanvasRoot != null) menuCanvasRoot.SetActive(false);
+
+        if (hotbar != null) hotbar.SelectSlot(0);
+
+        SetGameplayWorldState(activeGameplay: true);
+        GameFlowManager.Instance?.BeginFromDay3Checkpoint();
     }
 
     public void StartGameplayRun()
@@ -411,15 +562,25 @@ public class DeadweightMenuLobby : MonoBehaviour
         GameFlowManager.Instance?.BeginGameplayFromLobby();
     }
 
+    public void ForceDismissMenuForDevPreview()
+    {
+        currentMode = ScreenMode.Hidden;
+        if (settingsPanel != null) settingsPanel.SetActive(false);
+        if (lobbyPanel != null) lobbyPanel.SetActive(false);
+        if (mainMenuPanel != null) mainMenuPanel.SetActive(false);
+        if (menuCanvasRoot != null) menuCanvasRoot.SetActive(false);
+        SetGameplayWorldState(activeGameplay: true);
+        GameFlowManager.Instance?.ForceEnterGameplayImmediate();
+    }
+
     private void ApplyLobbyModifiers()
     {
+        ActiveDifficulty = selectedDifficulty;
         InsanityManager insanity = InsanityManager.Instance;
         EnemySpawner spawner = FindAnyObjectByType<EnemySpawner>();
-        FishingZone zone = FindAnyObjectByType<FishingZone>();
+        FishingZone[] zones = FindObjectsByType<FishingZone>(FindObjectsInactive.Include);
         RifleShooter shooter = FindAnyObjectByType<RifleShooter>();
         PlayerHealth health = FindAnyObjectByType<PlayerHealth>();
-
-        if (zone != null) zone.ApplyDifficultyBaseline();
 
         if (insanity != null)
         {
@@ -439,49 +600,31 @@ public class DeadweightMenuLobby : MonoBehaviour
 
         if (spawner != null)
         {
-            spawner.maxActiveAtPeak = selectedDifficulty == DifficultyTier.Story ? 2
-                                    : selectedDifficulty == DifficultyTier.Nightmare ? 6 : 4;
+            spawner.maxActiveAtPeak = selectedDifficulty == DifficultyTier.Story ? 1
+                                    : selectedDifficulty == DifficultyTier.Nightmare ? 3 : 2;
         }
 
-        if (shooter != null && baseRifleDamage > 0f) shooter.damage = baseRifleDamage;
+        if (shooter != null && baseRifleDamage > 0f)
+        {
+            shooter.damage = baseRifleDamage;
+            shooter.perkDamageMultiplier = 1f;
+        }
+
         if (health != null && baseMaxHealth > 0f)
         {
             health.maxHealth = baseMaxHealth;
             health.Heal(health.maxHealth);
         }
-        if (zone != null)
+
+        foreach (FishingZone zone in zones)
         {
+            if (zone == null) continue;
+            zone.hasReinforcedTacklePerk = false;
+            zone.ApplyDifficultyBaseline();
             int harderBossTaps = Mathf.Max(12, Mathf.Max(baseBossTaps, zone.bossReelTapsRequired));
             zone.bossReelTapsRequired = selectedDifficulty == DifficultyTier.Nightmare ? harderBossTaps + 3 : harderBossTaps;
             zone.bossStruggleDecayRate = Mathf.Max(zone.bossStruggleDecayRate, 1.0f);
             zone.maxBiteDelay = Mathf.Max(zone.maxBiteDelay, 4.5f);
-        }
-
-        switch (selectedPerk)
-        {
-            case SupplyPerk.ReinforcedTackle:
-                if (zone != null)
-                {
-                    zone.maxBiteDelay = 2.75f;
-                    zone.bossReelTapsRequired = Mathf.Max(6, zone.bossReelTapsRequired - 3);
-                    zone.bossStruggleDecayRate = 0.5f;
-                }
-                break;
-
-            case SupplyPerk.HollowPointShells:
-                if (shooter != null && baseRifleDamage > 0f)
-                {
-                    shooter.damage = baseRifleDamage * 1.3f;
-                }
-                break;
-
-            case SupplyPerk.HeavyRaincoat:
-                if (health != null)
-                {
-                    health.maxHealth = 140f;
-                    health.Heal(140f);
-                }
-                break;
         }
     }
 

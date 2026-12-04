@@ -19,7 +19,7 @@ public class PlayerInventoryUI : MonoBehaviour
 
     void Awake()
     {
-        if (Instance != null && Instance != this)
+        if (Instance != null && Instance != this && !Instance.gameObject.name.EndsWith("_PendingDestroy"))
         {
             Destroy(gameObject);
             return;
@@ -63,14 +63,27 @@ public class PlayerInventoryUI : MonoBehaviour
             return;
         }
 
+        if (BlackwaterIntroUI.Instance != null && BlackwaterIntroUI.Instance.IsPlaying)
+        {
+            if (IsOpen) Close();
+            return;
+        }
+
+        if (DeadweightMenuLobby.Instance != null && DeadweightMenuLobby.Instance.IsAnyPanelOpen)
+        {
+            if (IsOpen) Close();
+            return;
+        }
+
         if (DeadweightInventoryUI.Instance != null && DeadweightInventoryUI.Instance.IsOpen) return;
+        if (FishBoxUI.Instance != null && FishBoxUI.Instance.IsOpen) return;
 
         if (Input.GetKeyDown(KeyCode.I) || Input.GetKeyDown(KeyCode.Tab))
         {
             if (IsOpen) Close();
             else Open();
         }
-        else if (IsOpen && Input.GetKeyDown(KeyCode.Escape))
+        else if (IsOpen && Input.GetKeyDown(KeyCode.Escape) && BlackwaterInputGuard.TryConsumeEscape())
         {
             Close();
         }

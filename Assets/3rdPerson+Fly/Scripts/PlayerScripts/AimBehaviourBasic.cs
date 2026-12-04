@@ -44,10 +44,22 @@ public class AimBehaviourBasic : GenericBehaviour
     // Update is used to set features regardless of the active behaviour.
     void Update()
     {
-        // Aiming is reserved for the rifle; other held items must not enter ADS.
-        bool hasRifle = hotbarManager != null && hotbarManager.HasItemTypeEquipped(ItemType.Rifle);
+        if (BlackwaterInputGuard.IsUiBlockingGameplay)
+        {
+            if (aim || activeAimCoroutine != null)
+            {
+                DisableAimImmediately();
+            }
+            behaviourManager.GetAnim.SetBool(aimBool, false);
+            return;
+        }
+
+        // Aiming is reserved for the unlocked rifle; other held items or carrying the cooler must not enter ADS.
+        bool gunUnlocked = BlackwaterLoopManager.Instance == null || BlackwaterLoopManager.Instance.gunUnlocked;
+        bool carryingCooler = FishBoxChest.Instance != null && FishBoxChest.Instance.IsCarriedByPlayer;
+        bool hasRifle = gunUnlocked && !carryingCooler && hotbarManager != null && hotbarManager.HasItemTypeEquipped(ItemType.Rifle);
         bool hasFishingRod = hotbarManager != null && hotbarManager.HasItemTypeEquipped(ItemType.FishingRod);
-        if (hasFishingRod)
+        if (hasFishingRod || !hasRifle)
         {
             if (aim || activeAimCoroutine != null)
             {
@@ -61,7 +73,7 @@ public class AimBehaviourBasic : GenericBehaviour
             return;
         }
 
-        bool wantsAim = hasRifle && ((Input.GetAxisRaw(aimButton) != 0) || Input.GetMouseButton(1));
+        bool wantsAim = (Input.GetAxisRaw(aimButton) != 0) || Input.GetMouseButton(1);
 
         // Activate aim
         if (wantsAim && !aim)

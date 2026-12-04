@@ -1,4 +1,4 @@
-﻿using UnityEngine;
+using UnityEngine;
 using System.Collections.Generic;
 
 // This class manages which player behaviour is active or overriding, and call its local functions.
@@ -321,8 +321,13 @@ public class BasicBehaviour : MonoBehaviour
 	// Function to tell whether or not the player is on ground.
 	public bool IsGrounded()
 	{
-		Ray ray = new Ray(this.transform.position + Vector3.up * (2 * colExtents.x), Vector3.down);
-		return Physics.SphereCast(ray, colExtents.x, colExtents.x + 0.2f);
+		Collider col = GetComponent<Collider>();
+		float radius = col != null ? Mathf.Max(0.15f, Mathf.Min(col.bounds.extents.x, col.bounds.extents.z)) : colExtents.x;
+		Vector3 origin = col != null
+			? new Vector3(col.bounds.center.x, col.bounds.min.y + 2f * radius, col.bounds.center.z)
+			: this.transform.position + Vector3.up * (2f * radius);
+		Ray ray = new Ray(origin, Vector3.down);
+		return Physics.SphereCast(ray, radius, radius + 0.2f, ~0, QueryTriggerInteraction.Ignore);
 	}
 }
 

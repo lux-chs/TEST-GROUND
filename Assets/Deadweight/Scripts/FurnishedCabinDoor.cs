@@ -13,6 +13,7 @@ public class FurnishedCabinDoor : MonoBehaviour
     public Animator doorAnimator;
 
     private readonly List<string> openBoolParams = new List<string>();
+    private readonly List<Collider> leafColliders = new List<Collider>();
     private bool isOpen;
     private bool playerInRange;
 
@@ -30,6 +31,9 @@ public class FurnishedCabinDoor : MonoBehaviour
         }
 
         DiscoverBoolParameters();
+        CacheLeafColliders();
+        SyncInitialOpenState();
+        ApplyLeafColliderState();
     }
 
     private void DiscoverBoolParameters()
@@ -55,12 +59,12 @@ public class FurnishedCabinDoor : MonoBehaviour
 
     void Update()
     {
-        if (!playerInRange || Time.timeScale == 0f) return;
+        if (!playerInRange || BlackwaterInputGuard.IsUiBlockingGameplay) return;
 
         DeadweightHUD.Instance?.ShowPrompt(
-            isOpen ? $"Press [E] to Close {doorLabel}" : $"Press [E] to Open {doorLabel}");
+            isOpen ? $"[E] Close {doorLabel}" : $"[E] Open {doorLabel}");
 
-        if (Input.GetKeyDown(KeyCode.E))
+        if (Input.GetKeyDown(KeyCode.E) && BlackwaterInputGuard.TryConsumeInteract())
         {
             ToggleDoor();
         }
@@ -77,6 +81,60 @@ public class FurnishedCabinDoor : MonoBehaviour
         foreach (string param in openBoolParams)
         {
             doorAnimator.SetBool(param, isOpen);
+        }
+
+        ApplyLeafColliderState();
+    }
+
+    private void CacheLeafColliders()
+    {
+        leafColliders.Clear();
+        Transform doorRoot = doorAnimator != null ? doorAnimator.transform : transform.parent;
+        if (doorRoot == null) return;
+
+        foreach (Collider c in doorRoot.GetComponentsInChildren<Collider>(true))
+        {
+            if (c == null || c.isTrigger || c.gameObject == gameObject) continue;
+            leafColliders.Add(c);
+        }
+    }
+
+    private void SyncInitialOpenState()
+    {
+        if (doorAnimator != null && openBoolParams.Count > 0)
+        {
+            foreach (string param in openBoolParams)
+            {
+                if (doorAnimator.GetBool(param))
+                {
+                    isOpen = true;
+                    return;
+                }
+            }
+        }
+
+        // PFB_DoorSingle_Open prefabs start visually swung open (~88 deg)
+        Transform doorRoot = doorAnimator != null ? doorAnimator.transform : transform.parent;
+        if (doorRoot != null && doorRoot.name.IndexOf("Open", System.StringComparison.OrdinalIgnoreCase) >= 0)
+        {
+            isOpen = true;
+        }
+    }
+
+    private void ApplyLeafColliderState()
+    {
+        // Disable solid leaf colliders while open so a 3rd-person Rigidbody capsule never snags in doorways
+        for (int i = 0; i < leafColliders.Count; i++)
+        {
+            Collider c = leafColliders[i];
+            if (c == null) continue;
+            // DoorSingle ships with duplicate BoxCollider + MeshCollider; keep MeshCollider off to prevent double-snags
+            if (c is MeshCollider && c.GetComponent<BoxCollider>() != null)
+            {
+                c.enabled = false;
+                continue;
+            }
+            c.enabled = !isOpen;
         }
     }
 

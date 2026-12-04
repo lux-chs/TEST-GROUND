@@ -13,20 +13,52 @@ public class PlayerInteraction : MonoBehaviour
     public TextMeshProUGUI promptText;      // The actual TextMeshPro component
 
     private InteractableItem currentTarget;
+    private bool isPickingUpItem;
 
     void Start()
     {
+        // Permanently disable legacy center-screen pickup text; prompts render cleanly in the bottom HUD bar
         if (promptRoot != null) promptRoot.SetActive(false);
     }
 
     void Update()
     {
+        if (promptRoot != null && promptRoot.activeSelf) promptRoot.SetActive(false);
+
+        if (BlackwaterInputGuard.IsUiBlockingGameplay)
+        {
+            ClearCurrentTarget();
+            return;
+        }
+
+        // While aboard the boat, [F] toggles Helm / Deck Walk; only pick up items when walking on deck or on foot
+        if (BoatController.ActiveBoat != null && BoatController.ActiveBoat.IsPlayerAboard)
+        {
+            ClearCurrentTarget();
+            return;
+        }
+
+        if (isPickingUpItem || PlayerCarryPickupAnimator.IsPlayerPickingUp)
+        {
+            return;
+        }
+
         FindClosestItem();
 
-        if (currentTarget != null && Input.GetKeyDown(KeyCode.E))
+        if (currentTarget != null && Input.GetKeyDown(KeyCode.F) && BlackwaterInputGuard.TryConsumePickup())
         {
             PickupTarget();
         }
+    }
+
+    private void ClearCurrentTarget()
+    {
+        if (currentTarget != null)
+        {
+            currentTarget.SetHighlight(false);
+            currentTarget = null;
+        }
+        SetUI(false, "");
     }
 
     private void FindClosestItem()
@@ -74,7 +106,7 @@ public class PlayerInteraction : MonoBehaviour
 
     private void PickupTarget()
     {
-        if (currentTarget == null) return;
+        if (currentTarget == null || isPickingUpItem) return;
 
         if (hotbar == null)
         {
@@ -89,12 +121,47 @@ public class PlayerInteraction : MonoBehaviour
             return;
         }
 
-        if (hotbar.AddItem(data))
+        if (!HotbarManager.IsItemUnlocked(data))
         {
-            InteractableItem toDestroy = currentTarget;
-            currentTarget = null;
-            SetUI(false, "");
-            toDestroy.Pickup();
+            DeadweightHUD.Instance?.ShowNotification($"{data.itemName} is not unlocked yet.", 2.2f);
+            return;
+        }
+
+        InteractableItem targetItem = currentTarget;
+        Vector3 targetPos = targetItem.transform.position;
+        currentTarget = null;
+        targetItem.SetHighlight(false);
+        SetUI(false, "");
+
+        PlayerCarryPickupAnimator animDriver = PlayerCarryPickupAnimator.GetOrAdd(transform);
+        if (animDriver != null)
+        {
+            isPickingUpItem = true;
+            bool started = animDriver.PlayPickupSequence(
+                targetPos,
+                grabDelay: 0.24f,
+                recoveryDuration: 0.12f,
+                onGrabMoment: () =>
+                {
+                    if (targetItem != null && hotbar.AddItem(data))
+                    {
+                        targetItem.Pickup();
+                    }
+                },
+                onFinished: () =>
+                {
+                    isPickingUpItem = false;
+                });
+
+            if (!started)
+            {
+                isPickingUpItem = false;
+                if (hotbar.AddItem(data)) targetItem.Pickup();
+            }
+        }
+        else
+        {
+            if (hotbar.AddItem(data)) targetItem.Pickup();
         }
     }
 
@@ -102,12 +169,16 @@ public class PlayerInteraction : MonoBehaviour
     {
         if (promptRoot != null)
         {
-            promptRoot.SetActive(visible);
+            promptRoot.SetActive(false);
         }
 
-        if (promptText != null && visible)
+        if (visible && !string.IsNullOrEmpty(itemName))
         {
-            promptText.text = $"Press [E] to pick up {itemName}";
+            DeadweightHUD.Instance?.ShowPickupPrompt($"[F] Pick up {itemName}");
+        }
+        else
+        {
+            DeadweightHUD.Instance?.HidePickupPrompt();
         }
     }
 

@@ -35,7 +35,8 @@ public static class DeadweightPlaceholderPrefabs
             HarborNPC.NPCRole.Barnaby_Shopkeeper,
             HarborNPC.NPCRole.RustyPete_Gunsmith,
             HarborNPC.NPCRole.SisterMara_Lighthouse,
-            HarborNPC.NPCRole.BoyOnPier
+            HarborNPC.NPCRole.BoyOnPier,
+            HarborNPC.NPCRole.ForemanVance_QuestGiver
         };
 
         foreach (HarborNPC.NPCRole role in roles)

@@ -13,24 +13,33 @@ public class BlackwaterLoopManager : MonoBehaviour
 
     public static BlackwaterLoopManager Instance { get; private set; }
 
-    [Header("7-Day Loop")]
+    [Header("5-Day Loop")]
     public int currentDay = 1;
-    public int totalDays = 7;
+    public int totalDays = 5;
     public DayPhase currentPhase = DayPhase.Phase1_Fishing;
 
     [Header("Sanity (100% -> 0%)")]
     [Range(0f, 100f)] public float sanity = 100f;
     public float maxSanity = 100f;
-    public int sanityPills = 1;
+    public int sanityPills = 0;
     public int pillsUsedTotal = 0;
     public int pillPrice = 35;
-    public float pillRestoreAmount = 30f;
+    public float pillRestoreAmount = 10f;
 
-    [Header("Upgrades & Debt")]
+    [Header("HP Pills")]
+    public int hpPills = 0;
+    public int hpPillPrice = 30;
+    public float hpPillRestoreAmount = 30f;
+
+    [Header("Upgrades & Story Unlocks (Day 3+)")]
     public int boatSpotlightLevel = 0; // 0..2, reduces darkness penalty
     public int debtAmount = 300;
-    public bool gunUnlocked => currentDay >= 3;
-    public bool pillsUnlocked => currentDay >= 3;
+    [SerializeField] private bool gunUnlockedFlag = false;
+    [SerializeField] private bool pillsUnlockedFlag = false;
+    [SerializeField] private bool spotlightUnlockedFlag = false;
+    public bool gunUnlocked => gunUnlockedFlag;
+    public bool pillsUnlocked => pillsUnlockedFlag;
+    public bool spotlightUnlocked => spotlightUnlockedFlag;
 
     [Header("Phase 2 Voyage")]
     public float voyageDuration = 18f;
@@ -40,7 +49,8 @@ public class BlackwaterLoopManager : MonoBehaviour
     private Coroutine voyageCoroutine;
 
     public bool JumpscaredToday => jumpscaredToday;
-    public float NormalizedInsanity => 1f - Mathf.Clamp01(sanity / Mathf.Max(1f, maxSanity));
+    public float NormalizedSanityLoss => 1f - Mathf.Clamp01(sanity / Mathf.Max(1f, maxSanity));
+    public float NormalizedInsanity => NormalizedSanityLoss;
 
     public event Action OnStateChanged;
 
@@ -52,36 +62,204 @@ public class BlackwaterLoopManager : MonoBehaviour
             return;
         }
         Instance = this;
+        totalDays = 5;
+        pillRestoreAmount = 10f;
+    }
+
+    void Start()
+    {
+        // Enforce Day 1 story state: pills & gun start locked and hidden until Day 3 unlocks
+        int day = InsanityManager.Instance != null ? InsanityManager.Instance.currentDay : currentDay;
+        if (day < 3 && !pillsUnlockedFlag)
+        {
+            sanityPills = 0;
+            hpPills = 0;
+        }
+        if (!gunUnlockedFlag)
+        {
+            FindAnyObjectByType<HotbarManager>()?.LockRifleInHotbar();
+        }
+
+        DeadweightHUD.Instance?.SetPillsVisible(pillsUnlockedFlag);
+        DeadweightHUD.Instance?.UpdateSanityPills(sanityPills);
+        DeadweightHUD.Instance?.UpdateHpPills(hpPills);
+        DeadweightHUD.Instance?.RefreshControlsQuickStrip();
+    }
+
+    /// <summary>Day 3 Story Unlock: Rusty Pete gives the player the Hunting Rifle with a camera cutscene.</summary>
+    public void UnlockGunFromStory(Transform rustyPeteTransform = null, bool playCutscene = true, Action onComplete = null)
+    {
+        bool firstTime = !gunUnlockedFlag;
+        gunUnlockedFlag = true;
+
+        if (DeadweightInventory.Instance != null && DeadweightInventory.Instance.gunTiers.Count > 0)
+        {
+            DeadweightInventory.Instance.gunTiers[0].purchased = true;
+        }
+
+        HotbarManager hotbar = FindAnyObjectByType<HotbarManager>();
+        hotbar?.UnlockRifleInHotbar(autoEquip: true);
+        OnStateChanged?.Invoke();
+
+        if (firstTime && playCutscene)
+        {
+            ItemUnlockCutscene.PlayRifleUnlock(rustyPeteTransform, () =>
+            {
+                DeadweightHUD.Instance?.ShowNotification(
+                    "Hunting Rifle unlocked in Slot [3]! Hold [RMB] to Aim Down Sights (ADS), then [LMB] to fire.",
+                    4.2f);
+                onComplete?.Invoke();
+            });
+        }
+        else
+        {
+            onComplete?.Invoke();
+        }
+    }
+
+    /// <summary>Day 3 Story Unlock: Barnaby unlocks Sanity Pills & HP Pills with a camera cutscene.</summary>
+    public void UnlockPillsFromStory(Transform barnabyTransform = null, bool playCutscene = true, Action onComplete = null)
+    {
+        bool firstTime = !pillsUnlockedFlag;
+        pillsUnlockedFlag = true;
+
+        if (firstTime)
+        {
+            sanityPills = Mathf.Max(1, sanityPills + 1);
+            hpPills = Mathf.Max(1, hpPills + 1);
+        }
+
+        DeadweightHUD.Instance?.SetPillsVisible(true);
+        DeadweightHUD.Instance?.UpdateSanityPills(sanityPills);
+        DeadweightHUD.Instance?.UpdateHpPills(hpPills);
+        DeadweightHUD.Instance?.RefreshControlsQuickStrip();
+        OnStateChanged?.Invoke();
+
+        if (firstTime && playCutscene)
+        {
+            ItemUnlockCutscene.PlaySanityPillsUnlock(barnabyTransform, () =>
+            {
+                DeadweightHUD.Instance?.ShowNotification(
+                    "Sanity Pills [H] & HP Pills [J] unlocked! Barnaby gave you 1 of each to start.",
+                    4.0f);
+                onComplete?.Invoke();
+            });
+        }
+        else
+        {
+            onComplete?.Invoke();
+        }
+    }
+
+    /// <summary>Day 3 Story Unlock: Sister Mara unlocks the Boat Spotlight with a camera cutscene.</summary>
+    public void UnlockSpotlightFromStory(Transform sisterMaraTransform = null, bool playCutscene = true, Action onComplete = null)
+    {
+        bool firstTime = !spotlightUnlockedFlag;
+        spotlightUnlockedFlag = true;
+
+        if (firstTime && boatSpotlightLevel < 1)
+        {
+            boatSpotlightLevel = 1;
+        }
+
+        OnStateChanged?.Invoke();
+
+        if (firstTime && playCutscene)
+        {
+            ItemUnlockCutscene.PlaySpotlightUnlock(
+                sisterMaraTransform,
+                onMidIgnite: () =>
+                {
+                    UpdateSanityVisuals();
+                    BoatController.ActiveBoat?.RefreshSpotlightVisuals();
+                },
+                onCompleted: () =>
+                {
+                    DeadweightHUD.Instance?.ShowNotification(
+                        "Boat Spotlight Lv.1 unlocked! Talk to Sister Mara again to reinforce it further.",
+                        4.0f);
+                    onComplete?.Invoke();
+                });
+        }
+        else
+        {
+            UpdateSanityVisuals();
+            BoatController.ActiveBoat?.RefreshSpotlightVisuals();
+            onComplete?.Invoke();
+        }
+    }
+
+    /// <summary>Silently restores unlock flags (used by Day 3 Checkpoint restore & Dev Preview).</summary>
+    public void SetStoryUnlocksImmediate(bool gun, bool pills, bool spotlight)
+    {
+        gunUnlockedFlag = gun;
+        pillsUnlockedFlag = pills;
+        spotlightUnlockedFlag = spotlight;
+
+        HotbarManager hotbar = FindAnyObjectByType<HotbarManager>();
+        if (gunUnlockedFlag) hotbar?.UnlockRifleInHotbar(autoEquip: false);
+        else hotbar?.LockRifleInHotbar();
+
+        DeadweightHUD.Instance?.SetPillsVisible(pillsUnlockedFlag);
+        DeadweightHUD.Instance?.UpdateSanityPills(sanityPills);
+        DeadweightHUD.Instance?.UpdateHpPills(hpPills);
+        DeadweightHUD.Instance?.RefreshControlsQuickStrip();
+        OnStateChanged?.Invoke();
     }
 
     void Update()
     {
-        if (Time.timeScale == 0f) return;
+        if (BlackwaterInputGuard.IsUiBlockingGameplay) return;
 
-        // Pop a Sanity Pill with [H]
-        if (Input.GetKeyDown(KeyCode.H))
+        // Pop a Sanity Pill with [H] (+10% Sanity) — only once unlocked on Day 3
+        if (pillsUnlockedFlag && Input.GetKeyDown(KeyCode.H))
         {
             UseSanityPill();
         }
 
-        // Return to Harbor from Phase 1 with [V]
-        if (currentPhase == DayPhase.Phase1_Fishing && Input.GetKeyDown(KeyCode.V))
+        // Pop an HP Pill with [J] (+30 HP) — only once unlocked on Day 3
+        if (pillsUnlockedFlag && Input.GetKeyDown(KeyCode.J))
+        {
+            UseHpPill();
+        }
+
+        // Return to Harbor from active Sunset shift with [V]
+        InsanityManager mgr = InsanityManager.Instance;
+        bool questActive = mgr == null || mgr.CurrentPhase == InsanityManager.DailyPhase.Sunset_QuestActive;
+        if (questActive && currentPhase == DayPhase.Phase1_Fishing && Input.GetKeyDown(KeyCode.V))
         {
             BeginPhase2Voyage(fromJumpscare: false);
         }
 
-        // Sleep / advance to next day from Phase 3 Harbor Night with [N]
-        if (currentPhase == DayPhase.Phase3_Harbor && Input.GetKeyDown(KeyCode.N))
+        // Sleep shortcut [N] only works after turning in to Foreman Vance, and always plays the bed sleep animation
+        if (Input.GetKeyDown(KeyCode.N))
         {
-            AdvanceToNextDay();
+            if (mgr != null && mgr.IsReadyToSleep)
+            {
+                mgr.SleepToNextDay();
+            }
+            else if (mgr != null && mgr.CanTurnInQuest)
+            {
+                DeadweightHUD.Instance?.ShowNotification("Talk to Foreman Vance by the pier to turn in your job before sleeping.", 3.0f);
+            }
         }
     }
 
     public void DrainSanity(float amount)
     {
         if (amount <= 0f) return;
-        sanity = Mathf.Clamp(sanity - amount, 0f, maxSanity);
-        UpdateSanityVisuals();
+
+        if (InsanityManager.Instance != null)
+        {
+            InsanityManager.Instance.AddInsanity(amount);
+            sanity = InsanityManager.Instance.SanityPercent;
+        }
+        else
+        {
+            sanity = Mathf.Clamp(sanity - amount, 0f, maxSanity);
+            UpdateSanityVisuals();
+        }
+
         OnStateChanged?.Invoke();
 
         if (sanity <= 0f && currentPhase == DayPhase.Phase1_Fishing)
@@ -90,10 +268,30 @@ public class BlackwaterLoopManager : MonoBehaviour
         }
     }
 
+    public void HandleZeroSanityFromManager()
+    {
+        sanity = 0f;
+        if (currentPhase == DayPhase.Phase1_Fishing)
+        {
+            TriggerZeroSanityJumpscare();
+        }
+    }
+
     public void RestoreSanity(float amount)
     {
-        sanity = Mathf.Clamp(sanity + amount, 0f, maxSanity);
-        UpdateSanityVisuals();
+        if (amount <= 0f) return;
+
+        if (InsanityManager.Instance != null)
+        {
+            InsanityManager.Instance.RestoreSanity(amount);
+            sanity = InsanityManager.Instance.SanityPercent;
+        }
+        else
+        {
+            sanity = Mathf.Clamp(sanity + amount, 0f, maxSanity);
+            UpdateSanityVisuals();
+        }
+
         OnStateChanged?.Invoke();
     }
 
@@ -104,6 +302,14 @@ public class BlackwaterLoopManager : MonoBehaviour
             DeadweightHUD.Instance?.ShowNotification("No Sanity Pills left! Buy more from Barnaby.", 2.0f);
             return false;
         }
+
+        float currentSanity = InsanityManager.Instance != null ? InsanityManager.Instance.SanityPercent : sanity;
+        if (currentSanity >= maxSanity - 0.1f)
+        {
+            DeadweightHUD.Instance?.ShowNotification("Your Sanity is already at 100%.", 2.0f);
+            return false;
+        }
+
         sanityPills--;
         pillsUsedTotal++;
         RestoreSanity(pillRestoreAmount);
@@ -114,7 +320,7 @@ public class BlackwaterLoopManager : MonoBehaviour
 
     public bool BuySanityPill()
     {
-        int price = currentDay >= 5 ? pillPrice + 20 : pillPrice;
+        int price = GetSanityPillPrice();
         DeadweightInventory inv = DeadweightInventory.Instance;
         if (inv == null || inv.money < price)
         {
@@ -125,7 +331,55 @@ public class BlackwaterLoopManager : MonoBehaviour
         sanityPills++;
         DeadweightHUD.Instance?.UpdateSanityPills(sanityPills);
         DeadweightHUD.Instance?.UpdateBagSummary(inv.CaughtItems.Count, inv.money);
-        DeadweightHUD.Instance?.ShowNotification($"Bought Sanity Pill (${price}). Press [H] to use.", 2.4f);
+        DeadweightHUD.Instance?.ShowNotification($"Bought Sanity Pill (${price}). Restores +{Mathf.RoundToInt(pillRestoreAmount)}% Sanity [H].", 2.4f);
+        OnStateChanged?.Invoke();
+        return true;
+    }
+
+    public int GetSanityPillPrice()
+    {
+        int day = InsanityManager.Instance != null ? InsanityManager.Instance.currentDay : currentDay;
+        return day >= 4 ? pillPrice + 15 : pillPrice;
+    }
+
+    public bool UseHpPill()
+    {
+        if (hpPills <= 0)
+        {
+            DeadweightHUD.Instance?.ShowNotification("No HP Pills left! Buy more from Barnaby.", 2.0f);
+            return false;
+        }
+
+        PlayerHealth hp = FindAnyObjectByType<PlayerHealth>();
+        if (hp == null || hp.IsDead) return false;
+        if (hp.CurrentHealth >= hp.maxHealth - 0.1f)
+        {
+            DeadweightHUD.Instance?.ShowNotification("Your HP is already full.", 2.0f);
+            return false;
+        }
+
+        hpPills--;
+        hp.Heal(hpPillRestoreAmount);
+        DeadweightHUD.Instance?.UpdateHpPills(hpPills);
+        DeadweightHUD.Instance?.ShowNotification($"Took an HP Pill (+{Mathf.RoundToInt(hpPillRestoreAmount)} HP). HP Pills left: {hpPills}", 2.5f);
+        OnStateChanged?.Invoke();
+        return true;
+    }
+
+    public bool BuyHpPill()
+    {
+        int price = hpPillPrice;
+        DeadweightInventory inv = DeadweightInventory.Instance;
+        if (inv == null || inv.money < price)
+        {
+            DeadweightHUD.Instance?.ShowNotification($"Need ${price} for an HP Pill.", 2.0f);
+            return false;
+        }
+        inv.money -= price;
+        hpPills++;
+        DeadweightHUD.Instance?.UpdateHpPills(hpPills);
+        DeadweightHUD.Instance?.UpdateBagSummary(inv.CaughtItems.Count, inv.money);
+        DeadweightHUD.Instance?.ShowNotification($"Bought HP Pill (${price}). Restores +{Mathf.RoundToInt(hpPillRestoreAmount)} HP [J].", 2.4f);
         OnStateChanged?.Invoke();
         return true;
     }
@@ -167,7 +421,8 @@ public class BlackwaterLoopManager : MonoBehaviour
     private void TriggerZeroSanityJumpscare()
     {
         jumpscaredToday = true;
-        if (currentDay >= totalDays)
+        int day = InsanityManager.Instance != null ? InsanityManager.Instance.currentDay : currentDay;
+        if (day >= totalDays)
         {
             TriggerEnding3_OneOfTheDeep();
             return;
@@ -190,21 +445,22 @@ public class BlackwaterLoopManager : MonoBehaviour
 
     private IEnumerator VoyageBackRoutine(bool fromJumpscare)
     {
-        if (currentDay == 1)
+        int day = InsanityManager.Instance != null ? InsanityManager.Instance.currentDay : currentDay;
+        if (day == 1)
         {
-            DeadweightHUD.Instance?.SetObjective("Phase 2: Calm waters — Returning to Blackwater Harbor...");
+            DeadweightHUD.Instance?.SetObjective("Night Voyage: Calm waters — Returning to Blackwater Harbor...");
             yield return new WaitForSeconds(3.0f);
         }
-        else if (currentDay == 2)
+        else if (day == 2)
         {
-            DeadweightHUD.Instance?.SetObjective("Phase 2: Fins circle your boat in the dark water...");
-            yield return new WaitForSeconds(5.0f);
+            DeadweightHUD.Instance?.SetObjective("Night Voyage: Shadows circle your boat in the dark water...");
+            yield return new WaitForSeconds(4.5f);
         }
         else
         {
             int monsterCount = sanity < 35f ? 3 : (sanity < 65f ? 2 : 1);
             if (fromJumpscare) monsterCount++;
-            DeadweightHUD.Instance?.SetObjective($"Phase 2: Survive the Voyage Back! ({monsterCount} monsters lurking)");
+            DeadweightHUD.Instance?.SetObjective($"Night Ambush: Survive the Voyage Back! ({monsterCount} shadows lurking)");
 
             EnemySpawner spawner = FindAnyObjectByType<EnemySpawner>();
             if (spawner != null)
@@ -219,32 +475,57 @@ public class BlackwaterLoopManager : MonoBehaviour
             while (timer > 0f)
             {
                 timer -= Time.deltaTime;
-                DeadweightHUD.Instance?.SetObjective($"Phase 2: Survive the Voyage Back! ({Mathf.CeilToInt(timer)}s)");
+                DeadweightHUD.Instance?.SetObjective($"Night Ambush: Survive the Voyage Back! ({Mathf.CeilToInt(timer)}s)");
                 yield return null;
             }
 
             if (spawner != null) spawner.ClearAllEnemies();
         }
 
-        EnterPhase3Harbor();
+        EnterPhase3Harbor(fromJumpscare);
     }
 
-    public void EnterPhase3Harbor()
+    public void EnterPhase3Harbor(bool fromJumpscare = false)
     {
         currentPhase = DayPhase.Phase3_Harbor;
-        if (currentDay >= totalDays)
+        InsanityManager mgr = InsanityManager.Instance;
+        if (fromJumpscare && mgr != null)
+        {
+            mgr.NotifyZeroSanityFallback();
+        }
+
+        int day = mgr != null ? mgr.currentDay : currentDay;
+        if (day >= totalDays && (mgr == null || mgr.IsBossDefeated))
         {
             EvaluateFinalEnding();
             return;
         }
 
-        DeadweightHUD.Instance?.SetObjective($"Phase 3 (Harbor Night): Sell fish, buy pills/upgrades, or Sleep for Day {currentDay + 1} [N]");
-        DeadweightHUD.Instance?.ShowNotification("Docked at Blackwater Harbor. Visit Barnaby, Pete, Mara, or Sleep [N].", 4.0f);
+        if (mgr != null && mgr.CanTurnInQuest)
+        {
+            DeadweightHUD.Instance?.ShowNotification("Docked at Blackwater Harbor. Report to Foreman Vance by the pier to turn in your shift!", 4.5f);
+            mgr.UpdateUI();
+        }
+        else
+        {
+            DeadweightHUD.Instance?.ShowNotification("Docked at Blackwater Harbor. Finish your quota or visit Barnaby, Pete, and Mara.", 4.0f);
+            mgr?.UpdateUI();
+        }
         OnStateChanged?.Invoke();
     }
 
     public void AdvanceToNextDay()
     {
+        // Route through InsanityManager so the cabin sleep animation & +20 HP regen always play
+        if (InsanityManager.Instance != null)
+        {
+            if (InsanityManager.Instance.IsReadyToSleep)
+            {
+                InsanityManager.Instance.SleepToNextDay();
+            }
+            return;
+        }
+
         if (currentDay >= totalDays)
         {
             EvaluateFinalEnding();
@@ -258,15 +539,22 @@ public class BlackwaterLoopManager : MonoBehaviour
         UpdateSanityVisuals();
         DeadweightHUD.Instance?.UpdateDay(currentDay);
         DeadweightHUD.Instance?.UpdateSanityPills(sanityPills);
+        DeadweightHUD.Instance?.UpdateHpPills(hpPills);
         DeadweightHUD.Instance?.ShowDayBanner(currentDay);
-        DeadweightHUD.Instance?.SetObjective($"Day {currentDay}/{totalDays} (Fishing): Board boat [E], sail to Deep Water, stop & fish [LMB].");
         OnStateChanged?.Invoke();
+    }
+
+    public void ResetDailyFlags()
+    {
+        jumpscaredToday = false;
+        blessingUsedToday = false;
+        currentPhase = DayPhase.Phase1_Fishing;
     }
 
     public void EvaluateFinalEnding()
     {
-        int money = DeadweightInventory.Instance != null ? DeadweightInventory.Instance.money : 0;
-        if (sanity > 50f && money >= debtAmount && pillsUsedTotal <= 4)
+        float finalSanity = InsanityManager.Instance != null ? InsanityManager.Instance.SanityPercent : sanity;
+        if (finalSanity >= 50f)
         {
             TriggerEnding1_ClearWaters();
         }
@@ -278,34 +566,41 @@ public class BlackwaterLoopManager : MonoBehaviour
 
     public void TriggerEnding1_ClearWaters()
     {
-        GameFlowManager.Instance?.TriggerEnding(
+        BasementDoor door = FindAnyObjectByType<BasementDoor>();
+        GameFlowManager.Instance?.TriggerGraveEnding(
             "ENDING 1: CLEAR WATERS",
-            "Day 8.\n\nWhen your boat touches the pier, the black water behind you is gone—replaced by calm, sunlit waves.\n" +
-            "You drop the heavy sack of coins onto Barnaby's counter. He slides your debt ledger across the wood, stamped PAID.\n" +
-            "Whatever sleeps beneath the lake, it didn't get you.");
+            "After the truth of your guilt and the basement is laid to rest, she gently disappears from the water.\n\n" +
+            "Standing at your family's graves with fresh flowers in hand, the dark fog finally lifts and you smile peacefully at them.",
+            door != null ? door.graveCameraViewPoint : null);
     }
 
     public void TriggerEnding2_ThePillsLie()
     {
-        GameFlowManager.Instance?.TriggerEnding(
+        GameFlowManager.Instance?.TriggerPillsLieEnding(
             "ENDING 2: THE PILL'S LIE",
-            "Day 8.\n\nYou paid the debt. You survived the seven nights. You reach into your pocket and pop one last pill.\n" +
-            "For a split second—just before the medicine kicks in—the sunlight flickers out. Barnaby's shop is boarded up and abandoned.\n" +
-            "Beneath the black water, dozens of glowing eyes are staring right at you. After all... the fishing is great today.");
+            "You survive the fight, but your mind refuses to let go of the guilt. The next morning, the sun is shining and the dock looks peaceful.\n\n" +
+            "You pop one last Sanity Pill. For a split second, the sunlight flickers out—the pier is rotting, the water is black, and an open front door flashes in your mind. " +
+            "You swallow hard, force a smile at the empty dock, and step back onto your boat.");
     }
 
     public void TriggerEnding3_OneOfTheDeep()
     {
-        GameFlowManager.Instance?.TriggerGameOver(
-            "ENDING 3: ONE OF THE DEEP\n\nDay 8.\nYour boat drifts back to the pier at dawn, engine dead, hull covered in claw marks.\n" +
+        GameFlowManager.Instance?.TriggerConsumedByTheDeepEnding(
+            "ENDING 3: CONSUMED BY THE DEEP",
+            "Your boat drifts back to the pier at dawn, engine dead, hull scarred. The tackle box is empty, and your gun lies rusted on the floorboards. There is no sign of you.\n\n" +
             "At the edge of the dock, the Boy in the yellow raincoat looks down into the black water, smiles, and waves.\n" +
-            "\"Don't worry,\" he whispers to the ripples. \"Another boat will come tomorrow.\"");
+            "\"Don't worry,\" he whispers to the ripples. \"He's with them now.\"");
     }
 
-    private void UpdateSanityVisuals()
+    public void UpdateSanityVisuals()
     {
-        // Spotlight reduces the darkness penalty
-        float effectiveInsanity = Mathf.Max(0f, NormalizedInsanity - boatSpotlightLevel * 0.22f);
-        DeadweightHUD.Instance?.UpdateInsanity(effectiveInsanity * 100f, 100f);
+        if (InsanityManager.Instance != null)
+        {
+            InsanityManager.Instance.UpdateUI();
+            return;
+        }
+        float effectiveLoss = Mathf.Max(0f, NormalizedSanityLoss - boatSpotlightLevel * 0.22f);
+        DeadweightHUD.Instance?.SetSanityVisible(sanity < maxSanity - 0.5f);
+        DeadweightHUD.Instance?.UpdateSanity(sanity, maxSanity, effectiveLoss);
     }
 }

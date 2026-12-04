@@ -14,13 +14,14 @@ public class BlackwaterIntroUI : MonoBehaviour
     private readonly string[] introLines =
     {
         "Day 1.",
-        "People come to Blackwater for two things: to disappear, or to pay off debts they can't outrun.\nYou came for the latter.",
-        "The rules of the harbor are simple. Cast your line before dusk. Catch whatever bites. Bring it back before the dark settles in.",
-        "The locals say the deep water plays tricks on your mind—that if you stare into the black too long, the sea starts staring back.",
+        "People come to Blackwater to disappear, or to outrun memories they can't bear to face.\nYou stay by the water because the quiet is the only thing that drowns out the silence back home.",
+        "The rules of the harbor are simple. Walk the dock in the morning, speak to Foreman Vance to set sail at sunset, and bring back your daily quota before dark.",
+        "The locals say the deep water plays tricks on a guilty mind—that if you stare into the black too long, the things you buried start floating back to the surface.",
         "Keep your eyes on your bobber. Keep your pills close. And whatever you pull up from the bottom...\ndon't let it break your mind before you make it back to shore."
     };
 
     private bool isPlaying;
+    public bool IsPlaying => isPlaying;
     private bool skipRequested;
     private float skipHoldProgress;
     private UnityEngine.UI.Image skipCircleImage;
@@ -28,12 +29,26 @@ public class BlackwaterIntroUI : MonoBehaviour
 
     void Awake()
     {
-        if (Instance != null && Instance != this)
+        if (Instance != null && Instance != this && !Instance.gameObject.name.EndsWith("_PendingDestroy"))
         {
             Destroy(gameObject);
             return;
         }
         Instance = this;
+    }
+
+    void OnDestroy()
+    {
+        if (Instance == this) Instance = null;
+    }
+
+    public void ForceStopForDevPreview()
+    {
+        StopAllCoroutines();
+        isPlaying = false;
+        skipRequested = true;
+        if (introRoot != null) introRoot.SetActive(false);
+        Time.timeScale = 1f;
     }
 
     public void PlayIntroSequence(System.Action onComplete = null)

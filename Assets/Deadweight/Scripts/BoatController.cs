@@ -24,18 +24,18 @@ public class BoatController : MonoBehaviour
     [Header("1. Throttle & Rudder Steering")]
     [Tooltip("Which local axis of this boat model points toward the visual bow (Fisher_Boat.fbx points along NegativeX).")]
     public BowAxis bowAxis = BowAxis.NegativeX;
-    public float maxForwardSpeed = 10f;
-    public float maxReverseSpeed = 4f;
-    public float acceleration = 4.5f;
-    public float waterDrag = 1.8f;
-    public float turnSpeed = 38f;
+    public float maxForwardSpeed = 14.5f;
+    public float maxReverseSpeed = 7.0f;
+    public float acceleration = 11.5f;
+    public float waterDrag = 3.2f;
+    public float turnSpeed = 95f;
     [Range(0.05f, 1.0f)]
     [Tooltip("SmoothDamp time (seconds) for rudder turn rate build-up and damping.")]
-    public float turnSmoothness = 0.28f;
+    public float turnSmoothness = 0.09f;
     public bool reverseTurnInvert = true;
-    [Range(0.1f, 0.8f)]
-    [Tooltip("Minimum turn authority when stationary/docking so pivoting is gentle, not snappy.")]
-    public float minPivotTurnFactor = 0.35f;
+    [Range(0.1f, 1.0f)]
+    [Tooltip("Minimum turn authority when stationary/docking so you can pivot quickly away from fast enemies.")]
+    public float minPivotTurnFactor = 0.85f;
 
     [Header("2. Water Buoyancy & Hull Stability")]
     public float waterSurfaceY = -0.10f;
@@ -61,13 +61,26 @@ public class BoatController : MonoBehaviour
     [Tooltip("Maximum boat speed at which the player can cast their fishing rod directly from the boat.")]
     public float maxFishingSpeed = 1.6f;
 
+    [Header("4b. Deck Movement Bounds (Stay Inside Boat)")]
+    [Tooltip("Walk speed when moving around the boat deck in Deck Walk mode [F].")]
+    public float deckWalkSpeed = 2.6f;
+    public float deckTurnSpeed = 10f;
+    [Tooltip("Automatically compute safe local deck bounds from the boat mesh so the player cannot fall out.")]
+    public bool autoComputeDeckBounds = true;
+    [Tooltip("Clamped local X range (min, max) on the boat deck.")]
+    public Vector2 deckBoundsX = new Vector2(-1.35f, 1.35f);
+    [Tooltip("Clamped local Z range (min, max) on the boat deck.")]
+    public Vector2 deckBoundsZ = new Vector2(-0.65f, 0.65f);
+    [Tooltip("Local Y height of the boat deck floor.")]
+    public float deckFloorY = 0.45f;
+
     [Header("5. Sailing Chase Camera")]
     public float chaseCamDistance = 8.5f;
     public float chaseCamHeight = 3.8f;
     public float chaseCamLookAhead = 6.0f;
     public float chaseCamLookHeight = 1.4f;
-    public float chaseCamPositionSmoothTime = 0.22f;
-    public float chaseCamRotationSmooth = 6.0f;
+    public float chaseCamPositionSmoothTime = 0.14f;
+    public float chaseCamRotationSmooth = 9.5f;
 
     [Header("6. Deep Water Objective")]
     public Vector3 deepWaterBuoyPosition = new Vector3(0f, 0.25f, 48f);
@@ -91,12 +104,21 @@ public class BoatController : MonoBehaviour
 
     // Boat components
     private Rigidbody boatRb;
+    private BoxCollider hullCollisionProxy;
+    private Vector3 hullLocalCenter = new Vector3(0f, 0.45f, 0f);
+    private Vector3 hullHalfExtents = new Vector3(2.8f, 0.55f, 1.25f);
+    private readonly Collider[] hullOverlapBuffer = new Collider[24];
     private FishingZone boatFishingZone;
     private Light bowSpotlight;
 
     // Runtime state
     private bool isPlayerAboard;
+    private bool isDrivingBoat = true;
+    private bool usingOrbitCamAboard;
     private bool reachedDeepWaterToday;
+    private bool showingShoreBoatPrompt;
+    private Vector3 deckLocalPos;
+    private Quaternion deckLocalRot = Quaternion.identity;
 
     private float throttleInput;
     private float steerInput;
@@ -110,8 +132,9 @@ public class BoatController : MonoBehaviour
     private Vector3 chaseCamVelocity;
 
     public bool IsPlayerAboard => isPlayerAboard;
+    public bool IsDrivingBoat => isPlayerAboard && isDrivingBoat;
     public bool IsStoppedForFishing => isPlayerAboard && Mathf.Abs(currentSpeed) <= maxFishingSpeed;
-    public bool IsSailing => isPlayerAboard;
+    public bool IsSailing => isPlayerAboard && isDrivingBoat;
 
     /// <summary>
     /// Horizontal world-space forward direction aligned strictly with the boat's visual bow.
@@ -139,6 +162,7 @@ public class BoatController : MonoBehaviour
     void Awake()
     {
         ActiveBoat = this;
+        UpgradeLegacyHandlingDefaults();
         baseY = waterSurfaceY;
         currentYaw = transform.eulerAngles.y;
 
@@ -152,8 +176,27 @@ public class BoatController : MonoBehaviour
 
         ApplyBoatPaletteMaterial();
         EnsureHelmSeat();
+        EnsureHullCollisionProxy();
+        if (autoComputeDeckBounds) ComputeDeckBoundsFromMesh();
         EnsureBoatFishingZone();
         EnsureBowSpotlight();
+    }
+
+    private void UpgradeLegacyHandlingDefaults()
+    {
+        // Upgrade slower scene-serialized boat handling values so the rudder & throttle stay snappy against fast enemies
+        if (turnSpeed < 70f)
+        {
+            maxForwardSpeed = Mathf.Max(maxForwardSpeed, 14.5f);
+            maxReverseSpeed = Mathf.Max(maxReverseSpeed, 7.0f);
+            acceleration = Mathf.Max(acceleration, 11.5f);
+            waterDrag = Mathf.Max(waterDrag, 3.2f);
+            turnSpeed = 95f;
+            turnSmoothness = Mathf.Min(turnSmoothness, 0.09f);
+            minPivotTurnFactor = Mathf.Max(minPivotTurnFactor, 0.85f);
+            chaseCamPositionSmoothTime = Mathf.Min(chaseCamPositionSmoothTime, 0.14f);
+            chaseCamRotationSmooth = Mathf.Max(chaseCamRotationSmooth, 9.5f);
+        }
     }
 
     void Start()
@@ -221,23 +264,40 @@ public class BoatController : MonoBehaviour
 
         currentYaw += currentTurnRate * dt;
 
-        // 3. Gentle, clamped banking (roll) and pitching; X & Z never tumble
-        float targetBank = -Mathf.Clamp(currentTurnRate / Mathf.Max(1f, turnSpeed), -1f, 1f) * maxBankAngle * Mathf.Lerp(0.25f, 1f, speedRatio);
-        float targetPitch = -Mathf.Clamp(currentSpeed / Mathf.Max(1f, maxForwardSpeed), -1f, 1f) * maxPitchAngle;
+        // 3. Wave-driven buoyancy + throttle pitch & rudder banking; X & Z never tumble
+        Vector3 currentBoatPos = boatRb != null ? boatRb.position : transform.position;
+        Vector3 bowDirNow = Quaternion.Euler(0f, currentYaw, 0f) * GetLocalBowDirection();
+        Vector3 rightDirNow = Vector3.Cross(Vector3.up, bowDirNow).normalized;
+        float waveCenter = BlackwaterWaterPhysics.SampleWaveHeight(currentBoatPos, Time.fixedTime);
+        float waveBow = BlackwaterWaterPhysics.SampleWaveHeight(currentBoatPos + bowDirNow * 2.2f, Time.fixedTime);
+        float waveStern = BlackwaterWaterPhysics.SampleWaveHeight(currentBoatPos - bowDirNow * 2.2f, Time.fixedTime);
+        float waveRight = BlackwaterWaterPhysics.SampleWaveHeight(currentBoatPos + rightDirNow * 1.1f, Time.fixedTime);
+        float waveLeft = BlackwaterWaterPhysics.SampleWaveHeight(currentBoatPos - rightDirNow * 1.1f, Time.fixedTime);
+
+        float wavePitch = Mathf.Clamp((waveStern - waveBow) * 18f, -5.5f, 5.5f);
+        float waveRoll = Mathf.Clamp((waveLeft - waveRight) * 20f, -6.5f, 6.5f);
+
+        float targetBank = -Mathf.Clamp(currentTurnRate / Mathf.Max(1f, turnSpeed), -1f, 1f) * maxBankAngle * Mathf.Lerp(0.25f, 1f, speedRatio) + waveRoll;
+        float targetPitch = -Mathf.Clamp(currentSpeed / Mathf.Max(1f, maxForwardSpeed), -1f, 1f) * maxPitchAngle + wavePitch;
         currentBank = Mathf.Lerp(currentBank, targetBank, 1f - Mathf.Exp(-tiltSmoothSpeed * dt));
         currentPitch = Mathf.Lerp(currentPitch, targetPitch, 1f - Mathf.Exp(-tiltSmoothSpeed * dt));
 
         Quaternion nextRotation = BuildHullRotation(currentYaw, currentPitch, currentBank);
 
-        // 4. Move strictly along the visual bow forward axis
+        // 4. Move strictly along the visual bow forward axis & resolve solid collisions (dock, pilings, shoreline, rocks)
         Vector3 moveForward = nextRotation * GetLocalBowDirection();
         moveForward.y = 0f;
         if (moveForward.sqrMagnitude > 0.0001f) moveForward.Normalize();
 
-        Vector3 nextPos = (boatRb != null ? boatRb.position : transform.position) + moveForward * (currentSpeed * dt);
+        Vector3 nextPos = currentBoatPos + moveForward * (currentSpeed * dt);
         nextPos.x = Mathf.Clamp(nextPos.x, minX, maxX);
         nextPos.z = Mathf.Clamp(nextPos.z, minZ, maxZ);
-        nextPos.y = baseY + Mathf.Sin(Time.fixedTime * bobFrequency) * bobAmplitude;
+        float surfaceOffset = baseY - BlackwaterWaterPhysics.BaseWaterY;
+        nextPos.y = waveCenter + surfaceOffset + Mathf.Sin(Time.fixedTime * bobFrequency) * (bobAmplitude * 0.45f);
+
+        ResolveHullCollisions(ref nextPos, nextRotation, moveForward);
+        nextPos.x = Mathf.Clamp(nextPos.x, minX, maxX);
+        nextPos.z = Mathf.Clamp(nextPos.z, minZ, maxZ);
 
         if (boatRb != null)
         {
@@ -248,28 +308,94 @@ public class BoatController : MonoBehaviour
         {
             transform.SetPositionAndRotation(nextPos, nextRotation);
         }
+
+        // Drive AimBehaviourBasic camera offsets while aboard (since BasicBehaviour is disabled aboard)
+        if (isPlayerAboard && playerAimBehaviour != null && playerAimBehaviour.IsAiming)
+        {
+            playerAimBehaviour.LocalFixedUpdate();
+        }
     }
 
     void LateUpdate()
     {
         if (!isPlayerAboard) return;
 
-        // Keep player strictly snapped to HelmSeat during sailing
-        if (IsSailing && playerTransform != null && helmSeat != null)
+        bool isAimingRifle = playerAimBehaviour != null && playerAimBehaviour.IsAiming;
+        bool isActivelyFishing = playerFishing != null && playerFishing.CurrentState != FishingController.FishingState.Idle;
+        bool devFreeCam = BlackwaterInputGuard.IsDevFreeCamActive || BlackwaterInputGuard.IsCameraTransitionActive;
+        bool wantOrbitCam = !isDrivingBoat || isAimingRifle || isActivelyFishing;
+
+        if (!devFreeCam && wantOrbitCam != usingOrbitCamAboard)
         {
-            if (playerTransform.parent != helmSeat)
+            usingOrbitCamAboard = wantOrbitCam;
+            if (wantOrbitCam)
             {
-                playerTransform.SetParent(helmSeat, false);
+                SyncOrbitCamFromMainCamera();
+                SetChaseCameraActive(active: false);
             }
-            playerTransform.localPosition = Vector3.zero;
-            playerTransform.localRotation = Quaternion.LookRotation(GetLocalBowDirection(), Vector3.up);
+            else
+            {
+                chaseCamVelocity = Vector3.zero;
+                SetChaseCameraActive(active: true);
+            }
         }
 
-        // Smooth Sailing Chase Camera behind the stern
-        if (IsSailing && mainCamera != null)
+        // Keep player parented to boat and clamped safely inside the deck
+        if (playerTransform != null)
+        {
+            if (playerTransform.parent != transform)
+            {
+                playerTransform.SetParent(transform, false);
+            }
+
+            if (isDrivingBoat)
+            {
+                deckLocalPos = helmSeat != null ? helmSeat.localPosition : defaultHelmSeatLocalPos;
+                playerTransform.localPosition = deckLocalPos;
+
+                if (!isAimingRifle && !isActivelyFishing)
+                {
+                    deckLocalRot = Quaternion.LookRotation(GetLocalBowDirection(), Vector3.up);
+                    playerTransform.localRotation = deckLocalRot;
+                }
+            }
+            else
+            {
+                deckLocalPos.x = Mathf.Clamp(deckLocalPos.x, deckBoundsX.x, deckBoundsX.y);
+                deckLocalPos.z = Mathf.Clamp(deckLocalPos.z, deckBoundsZ.x, deckBoundsZ.y);
+                deckLocalPos.y = deckFloorY;
+                playerTransform.localPosition = deckLocalPos;
+
+                if (!isAimingRifle && !isActivelyFishing)
+                {
+                    playerTransform.localRotation = deckLocalRot;
+                }
+            }
+
+            if (isAimingRifle)
+            {
+                playerAimBehaviour.LocalLateUpdate();
+                deckLocalRot = playerTransform.localRotation;
+            }
+            else if (isActivelyFishing)
+            {
+                deckLocalRot = playerTransform.localRotation;
+            }
+        }
+
+        // Smooth Sailing Chase Camera behind the stern when driving and not aiming
+        if (!devFreeCam && !wantOrbitCam && mainCamera != null)
         {
             UpdateSailingChaseCamera();
         }
+    }
+
+    private void SyncOrbitCamFromMainCamera()
+    {
+        if (orbitCam == null || mainCamera == null) return;
+        Vector3 euler = mainCamera.transform.eulerAngles;
+        float pitch = euler.x > 180f ? euler.x - 360f : euler.x;
+        orbitCam.SetAngles(euler.y, -pitch);
     }
 
     private void UpdateSailingChaseCamera()
@@ -309,7 +435,7 @@ public class BoatController : MonoBehaviour
     private void HandleAboardInputAndPrompts()
     {
         // Clear, forgiving [E] to exit boat onto the pier
-        if (Input.GetKeyDown(KeyCode.E))
+        if (Input.GetKeyDown(KeyCode.E) && BlackwaterInputGuard.TryConsumeInteract())
         {
             if (IsNearPier)
             {
@@ -324,18 +450,49 @@ public class BoatController : MonoBehaviour
 
         // Disable boat movement while actively casting/reeling a fish
         bool activelyFishing = playerFishing != null && playerFishing.CurrentState != FishingController.FishingState.Idle;
+
+        // Toggle between Helm (drive boat) and Deck Walk (move around inside boat without falling out)
+        if (!activelyFishing && Input.GetKeyDown(KeyCode.F) && BlackwaterInputGuard.TryConsumePickup())
+        {
+            isDrivingBoat = !isDrivingBoat;
+            if (isDrivingBoat)
+            {
+                deckLocalPos = helmSeat != null ? helmSeat.localPosition : defaultHelmSeatLocalPos;
+                ResetPlayerWalkAnimator();
+                DeadweightHUD.Instance?.ShowNotification("At the Helm — [W/A/S/D] Steer Boat   |   [F] Walk Deck", 2.2f);
+            }
+            else
+            {
+                throttleInput = 0f;
+                steerInput = 0f;
+                deckLocalPos = helmSeat != null ? helmSeat.localPosition : defaultHelmSeatLocalPos;
+                deckLocalPos.x = Mathf.Clamp(deckLocalPos.x, deckBoundsX.x, deckBoundsX.y);
+                deckLocalPos.z = Mathf.Clamp(deckLocalPos.z, deckBoundsZ.x, deckBoundsZ.y);
+                deckLocalPos.y = deckFloorY;
+                DeadweightHUD.Instance?.ShowNotification("Walking on Deck — [W/A/S/D] Move   |   [RMB+LMB] Shoot   |   [F] Take Helm", 2.6f);
+            }
+        }
+
         if (activelyFishing)
         {
             throttleInput = 0f;
             steerInput = 0f;
+            ResetPlayerWalkAnimator();
         }
-        else
+        else if (isDrivingBoat)
         {
             throttleInput = Input.GetAxis("Vertical");
             steerInput = Input.GetAxis("Horizontal");
+            ResetPlayerWalkAnimator();
+        }
+        else
+        {
+            throttleInput = 0f;
+            steerInput = 0f;
+            HandleDeckWalking();
         }
 
-        // Automatically enable fishing whenever the boat slows down / stops — no anchor button needed!
+        // Automatically enable fishing whenever the boat slows down / stops
         bool canFishNow = IsStoppedForFishing && Mathf.Abs(throttleInput) < 0.05f;
         if (boatFishingZone != null)
         {
@@ -346,27 +503,109 @@ public class BoatController : MonoBehaviour
             playerFishing.SetActiveZone(canFishNow ? boatFishingZone : null);
         }
 
-        // Keep Rifle aiming available whenever the boat is stopped
-        if (playerAimBehaviour != null)
+        // Keep Rifle aiming & firing available at ALL times while aboard the boat
+        if (playerAimBehaviour != null && !playerAimBehaviour.enabled)
         {
-            playerAimBehaviour.enabled = canFishNow;
+            playerAimBehaviour.enabled = true;
         }
 
         if (!activelyFishing)
         {
-            if (IsNearPier)
+            bool gunUnlocked = BlackwaterLoopManager.Instance == null || BlackwaterLoopManager.Instance.gunUnlocked;
+            if (!isDrivingBoat)
             {
-                DeadweightHUD.Instance?.ShowPrompt("[E] Exit Boat onto Pier   |   [W/S] Sail   [A/D] Steer   |   Stop & Hold [LMB] to Fish");
+                if (IsNearPier)
+                {
+                    DeadweightHUD.Instance?.ShowPrompt(gunUnlocked
+                        ? "DECK WALK — [W/A/S/D] Move   |   [F] Take Helm   |   [RMB+LMB] ADS Shoot   |   [E] Exit to Pier"
+                        : "DECK WALK — [W/A/S/D] Move   |   [F] Take Helm   |   [E] Exit to Pier");
+                }
+                else
+                {
+                    DeadweightHUD.Instance?.ShowPrompt(gunUnlocked
+                        ? "DECK WALK — [W/A/S/D] Move   |   [F] Take Helm   |   [2] Rod / [3] Rifle   |   [RMB+LMB] ADS Shoot"
+                        : "DECK WALK — [W/A/S/D] Move   |   [F] Take Helm   |   [2] Fishing Rod");
+                }
+            }
+            else if (IsNearPier)
+            {
+                DeadweightHUD.Instance?.ShowPrompt(gunUnlocked
+                    ? "[E] Exit Boat onto Pier   |   [W/S] Sail   [A/D] Steer   |   [F] Walk Deck   |   [RMB+LMB] ADS Shoot"
+                    : "[E] Exit Boat onto Pier   |   [W/S] Sail   [A/D] Steer   |   [F] Walk Deck");
             }
             else if (canFishNow)
             {
-                DeadweightHUD.Instance?.ShowPrompt("BOAT STOPPED — Equip Rod [1] & Hold [LMB] to Fish   |   [W/S] Sail   |   Return to Pier to Exit [E]");
+                DeadweightHUD.Instance?.ShowPrompt(gunUnlocked
+                    ? "BOAT STOPPED — [F] Walk Deck   |   [2] Fish [LMB]   |   [3] Rifle [RMB+LMB]   |   [W/S] Sail"
+                    : "BOAT STOPPED — [F] Walk Deck   |   [2] Fish [LMB]   |   [W/S] Sail");
             }
             else
             {
-                DeadweightHUD.Instance?.ShowPrompt("SAILING — [W/S] Throttle   [A/D] Steer   |   Stop to Fish   |   Sail to Pier to Exit [E]");
+                DeadweightHUD.Instance?.ShowPrompt(gunUnlocked
+                    ? "SAILING — [W/S] Throttle   [A/D] Steer   |   [F] Walk Deck   |   [RMB+LMB] ADS Shoot   |   Pier [E] Exit"
+                    : "SAILING — [W/S] Throttle   [A/D] Steer   |   [F] Walk Deck   |   Pier [E] Exit");
             }
         }
+    }
+
+    private void HandleDeckWalking()
+    {
+        float h = Input.GetAxis("Horizontal");
+        float v = Input.GetAxis("Vertical");
+        Vector2 input = new Vector2(h, v);
+        if (input.sqrMagnitude > 1f) input.Normalize();
+
+        bool isAiming = playerAimBehaviour != null && playerAimBehaviour.IsAiming;
+
+        if (input.sqrMagnitude > 0.0025f)
+        {
+            // Move relative to the active camera's horizontal basis
+            Vector3 camFwd = mainCamera != null ? mainCamera.transform.forward : VisualBowForward;
+            camFwd.y = 0f;
+            if (camFwd.sqrMagnitude < 0.0001f) camFwd = VisualBowForward;
+            camFwd.Normalize();
+
+            Vector3 camRight = mainCamera != null ? mainCamera.transform.right : Vector3.Cross(Vector3.up, camFwd);
+            camRight.y = 0f;
+            if (camRight.sqrMagnitude < 0.0001f) camRight = Vector3.Cross(Vector3.up, camFwd);
+            camRight.Normalize();
+
+            Vector3 worldMove = (camFwd * input.y + camRight * input.x);
+            Vector3 localMove = transform.InverseTransformDirection(worldMove);
+            localMove.y = 0f;
+
+            float speed = isAiming ? deckWalkSpeed * 0.65f : deckWalkSpeed;
+            deckLocalPos += localMove * (speed * Time.deltaTime);
+
+            // Strictly clamp inside the boat deck so the player can NEVER fall out
+            deckLocalPos.x = Mathf.Clamp(deckLocalPos.x, deckBoundsX.x, deckBoundsX.y);
+            deckLocalPos.z = Mathf.Clamp(deckLocalPos.z, deckBoundsZ.x, deckBoundsZ.y);
+            deckLocalPos.y = deckFloorY;
+
+            if (!isAiming && localMove.sqrMagnitude > 0.0001f)
+            {
+                Quaternion targetRot = Quaternion.LookRotation(localMove.normalized, Vector3.up);
+                deckLocalRot = Quaternion.Slerp(deckLocalRot, targetRot, 1f - Mathf.Exp(-deckTurnSpeed * Time.deltaTime));
+            }
+        }
+
+        if (playerAnimator != null)
+        {
+            float animSpeed = input.magnitude * (isAiming ? 0.5f : 0.7f);
+            SetAnimatorFloatIfExists(playerAnimator, "H", h);
+            SetAnimatorFloatIfExists(playerAnimator, "V", v);
+            SetAnimatorFloatIfExists(playerAnimator, "Speed", animSpeed);
+            SetAnimatorBoolIfExists(playerAnimator, "Grounded", true);
+        }
+    }
+
+    private void ResetPlayerWalkAnimator()
+    {
+        if (playerAnimator == null) return;
+        SetAnimatorFloatIfExists(playerAnimator, "H", 0f);
+        SetAnimatorFloatIfExists(playerAnimator, "V", 0f);
+        SetAnimatorFloatIfExists(playerAnimator, "Speed", 0f);
+        SetAnimatorBoolIfExists(playerAnimator, "Grounded", true);
     }
 
     public void BoardBoat()
@@ -377,6 +616,10 @@ public class BoatController : MonoBehaviour
         EnsureHelmSeat();
 
         isPlayerAboard = true;
+        isDrivingBoat = true;
+        usingOrbitCamAboard = false;
+        deckLocalPos = helmSeat != null ? helmSeat.localPosition : defaultHelmSeatLocalPos;
+        deckLocalRot = Quaternion.LookRotation(GetLocalBowDirection(), Vector3.up);
         currentSpeed = 0f;
         currentTurnRate = 0f;
         turnRateVelocity = 0f;
@@ -387,9 +630,10 @@ public class BoatController : MonoBehaviour
         SetChaseCameraActive(active: true);
 
         RefreshSpotlightVisuals();
+        FishBoxChest.Instance?.OnPlayerBoardBoat(this);
         DeadweightHUD.Instance?.ShowNotification(
-            "Aboard the Boat! Steer with [W/A/S/D], stop anywhere to Fish [LMB], and press [E] near the Pier to Exit.",
-            4.0f);
+            "Aboard the Boat! [W/A/S/D] Steer  |  [F] Walk Deck  |  [RMB+LMB] Shoot  |  [E] near Pier to Exit.",
+            4.2f);
     }
 
     public void DisembarkBoat()
@@ -400,6 +644,8 @@ public class BoatController : MonoBehaviour
         if (playerFishing != null) playerFishing.SetActiveZone(null);
 
         isPlayerAboard = false;
+        isDrivingBoat = true;
+        usingOrbitCamAboard = false;
         throttleInput = 0f;
         steerInput = 0f;
         currentSpeed = 0f;
@@ -419,6 +665,7 @@ public class BoatController : MonoBehaviour
                 : new Vector3(Mathf.Clamp(transform.position.x, -100f, 100f), 0.5f, 6.2f);
             playerTransform.position = exitPos;
             playerTransform.rotation = Quaternion.Euler(0f, 180f, 0f);
+            FishBoxChest.Instance?.OnPlayerDisembarkBoat(playerTransform);
         }
 
         DeadweightHUD.Instance?.HidePrompt();
@@ -431,32 +678,29 @@ public class BoatController : MonoBehaviour
         {
             if (playerBehaviour != null) playerBehaviour.enabled = false;
             if (playerMoveBehaviour != null) playerMoveBehaviour.enabled = false;
-            if (playerAimBehaviour != null) playerAimBehaviour.enabled = false;
+            if (playerAimBehaviour != null) playerAimBehaviour.enabled = true;
             if (playerFlyBehaviour != null) playerFlyBehaviour.enabled = false;
 
-            if (playerAnimator != null)
-            {
-                SetAnimatorFloatIfExists(playerAnimator, "H", 0f);
-                SetAnimatorFloatIfExists(playerAnimator, "V", 0f);
-                SetAnimatorFloatIfExists(playerAnimator, "Speed", 0f);
-                SetAnimatorBoolIfExists(playerAnimator, "Grounded", true);
-            }
+            ResetPlayerWalkAnimator();
 
             if (playerRb != null)
             {
-                playerRb.linearVelocity = Vector3.zero;
-                playerRb.angularVelocity = Vector3.zero;
+                if (!playerRb.isKinematic)
+                {
+                    playerRb.linearVelocity = Vector3.zero;
+                    playerRb.angularVelocity = Vector3.zero;
+                }
                 playerRb.useGravity = false;
                 playerRb.isKinematic = true;
             }
 
             CacheAndSetPlayerColliders(enabled: false);
 
-            if (playerTransform != null && helmSeat != null)
+            if (playerTransform != null)
             {
-                playerTransform.SetParent(helmSeat, false);
-                playerTransform.localPosition = Vector3.zero;
-                playerTransform.localRotation = Quaternion.LookRotation(GetLocalBowDirection(), Vector3.up);
+                playerTransform.SetParent(transform, false);
+                playerTransform.localPosition = deckLocalPos;
+                playerTransform.localRotation = deckLocalRot;
             }
         }
         else
@@ -545,30 +789,51 @@ public class BoatController : MonoBehaviour
 
     private void HandleShoreBoardingPrompt()
     {
+        if (BlackwaterInputGuard.IsUiBlockingGameplay)
+        {
+            if (showingShoreBoatPrompt)
+            {
+                DeadweightHUD.Instance?.HidePrompt();
+                showingShoreBoatPrompt = false;
+            }
+            return;
+        }
+
         float dist = Vector3.Distance(playerTransform.position, transform.position);
         if (dist <= boardInteractDistance)
         {
-            DeadweightHUD.Instance?.ShowPrompt("Fishing Boat: Press [E] to Board & Set Sail");
-            if (Input.GetKeyDown(KeyCode.E))
+            DeadweightHUD.Instance?.ShowPrompt("Fishing Boat  —  [E] Board & Set Sail");
+            showingShoreBoatPrompt = true;
+            if (Input.GetKeyDown(KeyCode.E) && BlackwaterInputGuard.TryConsumeInteract())
             {
                 DeadweightHUD.Instance?.HidePrompt();
+                showingShoreBoatPrompt = false;
                 BoardBoat();
             }
+        }
+        else if (showingShoreBoatPrompt)
+        {
+            DeadweightHUD.Instance?.HidePrompt();
+            showingShoreBoatPrompt = false;
         }
     }
 
     private void UpdateBoatObjectives()
     {
         BlackwaterLoopManager loop = BlackwaterLoopManager.Instance;
+        InsanityManager mgr = InsanityManager.Instance;
         if (loop == null) return;
+        if (mgr != null && mgr.CurrentPhase != InsanityManager.DailyPhase.Sunset_QuestActive) return;
 
         if (loop.currentPhase == BlackwaterLoopManager.DayPhase.Phase1_Fishing)
         {
             if (!reachedDeepWaterToday && IsInDeepWater)
             {
                 reachedDeepWaterToday = true;
-                DeadweightHUD.Instance?.ShowNotification("Reached Deep Fishing Waters! Stop the boat, equip Rod [1], and hold [LMB] to fish.", 3.4f);
-                DeadweightHUD.Instance?.SetObjective($"Day {loop.currentDay}/{loop.totalDays} (Fishing): Stop to fish from the boat. Sail back to the pier to exit [E].");
+                if (mgr == null || mgr.IsTutorialEnabled)
+                {
+                    DeadweightHUD.Instance?.ShowNotification("Reached Deep Fishing Waters! Stop the boat, equip Rod [2], and hold [LMB] to fish.", 3.4f);
+                }
             }
             else if (reachedDeepWaterToday && IsNearPier)
             {
@@ -581,6 +846,24 @@ public class BoatController : MonoBehaviour
     public void ResetDailyObjectiveState()
     {
         reachedDeepWaterToday = false;
+    }
+
+    public void TeleportBoat(Vector3 worldPos, float yawDegrees)
+    {
+        currentYaw = yawDegrees;
+        currentSpeed = 0f;
+        currentTurnRate = 0f;
+        turnRateVelocity = 0f;
+        currentBank = 0f;
+        currentPitch = 0f;
+        Quaternion rot = BuildHullRotation(currentYaw, 0f, 0f);
+        if (boatRb != null)
+        {
+            boatRb.position = worldPos;
+            boatRb.rotation = rot;
+        }
+        transform.SetPositionAndRotation(worldPos, rot);
+        Physics.SyncTransforms();
     }
 
     private Vector3 GetLocalBowDirection()
@@ -604,6 +887,133 @@ public class BoatController : MonoBehaviour
         return yawRot * tiltRot;
     }
 
+    private void EnsureHullCollisionProxy()
+    {
+        // Fit a clean hull BoxCollider to the boat mesh so ComputePenetration blocks clipping into the dock, pilings & shoreline
+        MeshFilter[] filters = GetComponentsInChildren<MeshFilter>(true);
+        Bounds localBounds = default;
+        bool hasBounds = false;
+
+        foreach (MeshFilter mf in filters)
+        {
+            if (mf == null || mf.sharedMesh == null) continue;
+            Bounds b = mf.sharedMesh.bounds;
+            Vector3 c = b.center;
+            Vector3 e = b.extents;
+            for (int ix = -1; ix <= 1; ix += 2)
+            for (int iy = -1; iy <= 1; iy += 2)
+            for (int iz = -1; iz <= 1; iz += 2)
+            {
+                Vector3 localCorner = transform.InverseTransformPoint(
+                    mf.transform.TransformPoint(new Vector3(c.x + ix * e.x, c.y + iy * e.y, c.z + iz * e.z)));
+                if (!hasBounds) { localBounds = new Bounds(localCorner, Vector3.zero); hasBounds = true; }
+                else localBounds.Encapsulate(localCorner);
+            }
+        }
+
+        if (hasBounds && localBounds.size.x > 0.5f && localBounds.size.z > 0.5f)
+        {
+            // Keep vertical collision slice around the waterline/dock height (y = 0.0 .. 1.1m) so it reliably hits dock planks
+            hullLocalCenter = new Vector3(localBounds.center.x, 0.52f, localBounds.center.z);
+            hullHalfExtents = new Vector3(
+                Mathf.Max(0.8f, localBounds.extents.x * 0.96f + 0.08f),
+                0.55f,
+                Mathf.Max(0.8f, localBounds.extents.z * 0.96f + 0.08f));
+        }
+
+        Transform existingProxy = transform.Find("BoatHullCollider");
+        if (existingProxy != null)
+        {
+            hullCollisionProxy = existingProxy.GetComponent<BoxCollider>();
+        }
+        if (hullCollisionProxy == null)
+        {
+            GameObject proxyObj = new GameObject("BoatHullCollider");
+            proxyObj.transform.SetParent(transform, false);
+            hullCollisionProxy = proxyObj.AddComponent<BoxCollider>();
+        }
+        hullCollisionProxy.isTrigger = false;
+        hullCollisionProxy.center = hullLocalCenter;
+        hullCollisionProxy.size = hullHalfExtents * 2f;
+    }
+
+    private void ResolveHullCollisions(ref Vector3 candidatePos, Quaternion candidateRot, Vector3 moveForward)
+    {
+        if (hullCollisionProxy == null) return;
+
+        int waterLayer = LayerMask.NameToLayer("Water");
+        int interactableLayer = LayerMask.NameToLayer("Interactable");
+
+        Vector3 lossy = transform.lossyScale;
+        Vector3 worldHalfExtents = new Vector3(
+            Mathf.Abs(hullHalfExtents.x * lossy.x),
+            Mathf.Abs(hullHalfExtents.y * lossy.y),
+            Mathf.Abs(hullHalfExtents.z * lossy.z));
+        Vector3 scaledLocalCenter = Vector3.Scale(hullLocalCenter, lossy);
+
+        // Run up to 3 depenetration iterations so corners (dock + shoreline) resolve cleanly with zero clipping
+        for (int iter = 0; iter < 3; iter++)
+        {
+            Vector3 boxCenter = candidatePos + candidateRot * scaledLocalCenter;
+            int hitCount = Physics.OverlapBoxNonAlloc(
+                boxCenter,
+                worldHalfExtents,
+                hullOverlapBuffer,
+                candidateRot,
+                ~0,
+                QueryTriggerInteraction.Ignore);
+
+            bool pushedThisIter = false;
+            for (int i = 0; i < hitCount; i++)
+            {
+                Collider other = hullOverlapBuffer[i];
+                if (other == null || other == hullCollisionProxy) continue;
+                if (other.transform.IsChildOf(transform)) continue;
+                if (playerTransform != null && other.transform.IsChildOf(playerTransform)) continue;
+                if (other.CompareTag("Player")) continue;
+                if (waterLayer >= 0 && other.gameObject.layer == waterLayer) continue;
+                if (interactableLayer >= 0 && other.gameObject.layer == interactableLayer) continue;
+                if (other.GetComponentInParent<ShadowEnemy>() != null || other.GetComponentInParent<BossEnemy>() != null) continue;
+                if (other.GetComponentInParent<FishingZone>() != null && other.isTrigger) continue;
+
+                if (Physics.ComputePenetration(
+                    hullCollisionProxy,
+                    candidatePos,
+                    candidateRot,
+                    other,
+                    other.transform.position,
+                    other.transform.rotation,
+                    out Vector3 pushDir,
+                    out float pushDist))
+                {
+                    pushDir.y = 0f;
+                    if (pushDir.sqrMagnitude < 0.0001f)
+                    {
+                        Vector3 fallback = candidatePos - other.bounds.center;
+                        fallback.y = 0f;
+                        pushDir = fallback.sqrMagnitude > 0.0001f ? fallback.normalized : Vector3.forward;
+                    }
+                    else
+                    {
+                        pushDir.Normalize();
+                    }
+
+                    candidatePos += pushDir * (pushDist + 0.03f);
+                    pushedThisIter = true;
+
+                    // Damp velocity pushing into the obstacle while preserving tangential slide along the dock
+                    float intoObstacle = Vector3.Dot(moveForward * currentSpeed, -pushDir);
+                    if (intoObstacle > 0f)
+                    {
+                        currentSpeed *= 0.25f;
+                    }
+                }
+            }
+
+            if (!pushedThisIter) break;
+        }
+    }
+
     private void EnsureHelmSeat()
     {
         if (helmSeat != null) return;
@@ -619,6 +1029,76 @@ public class BoatController : MonoBehaviour
         seatObj.transform.localPosition = defaultHelmSeatLocalPos;
         seatObj.transform.localRotation = Quaternion.identity;
         helmSeat = seatObj.transform;
+    }
+
+    private void ComputeDeckBoundsFromMesh()
+    {
+        MeshFilter[] filters = GetComponentsInChildren<MeshFilter>(true);
+        bool foundAny = false;
+        float minLocalX = float.MaxValue;
+        float maxLocalX = float.MinValue;
+        float minLocalZ = float.MaxValue;
+        float maxLocalZ = float.MinValue;
+
+        foreach (MeshFilter mf in filters)
+        {
+            if (mf == null || mf.sharedMesh == null) continue;
+            Bounds b = mf.sharedMesh.bounds;
+            Vector3 c = b.center;
+            Vector3 e = b.extents;
+
+            for (int ix = -1; ix <= 1; ix += 2)
+            for (int iy = -1; iy <= 1; iy += 2)
+            for (int iz = -1; iz <= 1; iz += 2)
+            {
+                Vector3 localCorner = transform.InverseTransformPoint(
+                    mf.transform.TransformPoint(new Vector3(c.x + ix * e.x, c.y + iy * e.y, c.z + iz * e.z)));
+                if (localCorner.x < minLocalX) minLocalX = localCorner.x;
+                if (localCorner.x > maxLocalX) maxLocalX = localCorner.x;
+                if (localCorner.z < minLocalZ) minLocalZ = localCorner.z;
+                if (localCorner.z > maxLocalZ) maxLocalZ = localCorner.z;
+                foundAny = true;
+            }
+        }
+
+        if (!foundAny) return;
+
+        float sizeX = maxLocalX - minLocalX;
+        float sizeZ = maxLocalZ - minLocalZ;
+        if (sizeX < 0.5f || sizeZ < 0.5f) return;
+
+        bool lengthAlongX = (bowAxis == BowAxis.PositiveX || bowAxis == BowAxis.NegativeX);
+        float insetX = sizeX * (lengthAlongX ? 0.22f : 0.30f);
+        float insetZ = sizeZ * (lengthAlongX ? 0.30f : 0.22f);
+
+        float safeMinX = minLocalX + insetX;
+        float safeMaxX = maxLocalX - insetX;
+        float safeMinZ = minLocalZ + insetZ;
+        float safeMaxZ = maxLocalZ - insetZ;
+
+        if (safeMinX >= safeMaxX)
+        {
+            float midX = (minLocalX + maxLocalX) * 0.5f;
+            safeMinX = midX - 0.35f;
+            safeMaxX = midX + 0.35f;
+        }
+        if (safeMinZ >= safeMaxZ)
+        {
+            float midZ = (minLocalZ + maxLocalZ) * 0.5f;
+            safeMinZ = midZ - 0.35f;
+            safeMaxZ = midZ + 0.35f;
+        }
+
+        // Always keep HelmSeat comfortably inside the deck bounds
+        Vector3 seat = helmSeat != null ? helmSeat.localPosition : defaultHelmSeatLocalPos;
+        safeMinX = Mathf.Min(safeMinX, seat.x);
+        safeMaxX = Mathf.Max(safeMaxX, seat.x);
+        safeMinZ = Mathf.Min(safeMinZ, seat.z);
+        safeMaxZ = Mathf.Max(safeMaxZ, seat.z);
+
+        deckBoundsX = new Vector2(safeMinX, safeMaxX);
+        deckBoundsZ = new Vector2(safeMinZ, safeMaxZ);
+        deckFloorY = seat.y;
     }
 
     public void ApplyBoatPaletteMaterial()
@@ -820,5 +1300,16 @@ public class BoatController : MonoBehaviour
         Vector3 seatPos = helmSeat != null ? helmSeat.position : transform.TransformPoint(defaultHelmSeatLocalPos);
         Gizmos.color = Color.yellow;
         Gizmos.DrawWireSphere(seatPos, 0.35f);
+
+        // Visualize safe clamped deck walk area
+        Gizmos.color = Color.green;
+        Vector3 p1 = transform.TransformPoint(new Vector3(deckBoundsX.x, deckFloorY, deckBoundsZ.x));
+        Vector3 p2 = transform.TransformPoint(new Vector3(deckBoundsX.y, deckFloorY, deckBoundsZ.x));
+        Vector3 p3 = transform.TransformPoint(new Vector3(deckBoundsX.y, deckFloorY, deckBoundsZ.y));
+        Vector3 p4 = transform.TransformPoint(new Vector3(deckBoundsX.x, deckFloorY, deckBoundsZ.y));
+        Gizmos.DrawLine(p1, p2);
+        Gizmos.DrawLine(p2, p3);
+        Gizmos.DrawLine(p3, p4);
+        Gizmos.DrawLine(p4, p1);
     }
 }

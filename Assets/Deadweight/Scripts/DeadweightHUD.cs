@@ -11,15 +11,22 @@ public class DeadweightHUD : MonoBehaviour
     public TextMeshProUGUI dayText;
     public Slider healthSlider;
     public Image healthFillImage;
+    public Image healthEcgImage;
     public TextMeshProUGUI healthText;
     public Slider insanitySlider;
     public TextMeshProUGUI insanityText;
     public TextMeshProUGUI sanityPillsText;
+    public TextMeshProUGUI hpPillsText;
+    public GameObject controlsQuickStripRoot;
 
     [Header("Prompts & Objectives")]
     public TextMeshProUGUI objectiveText;
     public GameObject promptRoot;
     public TextMeshProUGUI promptText;
+    public GameObject pickupPromptRoot;
+    public TextMeshProUGUI pickupPromptText;
+    public GameObject activeItemRoot;
+    public TextMeshProUGUI activeItemText;
     public GameObject notificationRoot;
     public TextMeshProUGUI notificationText;
 
@@ -27,6 +34,7 @@ public class DeadweightHUD : MonoBehaviour
     public GameObject fishingProgressRoot;
     public Slider fishingProgressSlider;
     public TextMeshProUGUI fishingProgressLabel;
+    public GameObject ammoPanelRoot;
     public TextMeshProUGUI ammoText;
     public TextMeshProUGUI bagSummaryText;
     public GameObject hitmarkerObj;
@@ -49,82 +57,50 @@ public class DeadweightHUD : MonoBehaviour
     public TextMeshProUGUI endTitleText;
     public TextMeshProUGUI endBodyText;
     public Button restartButton;
+    public Button checkpointButton;
 
-    [Header("Day Banner Pop-up")]
+    [Header("Day Banner & Sleep Transition")]
     public GameObject dayBannerRoot;
     public TextMeshProUGUI dayBannerText;
+    public GameObject sleepOverlayRoot;
+    public CanvasGroup sleepOverlayGroup;
+    public TextMeshProUGUI sleepOverlayText;
 
     private Coroutine notificationCoroutine;
     private Coroutine hitmarkerCoroutine;
     private Coroutine dayBannerCoroutine;
     private float targetVignetteAlpha;
     private float damageFlashAlpha;
+    private bool tutorialElementsVisible = true;
 
     void Awake()
     {
-        if (Instance != null && Instance != this)
+        if (Instance != null && Instance != this && !Instance.gameObject.name.EndsWith("_PendingDestroy"))
         {
             Destroy(gameObject);
             return;
         }
         Instance = this;
-        ApplySafeLayoutOffsets();
     }
 
-    private void ApplySafeLayoutOffsets()
+    void OnDestroy()
     {
-        EnsureMinLeftOffset(dayText, 190f, -32f);
-        EnsureMinLeftOffset(healthText, 190f, -66f);
-        EnsureMinLeftOffset(insanityText, 190f, -98f);
-
-        if (ammoText != null)
-        {
-            RectTransform rt = ammoText.rectTransform;
-            if (rt.anchoredPosition.x > -185f)
-            {
-                rt.anchoredPosition = new Vector2(-190f, rt.anchoredPosition.y);
-            }
-        }
-
-        if (fishingProgressRoot != null)
-        {
-            RectTransform rt = fishingProgressRoot.GetComponent<RectTransform>();
-            if (rt != null && rt.anchoredPosition.y < 160f)
-            {
-                rt.anchoredPosition = new Vector2(rt.anchoredPosition.x, 165f);
-            }
-        }
-
-        if (promptText != null)
-        {
-            RectTransform rt = promptText.rectTransform;
-            if (rt.anchoredPosition.y < 210f)
-            {
-                rt.anchoredPosition = new Vector2(rt.anchoredPosition.x, 215f);
-            }
-        }
-    }
-
-    private static void EnsureMinLeftOffset(TextMeshProUGUI label, float minX, float posY)
-    {
-        if (label == null) return;
-        RectTransform rt = label.rectTransform;
-        if (rt.anchoredPosition.x < minX - 5f)
-        {
-            rt.anchoredPosition = new Vector2(minX, posY);
-        }
+        if (Instance == this) Instance = null;
     }
 
     void Start()
     {
         if (promptRoot != null) promptRoot.SetActive(false);
+        if (pickupPromptRoot != null) pickupPromptRoot.SetActive(false);
         if (notificationRoot != null) notificationRoot.SetActive(false);
         if (fishingProgressRoot != null) fishingProgressRoot.SetActive(false);
+        if (ammoPanelRoot != null) ammoPanelRoot.SetActive(false);
         if (hitmarkerObj != null) hitmarkerObj.SetActive(false);
         if (bossHealthRoot != null) bossHealthRoot.SetActive(false);
         if (dialogueRoot != null) dialogueRoot.SetActive(false);
         if (endScreenRoot != null) endScreenRoot.SetActive(false);
         if (dayBannerRoot != null) dayBannerRoot.SetActive(false);
+        if (sleepOverlayRoot != null) sleepOverlayRoot.SetActive(false);
 
         if (dialogueContinueButton != null)
         {
@@ -149,10 +125,31 @@ public class DeadweightHUD : MonoBehaviour
             restartButton.onClick.RemoveAllListeners();
             restartButton.onClick.AddListener(() => GameFlowManager.Instance?.RestartCurrentScene());
         }
+
+        if (checkpointButton != null)
+        {
+            if (checkpointButton.GetComponent<UIButtonHoverFX>() == null)
+            {
+                UIButtonHoverFX fx = checkpointButton.gameObject.AddComponent<UIButtonHoverFX>();
+                Image img = checkpointButton.GetComponent<Image>();
+                if (img != null) fx.baseColor = img.color;
+            }
+            checkpointButton.onClick.RemoveAllListeners();
+            checkpointButton.onClick.AddListener(() => GameFlowManager.Instance?.LoadDay3Checkpoint());
+        }
+
+        RefreshObjectiveBoxSize();
+        RefreshBagBoxSize();
     }
 
     void Update()
     {
+        if (BlackwaterInputGuard.IsUiBlockingGameplay)
+        {
+            if (promptRoot != null && promptRoot.activeSelf) promptRoot.SetActive(false);
+            if (pickupPromptRoot != null && pickupPromptRoot.activeSelf) pickupPromptRoot.SetActive(false);
+        }
+
         if (vignetteOverlay != null)
         {
             damageFlashAlpha = Mathf.MoveTowards(damageFlashAlpha, 0f, Time.unscaledDeltaTime * 2.2f);
@@ -186,9 +183,21 @@ public class DeadweightHUD : MonoBehaviour
                                 : BlackwaterUITheme.BarSteady;
             if (statusSprite != null) healthFillImage.sprite = statusSprite;
         }
+        if (healthEcgImage != null)
+        {
+            float pct = max > 0f ? current / max : 1f;
+            Sprite ecgSprite = pct <= 0.30f ? BlackwaterUITheme.EcgCritical
+                             : pct <= 0.65f ? BlackwaterUITheme.EcgHurt
+                             : BlackwaterUITheme.EcgSteady;
+            if (ecgSprite != null)
+            {
+                healthEcgImage.sprite = ecgSprite;
+                healthEcgImage.enabled = true;
+            }
+        }
         if (healthText != null)
         {
-            healthText.text = $"HP {Mathf.CeilToInt(current)}/{Mathf.CeilToInt(max)}";
+            healthText.text = $"HP  {Mathf.CeilToInt(current)}/{Mathf.CeilToInt(max)}";
         }
     }
 
@@ -196,28 +205,92 @@ public class DeadweightHUD : MonoBehaviour
     {
         if (sanityPillsText != null)
         {
-            sanityPillsText.text = $"PILLS: {pillCount} [H]";
+            sanityPillsText.text = $"SANITY: {pillCount} [H]";
         }
     }
 
-    public void SetInsanityVisible(bool visible)
+    public void UpdateHpPills(int pillCount)
+    {
+        if (hpPillsText != null)
+        {
+            hpPillsText.text = $"HP PILLS: {pillCount} [J]";
+        }
+    }
+
+    public void SetPillsVisible(bool visible)
+    {
+        if (sanityPillsText != null)
+        {
+            sanityPillsText.gameObject.SetActive(visible);
+            Transform parent = sanityPillsText.transform.parent;
+            if (parent != null)
+            {
+                Transform badge = parent.Find("SanityPillsBadge");
+                if (badge != null) badge.gameObject.SetActive(visible);
+            }
+        }
+        if (hpPillsText != null)
+        {
+            hpPillsText.gameObject.SetActive(visible);
+            Transform parent = hpPillsText.transform.parent;
+            if (parent != null)
+            {
+                Transform badge = parent.Find("HpPillsBadge");
+                if (badge != null) badge.gameObject.SetActive(visible);
+            }
+        }
+    }
+
+    public void RefreshControlsQuickStrip()
+    {
+        if (controlsQuickStripRoot == null) return;
+        TextMeshProUGUI lbl = controlsQuickStripRoot.GetComponentInChildren<TextMeshProUGUI>(true);
+        if (lbl == null) return;
+
+        bool pillsUnlocked = BlackwaterLoopManager.Instance != null && BlackwaterLoopManager.Instance.pillsUnlocked;
+        lbl.text = pillsUnlocked
+            ? "[1-4] Slots  [I] Fish Cooler  [X] Drop Cooler  [H] Sanity Pill  [J] HP Pill  [Esc] Pause"
+            : "[1-4] Slots  [I] Fish Cooler  [X] Drop Cooler  [Esc] Pause";
+    }
+
+    public void SetTutorialElementsVisible(bool visible)
+    {
+        tutorialElementsVisible = visible;
+        if (controlsQuickStripRoot != null)
+        {
+            controlsQuickStripRoot.SetActive(visible);
+        }
+    }
+
+    public void SetSanityVisible(bool visible)
     {
         if (insanitySlider != null) insanitySlider.gameObject.SetActive(visible);
         if (insanityText != null) insanityText.gameObject.SetActive(visible);
     }
 
-    public void UpdateInsanity(float current, float max)
+    public void SetInsanityVisible(bool visible) => SetSanityVisible(visible);
+
+    public void UpdateSanity(float currentSanity, float maxSanity, float vignetteLoss01 = -1f)
     {
+        float safeMax = Mathf.Max(1f, maxSanity);
+        float clamped = Mathf.Clamp(currentSanity, 0f, safeMax);
         if (insanitySlider != null)
         {
-            insanitySlider.maxValue = Mathf.Max(1f, max);
-            insanitySlider.value = current;
+            insanitySlider.maxValue = safeMax;
+            insanitySlider.value = clamped;
         }
         if (insanityText != null)
         {
-            insanityText.text = $"INSANITY {Mathf.RoundToInt(current)}%";
+            insanityText.text = $"SANITY {Mathf.RoundToInt(clamped)}%";
         }
-        targetVignetteAlpha = (max > 0f) ? (current / max) * 0.35f : 0f;
+        float loss = vignetteLoss01 >= 0f ? Mathf.Clamp01(vignetteLoss01) : 1f - (clamped / safeMax);
+        targetVignetteAlpha = loss * 0.35f;
+    }
+
+    public void UpdateInsanity(float currentLoss, float max)
+    {
+        float safeMax = Mathf.Max(1f, max);
+        UpdateSanity(safeMax - currentLoss, safeMax, currentLoss / safeMax);
     }
 
     public void TriggerDamageFlash()
@@ -230,18 +303,76 @@ public class DeadweightHUD : MonoBehaviour
         if (objectiveText != null)
         {
             objectiveText.text = text;
+            RefreshObjectiveBoxSize();
         }
     }
 
     public void ShowPrompt(string message)
     {
+        bool wasActive = promptRoot != null && promptRoot.activeSelf;
         if (promptRoot != null) promptRoot.SetActive(true);
-        if (promptText != null) promptText.text = message;
+        if (promptText != null)
+        {
+            bool changed = promptText.text != message;
+            promptText.text = message;
+            if (!wasActive || changed)
+            {
+                FitBoxToText(promptRoot != null ? promptRoot.GetComponent<RectTransform>() : null, promptText, 340f, 1040f, 42f, 48f, 20f);
+                RefreshTopStackOffsets();
+            }
+        }
     }
 
     public void HidePrompt()
     {
         if (promptRoot != null) promptRoot.SetActive(false);
+        RefreshTopStackOffsets();
+    }
+
+    public void ShowPickupPrompt(string message)
+    {
+        if (pickupPromptRoot != null) pickupPromptRoot.SetActive(true);
+        if (pickupPromptText != null)
+        {
+            pickupPromptText.text = message;
+            FitBoxToText(pickupPromptRoot != null ? pickupPromptRoot.GetComponent<RectTransform>() : null, pickupPromptText, 260f, 580f, 38f, 42f, 16f);
+            RefreshTopStackOffsets();
+        }
+    }
+
+    public void HidePickupPrompt()
+    {
+        if (pickupPromptRoot != null) pickupPromptRoot.SetActive(false);
+        RefreshTopStackOffsets();
+    }
+
+    public void UpdateActiveItemBanner(ItemData item)
+    {
+        if (activeItemRoot == null || activeItemText == null) return;
+        if (item == null)
+        {
+            activeItemRoot.SetActive(false);
+            return;
+        }
+
+        string actionHint = item.itemType == ItemType.FishingRod
+            ? "[LMB] Cast/Reel  |  [G] Drop"
+            : item.itemType == ItemType.Rifle
+                ? "[RMB] Aim (ADS)  |  [LMB] Fire  |  [R] Reload  |  [G] Drop"
+                : item.itemType == ItemType.FishCooler
+                    ? "[X] / [G] Drop Cooler  |  [I] View Fish"
+                    : "[G] Drop";
+
+        activeItemRoot.SetActive(true);
+        if (tutorialElementsVisible)
+        {
+            activeItemText.text = $"{item.itemName.ToUpperInvariant()}   <color=#9BB0BC>{actionHint}</color>";
+        }
+        else
+        {
+            activeItemText.text = item.itemName.ToUpperInvariant();
+        }
+        FitBoxToText(activeItemRoot.GetComponent<RectTransform>(), activeItemText, 280f, 760f, 30f, 40f, 12f);
     }
 
     public void ShowNotification(string message, float duration = 3f)
@@ -255,6 +386,8 @@ public class DeadweightHUD : MonoBehaviour
     {
         notificationRoot.SetActive(true);
         notificationText.text = message;
+        // Large, easy-to-read bottom dialogue box
+        FitBoxToText(notificationRoot.GetComponent<RectTransform>(), notificationText, 780f, 1280f, 96f, 68f, 36f);
         yield return new WaitForSeconds(duration);
         notificationRoot.SetActive(false);
     }
@@ -272,7 +405,8 @@ public class DeadweightHUD : MonoBehaviour
 
     public void SetAmmoVisible(bool visible)
     {
-        if (ammoText != null) ammoText.gameObject.SetActive(visible);
+        if (ammoPanelRoot != null) ammoPanelRoot.SetActive(visible);
+        else if (ammoText != null) ammoText.gameObject.SetActive(visible);
     }
 
     public void SetAmmoText(string text)
@@ -284,8 +418,103 @@ public class DeadweightHUD : MonoBehaviour
     {
         if (bagSummaryText != null)
         {
-            bagSummaryText.text = $"BAG: {catchCount}  |  ${money}  [I] Inventory";
+            bagSummaryText.text = $"FISH BOX: {catchCount}   |   <color=#8BE0A2>${money}</color>   <color=#A4B8C4>[I]</color>";
+            RefreshBagBoxSize();
         }
+    }
+
+    private void RefreshObjectiveBoxSize()
+    {
+        if (objectiveText == null) return;
+        RectTransform objBox = objectiveText.transform.parent as RectTransform;
+        if (objBox != null && objBox.name == "ObjectivePanel")
+        {
+            FitBoxToText(objBox, objectiveText, 420f, 960f, 46f, 48f, 20f);
+            RefreshTopStackOffsets();
+        }
+    }
+
+    private void RefreshBagBoxSize()
+    {
+        if (bagSummaryText == null) return;
+        RectTransform bagBox = bagSummaryText.transform.parent as RectTransform;
+        if (bagBox != null && bagBox.name == "BagPanel")
+        {
+            FitBoxToText(bagBox, bagSummaryText, 270f, 440f, 48f, 40f, 16f);
+        }
+    }
+
+    private void RefreshTopStackOffsets()
+    {
+        if (objectiveText == null) return;
+        RectTransform objBox = objectiveText.transform.parent as RectTransform;
+        if (objBox == null || objBox.name != "ObjectivePanel") return;
+
+        float cursorY = objBox.anchoredPosition.y - objBox.sizeDelta.y - 10f;
+
+        if (promptRoot != null)
+        {
+            RectTransform promptRt = promptRoot.GetComponent<RectTransform>();
+            if (promptRt != null)
+            {
+                promptRt.anchoredPosition = new Vector2(promptRt.anchoredPosition.x, cursorY);
+                if (promptRoot.activeSelf)
+                {
+                    cursorY -= promptRt.sizeDelta.y + 8f;
+                }
+            }
+        }
+
+        if (pickupPromptRoot != null)
+        {
+            RectTransform pickupRt = pickupPromptRoot.GetComponent<RectTransform>();
+            if (pickupRt != null)
+            {
+                pickupRt.anchoredPosition = new Vector2(pickupRt.anchoredPosition.x, cursorY);
+                if (pickupPromptRoot.activeSelf)
+                {
+                    cursorY -= pickupRt.sizeDelta.y + 8f;
+                }
+            }
+        }
+
+        if (bossHealthRoot != null)
+        {
+            RectTransform bossRt = bossHealthRoot.GetComponent<RectTransform>();
+            if (bossRt != null)
+            {
+                bossRt.anchoredPosition = new Vector2(bossRt.anchoredPosition.x, cursorY - 14f);
+            }
+        }
+    }
+
+    private static void FitBoxToText(
+        RectTransform box,
+        TextMeshProUGUI label,
+        float minWidth,
+        float maxWidth,
+        float minHeight,
+        float padX,
+        float padY)
+    {
+        if (box == null || label == null) return;
+
+        label.textWrappingMode = TextWrappingModes.Normal;
+        Vector2 singleLine = label.GetPreferredValues(label.text);
+        float targetWidth = Mathf.Clamp(singleLine.x + padX, minWidth, maxWidth);
+        float innerWidth = Mathf.Max(60f, targetWidth - padX);
+
+        Vector2 wrapped = label.GetPreferredValues(label.text, innerWidth, 0f);
+        float targetHeight = Mathf.Max(minHeight, wrapped.y + padY);
+
+        box.sizeDelta = new Vector2(targetWidth, targetHeight);
+
+        RectTransform labelRt = label.rectTransform;
+        labelRt.anchorMin = Vector2.zero;
+        labelRt.anchorMax = Vector2.one;
+        labelRt.pivot = new Vector2(0.5f, 0.5f);
+        labelRt.offsetMin = new Vector2(padX * 0.5f, padY * 0.5f);
+        labelRt.offsetMax = new Vector2(-padX * 0.5f, -padY * 0.5f);
     }
 
     public void ShowHitmarker(bool headshot)
@@ -338,24 +567,66 @@ public class DeadweightHUD : MonoBehaviour
         if (dialogueRoot != null) dialogueRoot.SetActive(false);
     }
 
-    public void ShowEndScreen(string title, string body)
+    public void ShowEndScreen(string title, string body, bool showCheckpointButton = false)
     {
         if (endScreenRoot != null) endScreenRoot.SetActive(true);
         if (endTitleText != null) endTitleText.text = title;
         if (endBodyText != null) endBodyText.text = body;
+        if (checkpointButton != null) checkpointButton.gameObject.SetActive(showCheckpointButton);
     }
 
     public void ShowDayBanner(int day, float holdDuration = 1.6f)
     {
-        if (dayBannerRoot == null || dayBannerText == null) return;
-        if (dayBannerCoroutine != null) StopCoroutine(dayBannerCoroutine);
-        dayBannerCoroutine = StartCoroutine(DayBannerRoutine(day, holdDuration));
+        ShowBannerText($"DAY {day}", holdDuration);
     }
 
-    private IEnumerator DayBannerRoutine(int day, float holdDuration)
+    public void ShowTimeTransitionBanner(string bannerText, float holdDuration = 2.0f)
+    {
+        ShowBannerText(bannerText, holdDuration);
+    }
+
+    private void ShowBannerText(string text, float holdDuration)
+    {
+        if (dayBannerRoot == null || dayBannerText == null) return;
+        if (dayBannerCoroutine != null) StopCoroutine(dayBannerCoroutine);
+        dayBannerCoroutine = StartCoroutine(DayBannerRoutine(text, holdDuration));
+    }
+
+    public IEnumerator FadeSleepOverlay(float fromAlpha, float toAlpha, float duration, string labelText)
+    {
+        if (sleepOverlayRoot == null || sleepOverlayGroup == null)
+        {
+            yield return new WaitForSecondsRealtime(duration);
+            yield break;
+        }
+
+        sleepOverlayRoot.SetActive(true);
+        if (sleepOverlayText != null && !string.IsNullOrEmpty(labelText))
+        {
+            sleepOverlayText.text = labelText;
+        }
+
+        float elapsed = 0f;
+        float safeDur = Mathf.Max(0.05f, duration);
+        while (elapsed < safeDur)
+        {
+            elapsed += Time.unscaledDeltaTime;
+            sleepOverlayGroup.alpha = Mathf.Lerp(fromAlpha, toAlpha, Mathf.Clamp01(elapsed / safeDur));
+            yield return null;
+        }
+        sleepOverlayGroup.alpha = toAlpha;
+
+        if (toAlpha <= 0.01f)
+        {
+            if (sleepOverlayText != null) sleepOverlayText.text = "";
+            sleepOverlayRoot.SetActive(false);
+        }
+    }
+
+    private IEnumerator DayBannerRoutine(string bannerLabel, float holdDuration)
     {
         dayBannerRoot.SetActive(true);
-        dayBannerText.text = $"DAY {day}";
+        dayBannerText.text = bannerLabel;
         CanvasGroup cg = dayBannerRoot.GetComponent<CanvasGroup>();
         if (cg == null) cg = dayBannerRoot.AddComponent<CanvasGroup>();
         cg.blocksRaycasts = false;

@@ -7,7 +7,8 @@ public enum ItemType
     Rifle,
     Fish,
     Consumable,
-    KeyItem
+    KeyItem,
+    FishCooler
 }
 
 [CreateAssetMenu(fileName = "NewItemData", menuName = "Inventory/Item Data")]

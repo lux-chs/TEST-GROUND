@@ -10,6 +10,7 @@ public class RifleShooter : MonoBehaviour
 
     [Header("Weapon Stats")]
     public float damage = 35f;
+    public float perkDamageMultiplier = 1f;
     public float headshotMultiplier = 2f;
     public float range = 100f;
     public float fireRate = 0.28f;
@@ -48,9 +49,13 @@ public class RifleShooter : MonoBehaviour
 
     void Update()
     {
-        if (Time.timeScale == 0f) return;
+        if (BlackwaterInputGuard.IsUiBlockingGameplay
+            || PlayerWaterSwimming.IsPlayerSwimming
+            || (InsanityManager.Instance != null && InsanityManager.Instance.IsBedSequenceActive)) return;
 
-        bool hasRifle = hotbar != null && hotbar.HasItemTypeEquipped(ItemType.Rifle);
+        bool gunUnlocked = BlackwaterLoopManager.Instance == null || BlackwaterLoopManager.Instance.gunUnlocked;
+        bool carryingCooler = FishBoxChest.Instance != null && FishBoxChest.Instance.IsCarriedByPlayer;
+        bool hasRifle = gunUnlocked && !carryingCooler && hotbar != null && hotbar.HasItemTypeEquipped(ItemType.Rifle);
         DeadweightHUD.Instance?.SetAmmoVisible(hasRifle && useMagazine);
 
         if (!hasRifle) return;
@@ -63,7 +68,9 @@ public class RifleShooter : MonoBehaviour
             return;
         }
 
+        // Player can ONLY shoot while aiming down sights (ADS) — never from the hip, even aboard the boat.
         bool isAiming = aimBehaviour != null && aimBehaviour.IsAiming;
+
         if (isAiming && Input.GetMouseButtonDown(0) && Time.time >= nextFireTime && !isReloading)
         {
             TryFire();
@@ -106,6 +113,14 @@ public class RifleShooter : MonoBehaviour
             // Ignore the player's own colliders
             if (hit.collider.transform.IsChildOf(transform)) continue;
 
+            // Ignore the boat's own colliders when shooting from aboard the boat
+            if (BoatController.ActiveBoat != null
+                && BoatController.ActiveBoat.IsPlayerAboard
+                && hit.collider.transform.IsChildOf(BoatController.ActiveBoat.transform))
+            {
+                continue;
+            }
+
             endPoint = hit.point;
             IDamageable target = hit.collider.GetComponentInParent<IDamageable>();
             if (target != null)
@@ -113,7 +128,8 @@ public class RifleShooter : MonoBehaviour
                 // Avoid CompareTag("Head") throwing if the "Head" tag is not defined in TagManager
                 bool isHeadshot = hit.collider.tag == "Head"
                                   || hit.collider.name.IndexOf("head", System.StringComparison.OrdinalIgnoreCase) >= 0;
-                float finalDamage = isHeadshot ? damage * headshotMultiplier : damage;
+                float effectiveDamage = damage * Mathf.Max(1f, perkDamageMultiplier);
+                float finalDamage = isHeadshot ? effectiveDamage * headshotMultiplier : effectiveDamage;
                 target.TakeDamage(finalDamage, hit.point, ray.direction);
                 DeadweightHUD.Instance?.ShowHitmarker(isHeadshot);
             }

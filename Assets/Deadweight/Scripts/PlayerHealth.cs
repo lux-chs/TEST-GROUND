@@ -47,7 +47,22 @@ public class PlayerHealth : MonoBehaviour
         if (currentHealth <= 0f)
         {
             isDead = true;
-            GameFlowManager.Instance?.TriggerGameOver("Consumed by the shoreline shadows.");
+            InsanityManager mgr = InsanityManager.Instance;
+            if (mgr != null && (mgr.IsBossActive || mgr.IsLastDay))
+            {
+                if (BlackwaterLoopManager.Instance != null)
+                {
+                    BlackwaterLoopManager.Instance.TriggerEnding3_OneOfTheDeep();
+                }
+                else
+                {
+                    GameFlowManager.Instance?.TriggerConsumedByTheDeepEnding("ENDING 3: CONSUMED BY THE DEEP", null);
+                }
+            }
+            else
+            {
+                GameFlowManager.Instance?.TriggerGameOver("Consumed by the shoreline shadows.");
+            }
         }
     }
 
@@ -55,6 +70,23 @@ public class PlayerHealth : MonoBehaviour
     {
         if (isDead || amount <= 0f) return;
         currentHealth = Mathf.Min(maxHealth, currentHealth + amount);
+        DeadweightHUD.Instance?.UpdateHealth(currentHealth, maxHealth);
+    }
+
+    public void KillByDrowning(string reason)
+    {
+        if (isDead) return;
+        currentHealth = 0f;
+        isDead = true;
+        DeadweightHUD.Instance?.UpdateHealth(0f, maxHealth);
+        DeadweightHUD.Instance?.TriggerDamageFlash();
+        GameFlowManager.Instance?.TriggerGameOver(string.IsNullOrEmpty(reason) ? "Drowned in the deep black water." : reason);
+    }
+
+    public void ReviveForDevPreview()
+    {
+        isDead = false;
+        currentHealth = maxHealth;
         DeadweightHUD.Instance?.UpdateHealth(currentHealth, maxHealth);
     }
 }

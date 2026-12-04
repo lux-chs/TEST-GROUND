@@ -29,6 +29,7 @@ public class DeadweightInventoryUI : MonoBehaviour
     public Transform shopListContainer;
 
     private int selectedCatchIndex = -1;
+    private bool currentShopIsBarnaby = true;
     private readonly List<GameObject> spawnedCatchRows = new List<GameObject>();
     private readonly List<GameObject> spawnedShopRows = new List<GameObject>();
 
@@ -36,7 +37,7 @@ public class DeadweightInventoryUI : MonoBehaviour
 
     void Awake()
     {
-        if (Instance != null && Instance != this)
+        if (Instance != null && Instance != this && !Instance.gameObject.name.EndsWith("_PendingDestroy"))
         {
             Destroy(gameObject);
             return;
@@ -67,6 +68,7 @@ public class DeadweightInventoryUI : MonoBehaviour
         {
             DeadweightInventory.Instance.OnInventoryChanged -= RefreshIfOpen;
         }
+        if (Instance == this) Instance = null;
     }
 
     void Update()
@@ -83,18 +85,20 @@ public class DeadweightInventoryUI : MonoBehaviour
             return;
         }
 
-        if (IsOpen && Input.GetKeyDown(KeyCode.Escape))
+        if (IsOpen && Input.GetKeyDown(KeyCode.Escape) && BlackwaterInputGuard.TryConsumeEscape())
         {
             Close();
         }
     }
 
-    public void Open(bool startOnShopPage = false)
+    public void Open(bool startOnShopPage = false, bool isBarnabyShop = true)
     {
         if (panelRoot == null
             || (!FishmongerNPC.IsPlayerNearSeller && !HarborNPC.IsPlayerNearShopNpc)
-            || (PlayerInventoryUI.Instance != null && PlayerInventoryUI.Instance.IsOpen)) return;
+            || (PlayerInventoryUI.Instance != null && PlayerInventoryUI.Instance.IsOpen)
+            || (FishBoxUI.Instance != null && FishBoxUI.Instance.IsOpen)) return;
 
+        currentShopIsBarnaby = isBarnabyShop;
         if (startOnShopPage) ShowShopPage();
         else ShowSellPage();
 
@@ -137,13 +141,21 @@ public class DeadweightInventoryUI : MonoBehaviour
         InsanityManager mgr = InsanityManager.Instance;
         if (quotaSleepStatusText != null && mgr != null)
         {
-            if (mgr.IsLastDay)
+            if (mgr.CurrentPhase == InsanityManager.DailyPhase.Morning_FreeRoam)
+            {
+                quotaSleepStatusText.text = $"Day {mgr.currentDay}/{mgr.totalDays} (Morning Free Roam): Talk to Foreman Vance to start shift";
+            }
+            else if (mgr.IsLastDay)
             {
                 quotaSleepStatusText.text = $"Day {mgr.currentDay}/{mgr.totalDays} (Final Day): {mgr.CatchesToday}/{mgr.TargetCatchesToday} caught";
             }
-            else if (mgr.IsQuotaMetToday)
+            else if (mgr.IsReadyToSleep)
             {
-                quotaSleepStatusText.text = $"Day {mgr.currentDay}/{mgr.totalDays} Quota Met! Go to your cabin bed to sleep.";
+                quotaSleepStatusText.text = $"Day {mgr.currentDay}/{mgr.totalDays} Complete! Go to your cabin bed to sleep.";
+            }
+            else if (mgr.CanTurnInQuest)
+            {
+                quotaSleepStatusText.text = $"Day {mgr.currentDay}/{mgr.totalDays} Quota Met! Report to Foreman Vance to turn in.";
             }
             else
             {
@@ -233,32 +245,76 @@ public class DeadweightInventoryUI : MonoBehaviour
         if (shopListContainer == null) return;
         EnsureLayoutGroupStretches(shopListContainer);
 
-        // Sanity Pills (Barnaby) — uses existing salve_tin.png icon
+        // Sanity Pills & HP Pills (Barnaby — ONLY shown once unlocked on Day 3)
         BlackwaterLoopManager loop = BlackwaterLoopManager.Instance;
+        bool pillsUnlocked = loop == null || loop.pillsUnlocked;
+        bool gunUnlocked = loop == null || loop.gunUnlocked;
+        bool spotlightUnlocked = loop == null || loop.spotlightUnlocked;
+
         if (loop != null)
         {
-            int pillCost = loop.currentDay >= 5 ? loop.pillPrice + 20 : loop.pillPrice;
-            Button pillBtn = CreateListButton(shopListContainer,
-                $"SANITY PILL (Owned: {loop.sanityPills})  [BUY ${pillCost}]\n<size=14><color=#B8D9C7>Restores +{Mathf.RoundToInt(loop.pillRestoreAmount)}% Sanity. Press [H] anytime.</color></size>",
-                new Color(0.14f, 0.24f, 0.22f, 0.95f), 76f, BlackwaterUITheme.IconSanityPill);
-            pillBtn.onClick.AddListener(() => { loop.BuySanityPill(); Refresh(); });
-            spawnedShopRows.Add(pillBtn.gameObject);
-
-            int spotCost = loop.boatSpotlightLevel == 0 ? 75 : 160;
-            string spotStatus = loop.boatSpotlightLevel >= 2 ? "MAX LEVEL" : $"UPGRADE ${spotCost}";
-            Button spotBtn = CreateListButton(shopListContainer,
-                $"BOAT SPOTLIGHT Lv.{loop.boatSpotlightLevel}/2  [{spotStatus}]\n<size=14><color=#E5D8A8>Pierces dark sanity fog on the water (Sister Mara upgrade).</color></size>",
-                new Color(0.22f, 0.21f, 0.14f, 0.95f), 76f, BlackwaterUITheme.IconSpotlight);
-            spotBtn.interactable = loop.boatSpotlightLevel < 2;
-            spotBtn.onClick.AddListener(() =>
+            if (pillsUnlocked)
             {
-                if (loop.UpgradeSpotlight() && BoatController.ActiveBoat != null)
+                int pillCost = loop.GetSanityPillPrice();
+                Button pillBtn = CreateListButton(shopListContainer,
+                    $"SANITY PILL (Owned: {loop.sanityPills})  [BUY ${pillCost}]\n<size=14><color=#B8D9C7>Restores +{Mathf.RoundToInt(loop.pillRestoreAmount)}% Sanity. Press [H] anytime.</color></size>",
+                    new Color(0.14f, 0.24f, 0.22f, 0.95f), 76f, BlackwaterUITheme.IconSanityPill);
+                pillBtn.onClick.AddListener(() => { loop.BuySanityPill(); Refresh(); });
+                spawnedShopRows.Add(pillBtn.gameObject);
+
+                Button hpPillBtn = CreateListButton(shopListContainer,
+                    $"HP PILL (Owned: {loop.hpPills})  [BUY ${loop.hpPillPrice}]\n<size=14><color=#F0C4C4>Restores +{Mathf.RoundToInt(loop.hpPillRestoreAmount)} HP immediately. Press [J] anytime.</color></size>",
+                    new Color(0.28f, 0.14f, 0.16f, 0.95f), 76f, BlackwaterUITheme.IconFirstAid);
+                hpPillBtn.onClick.AddListener(() => { loop.BuyHpPill(); Refresh(); });
+                spawnedShopRows.Add(hpPillBtn.gameObject);
+            }
+
+            // Barnaby's Perks (sold in-game by Barnaby instead of the main lobby)
+            if (currentShopIsBarnaby)
+            {
+                AddPerkShopButton(inv,
+                    DeadweightMenuLobby.SupplyPerk.ReinforcedTackle,
+                    "PERK: REINFORCED TACKLE",
+                    "Faster bites & easier boss reel struggle.",
+                    new Color(0.16f, 0.24f, 0.34f, 0.95f),
+                    BlackwaterUITheme.IconNote);
+
+                if (gunUnlocked)
                 {
-                    BoatController.ActiveBoat.RefreshSpotlightVisuals();
+                    AddPerkShopButton(inv,
+                        DeadweightMenuLobby.SupplyPerk.HollowPointShells,
+                        "PERK: HOLLOW-POINT SHELLS",
+                        "+30% Rifle Damage across all gun upgrades.",
+                        new Color(0.30f, 0.17f, 0.18f, 0.95f),
+                        BlackwaterUITheme.IconAmmo);
                 }
-                Refresh();
-            });
-            spawnedShopRows.Add(spotBtn.gameObject);
+
+                AddPerkShopButton(inv,
+                    DeadweightMenuLobby.SupplyPerk.HeavyRaincoat,
+                    "PERK: HEAVY RAINCOAT",
+                    "Increases Max HP to 140 & restores +40 HP.",
+                    new Color(0.18f, 0.26f, 0.20f, 0.95f),
+                    BlackwaterUITheme.IconFirstAid);
+            }
+
+            if (spotlightUnlocked)
+            {
+                int spotCost = loop.boatSpotlightLevel == 0 ? 75 : 160;
+                string spotStatus = loop.boatSpotlightLevel >= 2 ? "MAX LEVEL" : $"UPGRADE ${spotCost}";
+                Button spotBtn = CreateListButton(shopListContainer,
+                    $"BOAT SPOTLIGHT Lv.{loop.boatSpotlightLevel}/2  [{spotStatus}]\n<size=14><color=#E5D8A8>Pierces dark sanity fog on the water (Sister Mara upgrade).</color></size>",
+                    new Color(0.22f, 0.21f, 0.14f, 0.95f), 76f, BlackwaterUITheme.IconSpotlight);
+                spotBtn.interactable = loop.boatSpotlightLevel < 2;
+                spotBtn.onClick.AddListener(() =>
+                {
+                    if (loop.UpgradeSpotlight() && BoatController.ActiveBoat != null)
+                    {
+                        BoatController.ActiveBoat.RefreshSpotlightVisuals();
+                    }
+                    Refresh();
+                });
+                spawnedShopRows.Add(spotBtn.gameObject);
+            }
         }
 
         // Rods section
@@ -284,27 +340,30 @@ public class DeadweightInventoryUI : MonoBehaviour
                 });
         }
 
-        // Guns section — uses existing Weapon_02_Icon / pistol.png icon
-        for (int i = 0; i < inv.gunTiers.Count; i++)
+        // Guns section — ONLY shown once the gun has been unlocked by Rusty Pete (Day 3+)
+        if (gunUnlocked)
         {
-            int tierIdx = i;
-            DeadweightInventory.GearTier tier = inv.gunTiers[i];
-            bool isEquipped = inv.equippedGunTier == i;
-            CreateGearRow(
-                $"GUN: {tier.gearName}\n<size=14><color=#D9B8B8>{tier.description}</color></size>",
-                new Color(0.20f, 0.15f, 0.16f, 0.95f),
-                tier.purchased,
-                tier.price,
-                isEquipped,
-                BlackwaterUITheme.IconPistol,
-                () =>
-                {
-                    inv.UpgradeGun(tierIdx);
-                },
-                () =>
-                {
-                    inv.EquipGun(tierIdx);
-                });
+            for (int i = 0; i < inv.gunTiers.Count; i++)
+            {
+                int tierIdx = i;
+                DeadweightInventory.GearTier tier = inv.gunTiers[i];
+                bool isEquipped = inv.equippedGunTier == i;
+                CreateGearRow(
+                    $"GUN: {tier.gearName}\n<size=14><color=#D9B8B8>{tier.description}</color></size>",
+                    new Color(0.20f, 0.15f, 0.16f, 0.95f),
+                    tier.purchased,
+                    tier.price,
+                    isEquipped,
+                    BlackwaterUITheme.IconPistol,
+                    () =>
+                    {
+                        inv.UpgradeGun(tierIdx);
+                    },
+                    () =>
+                    {
+                        inv.EquipGun(tierIdx);
+                    });
+            }
         }
     }
 
@@ -359,6 +418,35 @@ public class DeadweightInventoryUI : MonoBehaviour
         equipButton.interactable = purchased && !equipped;
         equipButton.onClick.AddListener(equipAction);
         spawnedShopRows.Add(row);
+    }
+
+    private void AddPerkShopButton(
+        DeadweightInventory inv,
+        DeadweightMenuLobby.SupplyPerk perk,
+        string title,
+        string description,
+        Color color,
+        Sprite iconSprite)
+    {
+        bool owned = inv.HasPerk(perk);
+        int price = inv.GetPerkPrice(perk);
+        string statusTag = owned ? "OWNED" : $"BUY ${price}";
+        Color btnColor = owned ? new Color(0.22f, 0.36f, 0.26f, 0.95f) : color;
+        Button btn = CreateListButton(
+            shopListContainer,
+            $"{title}  [{statusTag}]\n<size=14><color=#DCE4EC>{description}</color></size>",
+            btnColor,
+            76f,
+            iconSprite);
+        btn.interactable = !owned;
+        btn.onClick.AddListener(() =>
+        {
+            if (inv.BuyPerk(perk))
+            {
+                Refresh();
+            }
+        });
+        spawnedShopRows.Add(btn.gameObject);
     }
 
     private Button CreateActionButton(Transform parent, string label, Color color)

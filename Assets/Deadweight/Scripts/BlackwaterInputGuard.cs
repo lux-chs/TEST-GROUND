@@ -1,0 +1,71 @@
+using UnityEngine;
+
+/// <summary>
+/// Central input-focus & single-frame action-consumption guard so keybindings
+/// (Escape, Interact [E], Pickup [F], UI hotkeys) never clash or double-fire
+/// on the same frame across scripts.
+/// </summary>
+public static class BlackwaterInputGuard
+{
+    private static int escapeConsumedFrame = -1;
+    private static int interactConsumedFrame = -1;
+    private static int pickupConsumedFrame = -1;
+
+    /// <summary>True whenever the developer Free Cam owns the main camera (flying or parked).</summary>
+    public static bool IsDevFreeCamActive { get; set; }
+
+    /// <summary>True when developer Free Cam is actively consuming WASD/EQ/mouse flight input.</summary>
+    public static bool IsDevFreeCamFlying { get; set; }
+
+    /// <summary>True during the Genshin-style Morning-to-Sunset sky pan or other scripted camera transitions.</summary>
+    public static bool IsCameraTransitionActive { get; set; }
+
+    public static bool IsUiBlockingGameplay
+    {
+        get
+        {
+            if (IsDevFreeCamFlying) return true;
+            if (IsCameraTransitionActive) return true;
+            if (Time.timeScale == 0f) return true;
+            if (BlackwaterIntroUI.Instance != null && BlackwaterIntroUI.Instance.IsPlaying) return true;
+            if (DeadweightMenuLobby.Instance != null && DeadweightMenuLobby.Instance.IsAnyPanelOpen) return true;
+            if (DeadweightInventoryUI.Instance != null && DeadweightInventoryUI.Instance.IsOpen) return true;
+            if (PlayerInventoryUI.Instance != null && PlayerInventoryUI.Instance.IsOpen) return true;
+            if (FishBoxUI.Instance != null && FishBoxUI.Instance.IsOpen) return true;
+            if (CutsceneDialogueManager.Instance != null && CutsceneDialogueManager.Instance.IsPlayingCutscene) return true;
+            if (GraveEpilogueCutscene.Instance != null && GraveEpilogueCutscene.Instance.IsPlaying) return true;
+            if (GameFlowManager.Instance != null && !GameFlowManager.Instance.IsGameplayActive) return true;
+            return false;
+        }
+    }
+
+    public static bool WasEscapeConsumedThisFrame => escapeConsumedFrame == Time.frameCount;
+    public static bool WasInteractConsumedThisFrame => interactConsumedFrame == Time.frameCount;
+    public static bool WasPickupConsumedThisFrame => pickupConsumedFrame == Time.frameCount;
+
+    public static void ConsumeEscape()
+    {
+        escapeConsumedFrame = Time.frameCount;
+    }
+
+    public static bool TryConsumeEscape()
+    {
+        if (WasEscapeConsumedThisFrame) return false;
+        escapeConsumedFrame = Time.frameCount;
+        return true;
+    }
+
+    public static bool TryConsumeInteract()
+    {
+        if (WasInteractConsumedThisFrame) return false;
+        interactConsumedFrame = Time.frameCount;
+        return true;
+    }
+
+    public static bool TryConsumePickup()
+    {
+        if (WasPickupConsumedThisFrame) return false;
+        pickupConsumedFrame = Time.frameCount;
+        return true;
+    }
+}

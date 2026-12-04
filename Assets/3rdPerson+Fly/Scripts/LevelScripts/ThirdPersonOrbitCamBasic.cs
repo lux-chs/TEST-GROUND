@@ -33,6 +33,13 @@ public class ThirdPersonOrbitCamBasic : MonoBehaviour
 	// Get the camera horizontal angle.
 	public float GetH => angleH;
 
+	// Sync camera orbit angles (e.g. when transitioning from boat chase camera).
+	public void SetAngles(float horizontal, float vertical)
+	{
+		angleH = horizontal;
+		angleV = Mathf.Clamp(vertical, minVerticalAngle, targetMaxVerticalAngle);
+	}
+
 	void Awake()
 	{
 		// Reference to the camera transform.
@@ -67,21 +74,8 @@ public class ThirdPersonOrbitCamBasic : MonoBehaviour
 
 	void Update()
 	{
-		// Press Escape to free/unlock the mouse; click back into game view to lock it again
-		if (Input.GetKeyDown(KeyCode.Escape))
-		{
-			if (Cursor.lockState == CursorLockMode.Locked)
-			{
-				Cursor.lockState = CursorLockMode.None;
-				Cursor.visible = true;
-			}
-			else
-			{
-				Cursor.lockState = CursorLockMode.Locked;
-				Cursor.visible = false;
-			}
-		}
-
+		// Cursor locking/unlocking on Escape is owned by GameFlowManager / modal UIs
+		// so [Esc] never fights Pause, Inventory, or Fishing cancel.
 		if (Input.GetMouseButtonDown(0) && Cursor.lockState != CursorLockMode.Locked && Time.timeScale > 0f)
 		{
 			bool overUI = EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();

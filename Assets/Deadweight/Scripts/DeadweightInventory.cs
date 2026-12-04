@@ -8,6 +8,9 @@ public class DeadweightInventory : MonoBehaviour
     private const int CarbonRodPrice = 350;
     private const int TacticalCarbinePrice = 225;
     private const int MagnumRiflePrice = 500;
+    public const int ReinforcedTacklePrice = 120;
+    public const int HollowPointShellsPrice = 150;
+    public const int HeavyRaincoatPrice = 140;
 
     [Serializable]
     public class CaughtItem
@@ -53,8 +56,15 @@ public class DeadweightInventory : MonoBehaviour
         new GearTier { gearName = "Heavy Magnum Rifle", description = "90 DMG, 24-round mag, rapid fire & quick reload.", price = MagnumRiflePrice, purchased = false }
     };
 
+    [Header("Barnaby In-Game Perks")]
+    public bool hasReinforcedTackle;
+    public bool hasHollowPointShells;
+    public bool hasHeavyRaincoat;
+
     private readonly List<CaughtItem> caughtItems = new List<CaughtItem>();
+    private readonly List<CaughtItem> storedFish = new List<CaughtItem>();
     public IReadOnlyList<CaughtItem> CaughtItems => caughtItems;
+    public IReadOnlyList<CaughtItem> StoredFish => storedFish;
 
     public event Action OnInventoryChanged;
 
@@ -182,7 +192,11 @@ public class DeadweightInventory : MonoBehaviour
         tier.purchased = true;
         OnInventoryChanged?.Invoke();
         DeadweightHUD.Instance?.UpdateBagSummary(caughtItems.Count, money);
-        DeadweightHUD.Instance?.ShowNotification($"Purchased {tier.gearName}. Equip it from the gear shop.", 2.4f);
+        ItemUnlockCutscene.PlayGearUpgradeUnlock(
+            tier.gearName,
+            tier.description,
+            ItemUnlockCutscene.ShowcasePropKind.FishingRod,
+            () => DeadweightHUD.Instance?.ShowNotification($"Unlocked {tier.gearName}! Equip it from the gear shop.", 2.8f));
         return true;
     }
 
@@ -214,7 +228,11 @@ public class DeadweightInventory : MonoBehaviour
         tier.purchased = true;
         OnInventoryChanged?.Invoke();
         DeadweightHUD.Instance?.UpdateBagSummary(caughtItems.Count, money);
-        DeadweightHUD.Instance?.ShowNotification($"Purchased {tier.gearName}. Equip it from the gear shop.", 2.4f);
+        ItemUnlockCutscene.PlayGearUpgradeUnlock(
+            tier.gearName,
+            tier.description,
+            ItemUnlockCutscene.ShowcasePropKind.Rifle,
+            () => DeadweightHUD.Instance?.ShowNotification($"Unlocked {tier.gearName}! Equip it from the gear shop.", 2.8f));
         return true;
     }
 
@@ -244,18 +262,203 @@ public class DeadweightInventory : MonoBehaviour
         return EquipGun(tierIndex);
     }
 
+    public bool DepositFishToBox(int bagIndex)
+    {
+        if (bagIndex < 0 || bagIndex >= caughtItems.Count) return false;
+        CaughtItem item = caughtItems[bagIndex];
+        if (item.hotbarItem != null)
+        {
+            HotbarManager hotbar = FindAnyObjectByType<HotbarManager>();
+            if (hotbar != null) hotbar.RemoveItem(item.hotbarItem);
+        }
+        caughtItems.RemoveAt(bagIndex);
+        storedFish.Add(item);
+        OnInventoryChanged?.Invoke();
+        DeadweightHUD.Instance?.UpdateBagSummary(caughtItems.Count, money);
+        return true;
+    }
+
+    public int DepositAllFishToBox()
+    {
+        if (caughtItems.Count == 0) return 0;
+        int count = caughtItems.Count;
+        HotbarManager hotbar = FindAnyObjectByType<HotbarManager>();
+        foreach (CaughtItem item in caughtItems)
+        {
+            if (item.hotbarItem != null && hotbar != null) hotbar.RemoveItem(item.hotbarItem);
+            storedFish.Add(item);
+        }
+        caughtItems.Clear();
+        OnInventoryChanged?.Invoke();
+        DeadweightHUD.Instance?.UpdateBagSummary(0, money);
+        DeadweightHUD.Instance?.ShowNotification($"Stored {count} fish in the Port Fish Box.", 2.4f);
+        return count;
+    }
+
+    public bool WithdrawFishFromBox(int boxIndex)
+    {
+        if (boxIndex < 0 || boxIndex >= storedFish.Count) return false;
+        CaughtItem item = storedFish[boxIndex];
+        storedFish.RemoveAt(boxIndex);
+        caughtItems.Add(item);
+        if (item.hotbarItem != null)
+        {
+            HotbarManager hotbar = FindAnyObjectByType<HotbarManager>();
+            if (hotbar != null) hotbar.AddItem(item.hotbarItem);
+        }
+        OnInventoryChanged?.Invoke();
+        DeadweightHUD.Instance?.UpdateBagSummary(caughtItems.Count, money);
+        return true;
+    }
+
+    public int WithdrawAllFishFromBox()
+    {
+        if (storedFish.Count == 0) return 0;
+        int count = storedFish.Count;
+        HotbarManager hotbar = FindAnyObjectByType<HotbarManager>();
+        foreach (CaughtItem item in storedFish)
+        {
+            caughtItems.Add(item);
+            if (item.hotbarItem != null && hotbar != null) hotbar.AddItem(item.hotbarItem);
+        }
+        storedFish.Clear();
+        OnInventoryChanged?.Invoke();
+        DeadweightHUD.Instance?.UpdateBagSummary(caughtItems.Count, money);
+        DeadweightHUD.Instance?.ShowNotification($"Retrieved {count} fish from the Port Fish Box.", 2.4f);
+        return count;
+    }
+
+    public void RestoreStoredFishSnapshot(List<CaughtItem> snapshot)
+    {
+        storedFish.Clear();
+        if (snapshot == null) return;
+        foreach (CaughtItem src in snapshot)
+        {
+            if (src == null) continue;
+            storedFish.Add(new CaughtItem
+            {
+                itemName = src.itemName,
+                flavorText = src.flavorText,
+                weightKg = src.weightKg,
+                isHallucination = src.isHallucination,
+                sellValue = src.sellValue,
+                caughtOnDay = src.caughtOnDay
+            });
+        }
+        OnInventoryChanged?.Invoke();
+    }
+
+    public bool HasPerk(DeadweightMenuLobby.SupplyPerk perk)
+    {
+        return perk switch
+        {
+            DeadweightMenuLobby.SupplyPerk.ReinforcedTackle => hasReinforcedTackle,
+            DeadweightMenuLobby.SupplyPerk.HollowPointShells => hasHollowPointShells,
+            DeadweightMenuLobby.SupplyPerk.HeavyRaincoat => hasHeavyRaincoat,
+            _ => false
+        };
+    }
+
+    public int GetPerkPrice(DeadweightMenuLobby.SupplyPerk perk)
+    {
+        return perk switch
+        {
+            DeadweightMenuLobby.SupplyPerk.ReinforcedTackle => ReinforcedTacklePrice,
+            DeadweightMenuLobby.SupplyPerk.HollowPointShells => HollowPointShellsPrice,
+            DeadweightMenuLobby.SupplyPerk.HeavyRaincoat => HeavyRaincoatPrice,
+            _ => 120
+        };
+    }
+
+    public bool BuyPerk(DeadweightMenuLobby.SupplyPerk perk)
+    {
+        if (HasPerk(perk)) return false;
+        int price = GetPerkPrice(perk);
+        if (money < price)
+        {
+            DeadweightHUD.Instance?.ShowNotification($"Need ${price} to buy this perk from Barnaby.", 2.2f);
+            return false;
+        }
+
+        money -= price;
+        string perkName;
+        switch (perk)
+        {
+            case DeadweightMenuLobby.SupplyPerk.ReinforcedTackle:
+                hasReinforcedTackle = true;
+                perkName = "Reinforced Tackle";
+                break;
+            case DeadweightMenuLobby.SupplyPerk.HollowPointShells:
+                hasHollowPointShells = true;
+                perkName = "Hollow-Point Shells";
+                break;
+            case DeadweightMenuLobby.SupplyPerk.HeavyRaincoat:
+                hasHeavyRaincoat = true;
+                perkName = "Heavy Raincoat";
+                break;
+            default:
+                return false;
+        }
+
+        ApplyOwnedPerks(grantHeavyRaincoatHeal: perk == DeadweightMenuLobby.SupplyPerk.HeavyRaincoat);
+        OnInventoryChanged?.Invoke();
+        DeadweightHUD.Instance?.UpdateBagSummary(caughtItems.Count, money);
+        DeadweightHUD.Instance?.ShowNotification($"Barnaby: \"Pleasure doing business!\" Unlocked {perkName}.", 2.8f);
+        return true;
+    }
+
+    public void ApplyOwnedPerks(bool grantHeavyRaincoatHeal = false)
+    {
+        if (hasReinforcedTackle)
+        {
+            foreach (FishingZone zone in FindObjectsByType<FishingZone>(FindObjectsInactive.Include))
+            {
+                if (zone != null) zone.ApplyReinforcedTacklePerk();
+            }
+        }
+
+        if (hasHollowPointShells)
+        {
+            RifleShooter shooter = FindAnyObjectByType<RifleShooter>();
+            if (shooter != null) shooter.perkDamageMultiplier = 1.3f;
+        }
+
+        if (hasHeavyRaincoat)
+        {
+            PlayerHealth health = FindAnyObjectByType<PlayerHealth>();
+            if (health != null)
+            {
+                if (health.maxHealth < 140f)
+                {
+                    health.maxHealth = 140f;
+                    if (grantHeavyRaincoatHeal)
+                    {
+                        health.Heal(40f);
+                    }
+                    else
+                    {
+                        DeadweightHUD.Instance?.UpdateHealth(health.CurrentHealth, health.maxHealth);
+                    }
+                }
+            }
+        }
+    }
+
     private void ApplyRodStats(int tierIndex)
     {
-        FishingZone zone = FindAnyObjectByType<FishingZone>();
-        if (zone != null)
+        foreach (FishingZone zone in FindObjectsByType<FishingZone>(FindObjectsInactive.Include))
         {
-            zone.ApplyRodUpgrade(tierIndex);
+            if (zone != null)
+            {
+                zone.ApplyRodUpgrade(tierIndex);
+                if (hasReinforcedTackle) zone.ApplyReinforcedTacklePerk();
+            }
         }
 
         HotbarManager hotbar = FindAnyObjectByType<HotbarManager>();
         if (hotbar != null)
         {
-            ItemData rodItem = hotbar.GetSlotItem(0);
+            ItemData rodItem = hotbar.FindSlotItemByType(ItemType.FishingRod) ?? hotbar.GetSlotItem(1);
             if (rodItem != null && tierIndex >= 0 && tierIndex < rodTiers.Count)
             {
                 rodItem.itemName = rodTiers[tierIndex].gearName;
@@ -274,7 +477,7 @@ public class DeadweightInventory : MonoBehaviour
         HotbarManager hotbar = FindAnyObjectByType<HotbarManager>();
         if (hotbar != null)
         {
-            ItemData gunItem = hotbar.GetSlotItem(1);
+            ItemData gunItem = hotbar.FindSlotItemByType(ItemType.Rifle) ?? hotbar.GetSlotItem(2);
             if (gunItem != null && tierIndex >= 0 && tierIndex < gunTiers.Count)
             {
                 gunItem.itemName = gunTiers[tierIndex].gearName;

@@ -1,14 +1,16 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 public class ShadowEnemy : MonoBehaviour, IDamageable
 {
+    public static readonly List<ShadowEnemy> ActiveEnemies = new List<ShadowEnemy>();
     [Header("Stats")]
-    public float maxHealth = 70f;
-    public float moveSpeed = 3.2f;
+    public float maxHealth = 55f;
+    public float moveSpeed = 2.35f;
     public float rotationSpeed = 8f;
     public float attackRange = 1.85f;
-    public float attackDamage = 20f;
-    public float attackCooldown = 1.4f;
+    public float attackDamage = 14f;
+    public float attackCooldown = 1.85f;
     public float groundSnapOffset = 0.05f;
     public LayerMask groundMask = ~0;
 
@@ -24,11 +26,38 @@ public class ShadowEnemy : MonoBehaviour, IDamageable
     private PlayerHealth playerHealth;
     private float nextAttackTime;
     private bool isDead;
+    private bool isInvisibleVariant;
     private float staggerUntil;
     private Renderer[] cachedRenderers;
     private Color[] baseColors;
 
+    public bool IsDead => isDead;
+    public bool IsInvisibleVariant => isInvisibleVariant;
+
     public event System.Action<ShadowEnemy> OnDied;
+
+    void OnEnable()
+    {
+        if (!ActiveEnemies.Contains(this)) ActiveEnemies.Add(this);
+    }
+
+    void OnDisable()
+    {
+        ActiveEnemies.Remove(this);
+    }
+
+    public void SetInvisibleVariant(bool invisible)
+    {
+        isInvisibleVariant = invisible;
+        if (cachedRenderers == null || cachedRenderers.Length == 0)
+        {
+            cachedRenderers = GetComponentsInChildren<Renderer>(true);
+        }
+        foreach (Renderer r in cachedRenderers)
+        {
+            if (r != null) r.enabled = !invisible;
+        }
+    }
 
     void Awake()
     {
@@ -61,6 +90,13 @@ public class ShadowEnemy : MonoBehaviour, IDamageable
 
         if (Time.time < staggerUntil) return;
 
+        // Cabin House is a safe sanctuary — shadows cannot chase or attack inside the house
+        if (EnemySpawner.IsPositionInCabinSafeZone(targetPlayer.position, extraPadding: 1.5f))
+        {
+            SetAnimatorFloat("Speed", 0f);
+            return;
+        }
+
         Vector3 toPlayer = targetPlayer.position - transform.position;
         toPlayer.y = 0f;
         float distance = toPlayer.magnitude;
@@ -74,6 +110,11 @@ public class ShadowEnemy : MonoBehaviour, IDamageable
         if (distance > attackRange)
         {
             Vector3 nextPos = transform.position + toPlayer.normalized * (moveSpeed * Time.deltaTime);
+            if (EnemySpawner.IsPositionInCabinSafeZone(nextPos, extraPadding: 1.5f))
+            {
+                SetAnimatorFloat("Speed", 0f);
+                return;
+            }
             nextPos = SnapToGround(nextPos);
             transform.position = nextPos;
             SetAnimatorFloat("Speed", 1f);
@@ -128,19 +169,29 @@ public class ShadowEnemy : MonoBehaviour, IDamageable
     {
         for (int i = 0; i < cachedRenderers.Length; i++)
         {
-            if (cachedRenderers[i] != null && cachedRenderers[i].material.HasProperty("_Color"))
+            if (cachedRenderers[i] != null)
             {
-                cachedRenderers[i].material.color = new Color(0.85f, 0.12f, 0.12f);
+                if (isInvisibleVariant) cachedRenderers[i].enabled = true;
+                if (cachedRenderers[i].material.HasProperty("_Color"))
+                {
+                    cachedRenderers[i].material.color = isInvisibleVariant
+                        ? new Color(0.85f, 0.72f, 1.0f)
+                        : new Color(0.85f, 0.12f, 0.12f);
+                }
             }
         }
 
-        yield return new WaitForSeconds(0.1f);
+        yield return new WaitForSeconds(isInvisibleVariant ? 0.14f : 0.1f);
 
         for (int i = 0; i < cachedRenderers.Length; i++)
         {
-            if (cachedRenderers[i] != null && cachedRenderers[i].material.HasProperty("_Color"))
+            if (cachedRenderers[i] != null)
             {
-                cachedRenderers[i].material.color = baseColors[i];
+                if (cachedRenderers[i].material.HasProperty("_Color"))
+                {
+                    cachedRenderers[i].material.color = baseColors[i];
+                }
+                if (isInvisibleVariant && !isDead) cachedRenderers[i].enabled = false;
             }
         }
     }
@@ -149,6 +200,15 @@ public class ShadowEnemy : MonoBehaviour, IDamageable
     {
         if (isDead) return;
         isDead = true;
+        ActiveEnemies.Remove(this);
+
+        if (isInvisibleVariant && cachedRenderers != null)
+        {
+            foreach (Renderer r in cachedRenderers)
+            {
+                if (r != null) r.enabled = true;
+            }
+        }
 
         SetAnimatorTrigger("Die");
         if (audioSource != null && deathClip != null)

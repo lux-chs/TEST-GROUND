@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -14,21 +15,32 @@ public class InsanityManager : MonoBehaviour
         public float maxWeightKg = 4.0f;
     }
 
+    public enum DailyPhase
+    {
+        Morning_FreeRoam,
+        TransitioningToSunset,
+        Sunset_QuestActive,
+        Night_TurnInRequired,
+        Night_ReadyToSleep
+    }
+
     public static InsanityManager Instance { get; private set; }
 
-    [Header("Day & Insanity Progression")]
+    [Header("Day & Sanity Progression")]
     public int currentDay = 1;
     public int totalDays = 5;
     public int minCatchesPerDay = 4;
     public int maxCatchesPerDay = 10;
-    public int lastDayCatches = 3;
-    [Tooltip("Number of days at the end of the run where insanity is visible, rises, and catches turn into body parts.")]
-    public int insanityActiveLastDays = 3;
+    public int lastDayCatches = 10;
+    [Tooltip("Number of days at the end of the run where sanity loss is active and catches turn into body parts.")]
+    public int insanityActiveLastDays = 4;
     [Range(0f, 100f)] public float insanity = 0f;
     public float maxInsanity = 100f;
     public float insanityPerCatch = 25f;
-    [Tooltip("Insanity threshold where catches begin turning into body parts.")]
+    [Tooltip("Sanity loss threshold where catches begin turning into body parts.")]
     public float hallucinationThreshold = 50f;
+    [Tooltip("HP regenerated each time the player sleeps for the night.")]
+    public float sleepHpRestore = 20f;
 
     [Header("Boss Encounter Settings")]
     public GameObject bossPrefab;
@@ -77,21 +89,43 @@ public class InsanityManager : MonoBehaviour
     private int catchesToday;
     private int targetCatchesToday;
     private bool quotaMetToday;
+    private bool questTurnedInToday;
     private bool peakReached;
     private bool bossHooked;
     private bool bossDefeated;
     private bool peaceRestored;
+    private bool isBedSequenceActive;
+    private Coroutine bedSequenceCoroutine;
+    private Coroutine sunsetTransitionCoroutine;
+    private DailyPhase currentPhase = DailyPhase.Morning_FreeRoam;
 
-    public int InsanityStartDay => Mathf.Max(1, totalDays - Mathf.Max(1, insanityActiveLastDays) + 1);
+    // 0 = Morning, 1 = Sunset, 2 = Night
+    private float currentTimeOfDay = 0f;
+    private float targetTimeOfDay = 0f;
+    private Material runtimeSkyboxMaterial;
+
+    public bool IsBedSequenceActive => isBedSequenceActive;
+    public DailyPhase CurrentPhase => currentPhase;
+    public bool IsQuestActive => currentPhase == DailyPhase.Sunset_QuestActive;
+    public bool IsQuestTurnedInToday => questTurnedInToday;
+    public bool CanTurnInQuest => currentPhase == DailyPhase.Night_TurnInRequired
+                                  || (currentPhase == DailyPhase.Sunset_QuestActive && quotaMetToday && !IsLastDay);
+    public bool IsReadyToSleep => currentPhase == DailyPhase.Night_ReadyToSleep && !IsLastDay;
+    public bool IsTutorialEnabled => currentDay <= 3;
+
+    public int InsanityStartDay => Mathf.Max(2, totalDays - Mathf.Max(1, insanityActiveLastDays) + 1);
     public bool IsLastDay => currentDay >= totalDays;
     public bool IsQuotaMetToday => quotaMetToday;
     public bool IsInsanityVisible => !peaceRestored && currentDay >= InsanityStartDay;
-    public bool IsHallucinating => IsInsanityVisible || insanity >= hallucinationThreshold;
+    public bool HasSanityLoss => !peaceRestored && insanity > 0.5f;
+    public bool IsHallucinating => !peaceRestored && currentDay >= 2 && (currentDay >= 3 || insanity >= 20f);
     public int CatchesToday => catchesToday;
     public int TargetCatchesToday => targetCatchesToday;
     public float NormalizedInsanity => maxInsanity > 0f ? Mathf.Clamp01(insanity / maxInsanity) : 0f;
+    public float SanityPercent => Mathf.Clamp(maxInsanity - insanity, 0f, maxInsanity);
+    public float NormalizedSanity => maxInsanity > 0f ? Mathf.Clamp01(SanityPercent / maxInsanity) : 1f;
     public bool IsPeakInsanity => peakReached || insanity >= maxInsanity;
-    public bool IsBossCatchReady => IsPeakInsanity && !bossHooked && !bossDefeated;
+    public bool IsBossCatchReady => IsLastDay && (IsPeakInsanity || catchesToday >= targetCatchesToday) && !bossHooked && !bossDefeated;
     public bool IsBossActive => bossHooked && !bossDefeated;
     public bool IsBossDefeated => bossDefeated;
     public int TotalCatches => totalCatches;
@@ -113,14 +147,19 @@ public class InsanityManager : MonoBehaviour
     void Start()
     {
         if (enemySpawner == null) enemySpawner = FindAnyObjectByType<EnemySpawner>();
+        EnsureDirectionalLightAndSkybox();
         if (controlFogAndLighting)
         {
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.ExponentialSquared;
         }
 
+        currentPhase = DailyPhase.Morning_FreeRoam;
+        currentTimeOfDay = 0f;
+        targetTimeOfDay = 0f;
         RollTargetCatchesForCurrentDay();
         ApplyAtmosphereImmediate();
+        SyncBlackwaterLoopDayAndSanity();
         UpdateUI();
 
         // Only wake up in bed on Start if there is no Menu/Lobby controller (direct gameplay scene)
@@ -131,32 +170,50 @@ public class InsanityManager : MonoBehaviour
         }
     }
 
+    private void EnsureDirectionalLightAndSkybox()
+    {
+        if (sunOrMoonLight == null || sunOrMoonLight.type != LightType.Directional)
+        {
+            foreach (Light light in FindObjectsByType<Light>(FindObjectsInactive.Include))
+            {
+                if (light != null && light.type == LightType.Directional)
+                {
+                    sunOrMoonLight = light;
+                    break;
+                }
+            }
+        }
+
+        if (sunOrMoonLight != null)
+        {
+            RenderSettings.sun = sunOrMoonLight;
+        }
+
+        Shader procSky = Shader.Find("Skybox/Procedural");
+        if (procSky != null)
+        {
+            if (RenderSettings.skybox == null || RenderSettings.skybox.shader != procSky)
+            {
+                runtimeSkyboxMaterial = new Material(procSky) { name = "Blackwater_ProceduralSky" };
+                RenderSettings.skybox = runtimeSkyboxMaterial;
+            }
+            else
+            {
+                runtimeSkyboxMaterial = new Material(RenderSettings.skybox) { name = "Blackwater_ProceduralSky_Instance" };
+                RenderSettings.skybox = runtimeSkyboxMaterial;
+            }
+        }
+    }
+
     void Update()
     {
         if (controlFogAndLighting)
         {
-            if (peaceRestored)
+            if (currentPhase != DailyPhase.TransitioningToSunset)
             {
-                RenderSettings.fogDensity = Mathf.Lerp(RenderSettings.fogDensity, 0.006f, Time.deltaTime * atmosphereLerpSpeed);
-                RenderSettings.fogColor = Color.Lerp(RenderSettings.fogColor, peacefulDawnFogColor, Time.deltaTime * atmosphereLerpSpeed);
-                RenderSettings.ambientLight = Color.Lerp(RenderSettings.ambientLight, peacefulDawnAmbient, Time.deltaTime * atmosphereLerpSpeed);
-                if (sunOrMoonLight != null)
-                {
-                    sunOrMoonLight.intensity = Mathf.Lerp(sunOrMoonLight.intensity, peacefulLightIntensity, Time.deltaTime * atmosphereLerpSpeed);
-                }
+                currentTimeOfDay = Mathf.MoveTowards(currentTimeOfDay, targetTimeOfDay, Time.deltaTime * 0.65f);
             }
-            else
-            {
-                float t = NormalizedInsanity;
-                RenderSettings.fogDensity = Mathf.Lerp(RenderSettings.fogDensity, Mathf.Lerp(calmFogDensity, peakFogDensity, t), Time.deltaTime * atmosphereLerpSpeed);
-                RenderSettings.fogColor = Color.Lerp(RenderSettings.fogColor, Color.Lerp(calmFogColor, peakFogColor, t), Time.deltaTime * atmosphereLerpSpeed);
-                RenderSettings.ambientLight = Color.Lerp(RenderSettings.ambientLight, Color.Lerp(calmAmbientColor, peakAmbientColor, t), Time.deltaTime * atmosphereLerpSpeed);
-
-                if (sunOrMoonLight != null)
-                {
-                    sunOrMoonLight.intensity = Mathf.Lerp(sunOrMoonLight.intensity, Mathf.Lerp(calmLightIntensity, peakLightIntensity, t), Time.deltaTime * atmosphereLerpSpeed);
-                }
-            }
+            ApplyAtmosphereBlended(Time.deltaTime * atmosphereLerpSpeed);
         }
 
         if (heartbeatSource != null)
@@ -200,36 +257,40 @@ public class InsanityManager : MonoBehaviour
         bool showPreview = true)
     {
         int catchDay = currentDay;
-        bool wasHallucination = IsHallucinating;
+        bool isQuestCatch = currentPhase == DailyPhase.Sunset_QuestActive;
+        bool wasHallucination = isQuestCatch && IsHallucinating && (currentDay >= 3 || UnityEngine.Random.value < 0.45f);
 
         totalCatches++;
-        catchesToday++;
-
-        if (IsInsanityVisible)
+        if (isQuestCatch)
         {
-            int activeDayIndex = currentDay - InsanityStartDay + 1;
-            int totalActiveDays = Mathf.Max(1, totalDays - InsanityStartDay + 1);
-            float dayEndTarget = maxInsanity * ((float)activeDayIndex / totalActiveDays);
-            int remainingCatchesInDay = Mathf.Max(1, targetCatchesToday - catchesToday + 1);
-            float insanityGain = Mathf.Max(0f, (dayEndTarget - insanity) / remainingCatchesInDay);
-            AddInsanity(insanityGain);
-        }
+            catchesToday++;
 
-        // Sync anomaly catches with BlackwaterLoopManager sanity drain (Day 2+)
-        BlackwaterLoopManager loopMgr = BlackwaterLoopManager.Instance;
-        if (loopMgr != null && loopMgr.currentDay >= 2)
-        {
-            float sanityDrain = wasHallucination ? 24f : (loopMgr.currentDay >= 5 ? 10f : 6f);
-            loopMgr.DrainSanity(sanityDrain);
-        }
-
-        if (catchesToday >= Mathf.Max(1, targetCatchesToday))
-        {
-            if (currentDay < totalDays && !quotaMetToday)
+            if (currentDay >= 2 && !peaceRestored)
             {
-                quotaMetToday = true;
-                DeadweightHUD.Instance?.ShowNotification($"Day {currentDay} quota complete! Go to your cabin bed to sleep for Day {currentDay + 1}.", 4.0f);
+                float sanityDrain = wasHallucination
+                    ? (currentDay >= 4 ? 18f : 14f)
+                    : (currentDay >= 4 ? 8f : 5f);
+                AddInsanity(sanityDrain);
             }
+
+            if (catchesToday >= Mathf.Max(1, targetCatchesToday))
+            {
+                if (!IsLastDay && !quotaMetToday)
+                {
+                    quotaMetToday = true;
+                    currentPhase = DailyPhase.Night_TurnInRequired;
+                    targetTimeOfDay = 2f; // Dusk deepens to Night
+                    DeadweightHUD.Instance?.ShowNotification($"Day {currentDay} quota complete ({catchesToday}/{targetCatchesToday})! Return to Foreman Vance by the pier to turn in your job.", 4.5f);
+                }
+                else if (IsLastDay && !peakReached)
+                {
+                    AddInsanity(maxInsanity - insanity);
+                }
+            }
+        }
+        else if (currentPhase == DailyPhase.Morning_FreeRoam)
+        {
+            DeadweightHUD.Instance?.ShowNotification("Caught during Morning Free Roam! Talk to Foreman Vance by the pier to start today's quota.", 3.4f);
         }
 
         CatchEntry picked = preRolledEntry ?? PickCatch(wasHallucination);
@@ -245,15 +306,8 @@ public class InsanityManager : MonoBehaviour
             fishData.sellValue = Mathf.Max(5, Mathf.RoundToInt(weightKg * (wasHallucination ? 18f : 12f)));
             fishData.caughtOnDay = catchDay;
             DeadweightInventory.Instance?.AddCatch(picked.displayName, picked.flavorText, weightKg, wasHallucination, catchDay, fishData);
-            string prefix = wasHallucination ? $"DAY {catchDay} — HALLUCINATION: " : $"DAY {catchDay} — Caught: ";
+            string prefix = wasHallucination ? $"DAY {catchDay} — ANOMALY STORED IN FISH BOX: " : $"DAY {catchDay} — Stored in Fish Box: ";
             DeadweightHUD.Instance?.ShowNotification($"{prefix}{picked.displayName} ({weightKg:0.0} kg)\n<i>{picked.flavorText}</i>", 4.0f);
-
-            // Add fish to hotbar (slots 2-3) so it's visible
-            HotbarManager hotbar = FindAnyObjectByType<HotbarManager>();
-            if (hotbar != null)
-            {
-                hotbar.AddItem(fishData);
-            }
 
             if (showPreview)
             {
@@ -271,60 +325,844 @@ public class InsanityManager : MonoBehaviour
 
         UpdateUI();
 
-        if (enemySpawner != null && !IsBossCatchReady)
+        if (isQuestCatch && enemySpawner != null && !IsBossCatchReady)
         {
             enemySpawner.OnCatchTriggered(insanity);
         }
     }
 
+    public void BeginDailyQuestWithSunsetTransition()
+    {
+        if (currentPhase != DailyPhase.Morning_FreeRoam || sunsetTransitionCoroutine != null) return;
+        sunsetTransitionCoroutine = StartCoroutine(MorningToSunsetTransitionRoutine());
+    }
+
+    public void NotifyZeroSanityFallback()
+    {
+        if (IsLastDay)
+        {
+            BlackwaterLoopManager.Instance?.TriggerEnding3_OneOfTheDeep();
+            return;
+        }
+        if (currentPhase == DailyPhase.Sunset_QuestActive)
+        {
+            quotaMetToday = true;
+            currentPhase = DailyPhase.Night_TurnInRequired;
+            targetTimeOfDay = 2f;
+            UpdateUI();
+        }
+    }
+
+    public int TurnInDailyQuest()
+    {
+        if (!CanTurnInQuest) return 0;
+
+        questTurnedInToday = true;
+        currentPhase = DailyPhase.Night_ReadyToSleep;
+        targetTimeOfDay = 2f;
+
+        int dailyWage = 40 + currentDay * 15;
+        if (DeadweightInventory.Instance != null)
+        {
+            DeadweightInventory.Instance.money += dailyWage;
+            DeadweightHUD.Instance?.UpdateBagSummary(DeadweightInventory.Instance.CaughtItems.Count, DeadweightInventory.Instance.money);
+        }
+
+        if (enemySpawner != null)
+        {
+            enemySpawner.ClearAllEnemies();
+        }
+
+        if (BlackwaterLoopManager.Instance != null)
+        {
+            BlackwaterLoopManager.Instance.currentPhase = BlackwaterLoopManager.DayPhase.Phase3_Harbor;
+        }
+
+        UpdateUI();
+        return dailyWage;
+    }
+
+    private IEnumerator MorningToSunsetTransitionRoutine()
+    {
+        currentPhase = DailyPhase.TransitioningToSunset;
+        BlackwaterInputGuard.IsCameraTransitionActive = true;
+
+        BasicBehaviour player = FindAnyObjectByType<BasicBehaviour>();
+        SetPlayerMovementLockedForBed(player, locked: true);
+
+        Camera cam = Camera.main;
+        ThirdPersonOrbitCamBasic orbitCam = cam != null ? cam.GetComponent<ThirdPersonOrbitCamBasic>() : null;
+        bool orbitWasEnabled = orbitCam != null && orbitCam.enabled;
+        if (orbitCam != null) orbitCam.enabled = false;
+
+        Vector3 savedPos = cam != null ? cam.transform.position : Vector3.zero;
+        Quaternion savedRot = cam != null ? cam.transform.rotation : Quaternion.identity;
+        Vector3 savedEuler = savedRot.eulerAngles;
+        float savedPitch = savedEuler.x > 180f ? savedEuler.x - 360f : savedEuler.x;
+
+        // 1. Pan camera smoothly out toward the sea horizon (+Z) and slightly upward to watch the sunset drop over the ocean
+        float panUpDuration = 1.05f;
+        Quaternion skyRot = Quaternion.Euler(-22f, 0f, 0f);
+        Vector3 skyPos = savedPos + Vector3.up * 0.45f;
+
+        float t = 0f;
+        while (t < panUpDuration)
+        {
+            t += Time.unscaledDeltaTime;
+            float s = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t / panUpDuration));
+            if (cam != null)
+            {
+                cam.transform.position = Vector3.Lerp(savedPos, skyPos, s);
+                cam.transform.rotation = Quaternion.Slerp(savedRot, skyRot, s);
+            }
+            yield return null;
+        }
+
+        DeadweightHUD.Instance?.ShowTimeTransitionBanner($"DAY {currentDay}  —  SUNSET", 2.5f);
+
+        // 2. Sweep sun down onto the sea horizon (+Z) while the sky turns brooding horror crimson-amber
+        float sweepDuration = 2.3f;
+        Quaternion skyEndRot = Quaternion.Euler(-9f, 0f, 0f);
+        t = 0f;
+        while (t < sweepDuration)
+        {
+            t += Time.unscaledDeltaTime;
+            float s = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t / sweepDuration));
+            currentTimeOfDay = s;
+            targetTimeOfDay = 1f;
+            ApplyAtmosphereImmediate();
+            if (cam != null)
+            {
+                cam.transform.rotation = Quaternion.Slerp(skyRot, skyEndRot, s);
+            }
+            yield return null;
+        }
+
+        currentTimeOfDay = 1f;
+        targetTimeOfDay = 1f;
+        ApplyAtmosphereImmediate();
+        yield return new WaitForSecondsRealtime(0.35f);
+
+        // 3. Pan camera smoothly back down to player's gameplay view
+        float panDownDuration = 0.9f;
+        t = 0f;
+        while (t < panDownDuration)
+        {
+            t += Time.unscaledDeltaTime;
+            float s = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t / panDownDuration));
+            if (cam != null)
+            {
+                cam.transform.position = Vector3.Lerp(skyPos, savedPos, s);
+                cam.transform.rotation = Quaternion.Slerp(skyEndRot, savedRot, s);
+            }
+            yield return null;
+        }
+
+        if (cam != null)
+        {
+            cam.transform.SetPositionAndRotation(savedPos, savedRot);
+        }
+
+        if (orbitCam != null)
+        {
+            orbitCam.SetAngles(savedEuler.y, -savedPitch);
+            orbitCam.enabled = orbitWasEnabled || !BlackwaterInputGuard.IsDevFreeCamActive;
+        }
+
+        SetPlayerMovementLockedForBed(player, locked: false);
+        BlackwaterInputGuard.IsCameraTransitionActive = false;
+
+        currentPhase = DailyPhase.Sunset_QuestActive;
+        if (BlackwaterLoopManager.Instance != null)
+        {
+            BlackwaterLoopManager.Instance.currentDay = currentDay;
+            BlackwaterLoopManager.Instance.currentPhase = BlackwaterLoopManager.DayPhase.Phase1_Fishing;
+        }
+        BoatController.ActiveBoat?.ResetDailyObjectiveState();
+
+        UpdateUI();
+        if (enemySpawner != null)
+        {
+            enemySpawner.OnQuestShiftStarted(currentDay);
+        }
+
+        sunsetTransitionCoroutine = null;
+    }
+
     public void SleepToNextDay()
     {
-        if (!quotaMetToday || currentDay >= totalDays) return;
+        if (!IsReadyToSleep || currentDay >= totalDays || isBedSequenceActive) return;
         quotaMetToday = false;
+        questTurnedInToday = false;
         catchesToday = 0;
         currentDay++;
+        currentPhase = DailyPhase.Morning_FreeRoam;
         RollTargetCatchesForCurrentDay();
+        BlackwaterLoopManager.Instance?.ResetDailyFlags();
+        SyncBlackwaterLoopDayAndSanity();
         UpdateUI();
-        TriggerWakeUpForDay(currentDay);
+
+        if (bedSequenceCoroutine != null) StopCoroutine(bedSequenceCoroutine);
+        bedSequenceCoroutine = StartCoroutine(SleepThenWakeRoutine(currentDay));
     }
 
     public void TriggerWakeUpForDay(int day)
     {
-        MovePlayerToBedWakePoint();
+        if (bedSequenceCoroutine != null) StopCoroutine(bedSequenceCoroutine);
+        bedSequenceCoroutine = StartCoroutine(WakeUpRoutine(day));
+    }
+
+    /// <summary>Developer preview helper: plays full Lying_Down_To_Bed -> Stand_Up sequence regardless of quota.</summary>
+    public void PreviewSleepAndWakeSequence()
+    {
+        if (bedSequenceCoroutine != null) StopCoroutine(bedSequenceCoroutine);
+        bedSequenceCoroutine = StartCoroutine(SleepThenWakeRoutine(currentDay));
+    }
+
+    private IEnumerator SleepThenWakeRoutine(int nextDay)
+    {
+        isBedSequenceActive = true;
+        BasicBehaviour player = FindAnyObjectByType<BasicBehaviour>();
+        Animator anim = player != null ? player.GetComponentInChildren<Animator>() : null;
+        SetPlayerMovementLockedForBed(player, locked: true);
+
+        ComputeBedAnchor(out Vector3 bedCenterPos, out Vector3 bedEdgePos, out Vector3 openOutDir, out float floorY, out float mattressTopY);
+        Vector3 seatEdgePos = ComputeSeatedBedEdgePosition(bedEdgePos, openOutDir, floorY, mattressTopY);
+        ApplyPlayerTransformForBed(player, seatEdgePos, openOutDir);
+
+        bool hasBedSpeed = HasAnimatorParam(anim, "BedAnimSpeed");
+        if (anim != null)
+        {
+            if (hasBedSpeed) anim.SetFloat("BedAnimSpeed", 1f);
+            if (HasAnimatorParam(anim, "WakeUp")) anim.ResetTrigger("WakeUp");
+            if (HasAnimatorParam(anim, "LieDown")) anim.ResetTrigger("LieDown");
+            anim.CrossFadeInFixedTime("LyingDown", 0.16f, 0, 0f);
+        }
+
+        DeadweightHUD.Instance?.ShowNotification("Drifting off to sleep...", 2.2f);
+
+        // Slide smoothly back onto the center of the mattress as Lying_Down_To_Bed (172 frames ~5.7s) reclines
+        Vector3 lyingPos = ComputeLyingBedPosition(player, anim, bedCenterPos, openOutDir, floorY, mattressTopY);
+
+        float elapsed = 0f;
+        const float maxLieDuration = 5.4f;
+        bool recalibratedLyingY = false;
+        while (elapsed < maxLieDuration)
+        {
+            elapsed += Time.deltaTime;
+            float normT = GetCurrentClipNormalizedTime(anim, "LyingDown", elapsed / maxLieDuration);
+            if (!recalibratedLyingY && normT >= 0.70f)
+            {
+                recalibratedLyingY = true;
+                lyingPos = ComputeLyingBedPosition(player, anim, bedCenterPos, openOutDir, floorY, mattressTopY);
+            }
+            float slideT = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.15f, 0.85f, normT));
+            ApplyPlayerTransformForBed(player, Vector3.Lerp(seatEdgePos, lyingPos, slideT), openOutDir);
+
+            if (elapsed > 1.2f && normT >= 0.95f) break;
+            yield return null;
+        }
+
+        ApplyPlayerTransformForBed(player, lyingPos, openOutDir);
+        if (anim != null && hasBedSpeed) anim.SetFloat("BedAnimSpeed", 0f);
+
+        // Fade to black while sleeping, restore +20 HP, and reset lighting to crisp Morning
+        if (DeadweightHUD.Instance != null)
+        {
+            yield return DeadweightHUD.Instance.FadeSleepOverlay(0f, 1f, 0.75f, $"Sleeping until Day {nextDay}...\n+{Mathf.RoundToInt(sleepHpRestore)} HP Restored");
+        }
+        else
+        {
+            yield return new WaitForSeconds(0.45f);
+        }
+
+        // Regenerate +20 HP per day when sleeping
+        PlayerHealth hp = player != null ? player.GetComponent<PlayerHealth>() : null;
+        if (hp != null)
+        {
+            hp.Heal(sleepHpRestore);
+        }
+
+        // Reset time of day to Morning Free Roam and clear leftover night enemies
+        currentTimeOfDay = 0f;
+        targetTimeOfDay = 0f;
+        ApplyAtmosphereImmediate();
+        if (enemySpawner != null) enemySpawner.ClearAllEnemies();
+        BoatController.ActiveBoat?.ResetDailyObjectiveState();
+
+        // Save Day 3 Checkpoint automatically when reaching Day 3
+        if (nextDay == 3)
+        {
+            DeadweightCheckpoint.SaveDay3Checkpoint();
+        }
+
+        ApplyTutorialStateForDay();
+        UpdateUI();
+
+        yield return new WaitForSeconds(0.55f);
+
+        if (DeadweightHUD.Instance != null)
+        {
+            yield return DeadweightHUD.Instance.FadeSleepOverlay(1f, 0f, 0.75f, "");
+        }
+
+        if (nextDay == 3)
+        {
+            DeadweightHUD.Instance?.ShowNotification("Day 3 Checkpoint Saved! Speak to Rusty Pete for your rifle, Barnaby for Sanity Pills, and Sister Mara for the Boat Spotlight.", 5.2f);
+        }
+        else
+        {
+            DeadweightHUD.Instance?.ShowNotification($"Day {nextDay} Morning — Restored +{Mathf.RoundToInt(sleepHpRestore)} HP. Explore the harbor or speak to Foreman Vance.", 4.0f);
+        }
+
+        yield return WakeUpBodyRoutine(nextDay, player, anim);
+        bedSequenceCoroutine = null;
+    }
+
+    private IEnumerator WakeUpRoutine(int day)
+    {
+        isBedSequenceActive = true;
+        BasicBehaviour player = FindAnyObjectByType<BasicBehaviour>();
+        Animator anim = player != null ? player.GetComponentInChildren<Animator>() : null;
+        SetPlayerMovementLockedForBed(player, locked: true);
+        yield return WakeUpBodyRoutine(day, player, anim);
+        bedSequenceCoroutine = null;
+    }
+
+    private IEnumerator WakeUpBodyRoutine(int day, BasicBehaviour player, Animator anim)
+    {
+        ComputeBedAnchor(out Vector3 bedCenterPos, out Vector3 bedEdgePos, out Vector3 openOutDir, out float floorY, out float mattressTopY);
+        Vector3 seatEdgePos = ComputeSeatedBedEdgePosition(bedEdgePos, openOutDir, floorY, mattressTopY);
+        Vector3 stoodPos = new Vector3(bedEdgePos.x + openOutDir.x * 0.44f, floorY, bedEdgePos.z + openOutDir.z * 0.44f);
+
+        bool hasBedSpeed = HasAnimatorParam(anim, "BedAnimSpeed");
+
+        // Place player laying flat on the bed mattress first
+        Vector3 lyingPos = new Vector3(bedCenterPos.x - openOutDir.x * 0.04f, floorY, bedCenterPos.z - openOutDir.z * 0.04f);
+        ApplyPlayerTransformForBed(player, lyingPos, openOutDir);
+
+        if (anim != null)
+        {
+            if (HasAnimatorParam(anim, "WakeUp")) anim.ResetTrigger("WakeUp");
+            if (HasAnimatorParam(anim, "LieDown")) anim.ResetTrigger("LieDown");
+            if (hasBedSpeed) anim.SetFloat("BedAnimSpeed", 0f);
+            anim.Play("LyingDown", 0, 0.98f);
+            anim.Update(0f);
+        }
+
+        // Calibrate lying height from the evaluated humanoid Hips bone so the player's back rests squarely on the mattress
+        lyingPos = ComputeLyingBedPosition(player, anim, bedCenterPos, openOutDir, floorY, mattressTopY);
+        ApplyPlayerTransformForBed(player, lyingPos, openOutDir);
+
+        // Point the normal gameplay camera out into the bedroom (never into the headboard wall)
+        if (!BlackwaterInputGuard.IsDevFreeCamActive && Camera.main != null)
+        {
+            ThirdPersonOrbitCamBasic orbitCam = Camera.main.GetComponent<ThirdPersonOrbitCamBasic>();
+            if (orbitCam != null && orbitCam.enabled)
+            {
+                float wakeYaw = Quaternion.LookRotation(openOutDir, Vector3.up).eulerAngles.y;
+                orbitCam.SetAngles(wakeYaw, -12f);
+            }
+        }
+
         DeadweightHUD.Instance?.ShowDayBanner(day);
+
+        // 1. Hold lying down on the bed briefly so the wake-up clearly begins laying down
+        float holdElapsed = 0f;
+        const float holdLayDuration = 0.65f;
+        while (holdElapsed < holdLayDuration)
+        {
+            holdElapsed += Time.deltaTime;
+            ApplyPlayerTransformForBed(player, lyingPos, openOutDir);
+            if (anim != null && !hasBedSpeed)
+            {
+                anim.Play("LyingDown", 0, 0.98f);
+            }
+            yield return null;
+        }
+
+        // 2. Sit up from lying flat on the mattress to sitting on the mattress edge (Lying_Down_To_Bed reversed 0.98 -> 0.0)
+        float sitElapsed = 0f;
+        const float sitUpDuration = 3.1f;
+        float manualNorm = 0.98f;
+        if (anim != null && hasBedSpeed)
+        {
+            anim.SetFloat("BedAnimSpeed", -1.75f);
+        }
+
+        while (sitElapsed < sitUpDuration + 0.6f)
+        {
+            sitElapsed += Time.deltaTime;
+            float normT;
+            if (anim != null && hasBedSpeed)
+            {
+                normT = GetCurrentClipNormalizedTime(anim, "LyingDown", Mathf.Clamp01(0.98f - sitElapsed / sitUpDuration));
+            }
+            else
+            {
+                manualNorm = Mathf.MoveTowards(manualNorm, 0f, Time.deltaTime / sitUpDuration);
+                if (anim != null) anim.Play("LyingDown", 0, manualNorm);
+                normT = manualNorm;
+            }
+
+            float slideT = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.86f, 0.08f, normT));
+            ApplyPlayerTransformForBed(player, Vector3.Lerp(lyingPos, seatEdgePos, slideT), openOutDir);
+
+            if (sitElapsed > 0.35f && normT <= 0.03f) break;
+            yield return null;
+        }
+
+        ApplyPlayerTransformForBed(player, seatEdgePos, openOutDir);
+
+        // 3. Stand up from sitting on the mattress edge onto the bedroom floor (Stand_Up 0.0 -> 1.0)
+        if (anim != null)
+        {
+            if (hasBedSpeed) anim.SetFloat("BedAnimSpeed", 1f);
+            if (HasAnimatorParam(anim, "LieDown")) anim.ResetTrigger("LieDown");
+            anim.CrossFadeInFixedTime("StandUp", 0.14f, 0, 0f);
+        }
+
+        float elapsed = 0f;
+        const float maxStandDuration = 4.75f;
+        while (elapsed < maxStandDuration)
+        {
+            elapsed += Time.deltaTime;
+            float normT = GetCurrentClipNormalizedTime(anim, "StandUp", elapsed / maxStandDuration);
+            float stepT = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.16f, 0.58f, normT));
+            ApplyPlayerTransformForBed(player, Vector3.Lerp(seatEdgePos, stoodPos, stepT), openOutDir);
+
+            if (elapsed > 1.0f && normT >= 0.93f) break;
+            yield return null;
+        }
+
+        ApplyPlayerTransformForBed(player, stoodPos, openOutDir);
+        SetPlayerMovementLockedForBed(player, locked: false);
+        isBedSequenceActive = false;
+    }
+
+    private static Vector3 ComputeSeatedBedEdgePosition(Vector3 bedEdgePos, Vector3 openOutDir, float floorY, float mattressTopY)
+    {
+        // Pull the seated pivot 28cm inward onto the mattress so the player sits squarely ON the bed
+        // (knees right at the duvet edge, calves & feet hanging cleanly in front of the bed frame).
+        float seatedY = Mathf.Clamp(mattressTopY - 0.66f, floorY - 0.05f, floorY);
+        return new Vector3(
+            bedEdgePos.x - openOutDir.x * 0.28f,
+            seatedY,
+            bedEdgePos.z - openOutDir.z * 0.28f);
+    }
+
+    private static Vector3 ComputeLyingBedPosition(
+        BasicBehaviour player,
+        Animator anim,
+        Vector3 bedCenterPos,
+        Vector3 openOutDir,
+        float floorY,
+        float mattressTopY)
+    {
+        float lyingY = Mathf.Clamp(mattressTopY - 0.72f, floorY - 0.18f, floorY + 0.24f);
+        if (player != null && anim != null && anim.isHuman)
+        {
+            Transform hips = anim.GetBoneTransform(HumanBodyBones.Hips);
+            if (hips != null)
+            {
+                float hipsAbovePivot = hips.position.y - player.transform.position.y;
+                if (hipsAbovePivot > 0.25f && hipsAbovePivot < 1.5f)
+                {
+                    // Place the hips ~14cm above the mattress top so the player's back rests flush on the bed
+                    lyingY = Mathf.Clamp((mattressTopY + 0.14f) - hipsAbovePivot, floorY - 0.22f, floorY + 0.30f);
+                }
+            }
+        }
+
+        return new Vector3(
+            bedCenterPos.x - openOutDir.x * 0.04f,
+            lyingY,
+            bedCenterPos.z - openOutDir.z * 0.04f);
+    }
+
+    private static float GetCurrentClipNormalizedTime(Animator anim, string expectedStateName, float fallback01)
+    {
+        if (anim == null || !anim.isInitialized || anim.layerCount <= 0) return Mathf.Clamp01(fallback01);
+        AnimatorStateInfo st = anim.GetCurrentAnimatorStateInfo(0);
+        if (st.IsName(expectedStateName))
+        {
+            return Mathf.Clamp01(st.normalizedTime);
+        }
+        return Mathf.Clamp01(fallback01);
+    }
+
+    private static void SetPlayerMovementLockedForBed(BasicBehaviour player, bool locked)
+    {
+        if (player == null) return;
+        MoveBehaviour move = player.GetComponent<MoveBehaviour>();
+        AimBehaviourBasic aim = player.GetComponent<AimBehaviourBasic>();
+        if (move != null) move.enabled = !locked;
+        if (aim != null) aim.enabled = !locked;
+        player.enabled = !locked;
+
+        Rigidbody rb = player.GetComponent<Rigidbody>();
+        if (rb != null)
+        {
+            if (!rb.isKinematic)
+            {
+                rb.linearVelocity = Vector3.zero;
+                rb.angularVelocity = Vector3.zero;
+            }
+            rb.isKinematic = locked;
+            rb.useGravity = !locked;
+        }
+
+        Animator anim = player.GetComponentInChildren<Animator>();
+        if (anim != null && locked)
+        {
+            if (HasAnimatorParam(anim, "Speed")) anim.SetFloat("Speed", 0f);
+            if (HasAnimatorParam(anim, "H")) anim.SetFloat("H", 0f);
+            if (HasAnimatorParam(anim, "V")) anim.SetFloat("V", 0f);
+        }
+    }
+
+    private static bool HasAnimatorParam(Animator anim, string paramName)
+    {
+        if (anim == null || anim.runtimeAnimatorController == null) return false;
+        foreach (AnimatorControllerParameter p in anim.parameters)
+        {
+            if (p.name == paramName) return true;
+        }
+        return false;
     }
 
     public void MovePlayerToBedWakePoint()
     {
         BasicBehaviour player = FindAnyObjectByType<BasicBehaviour>();
-        SleepBedZone bed = FindAnyObjectByType<SleepBedZone>();
-        if (player == null || bed == null) return;
+        ComputeBedAnchor(out Vector3 bedEdgePos, out Vector3 openOutDir, out float floorY, out _);
+        bedEdgePos.y = floorY;
+        ApplyPlayerTransformForBed(player, bedEdgePos + openOutDir * 0.45f, openOutDir);
+    }
 
-        // Place character on the bed inside the bedroom waking up
-        Vector3 wakePos = bed.transform.position + new Vector3(0f, 0.72f, 0f);
+    /// <summary>
+    /// Computes the exact bed center, open interior foot/side edge of the cabin bed,
+    /// true bedroom floor Y, and mattress top Y. Casts rays FROM inside the bed center at
+    /// multiple heights and verifies indoor cabin bounds + roof + floor so the player can
+    /// NEVER wake up outside the house walls.
+    /// </summary>
+    public static void ComputeBedAnchor(out Vector3 bedEdgePos, out Vector3 openOutDir, out float floorY, out float mattressTopY)
+    {
+        ComputeBedAnchor(out _, out bedEdgePos, out openOutDir, out floorY, out mattressTopY);
+    }
+
+    public static void ComputeBedAnchor(
+        out Vector3 bedCenterPos,
+        out Vector3 bedEdgePos,
+        out Vector3 openOutDir,
+        out float floorY,
+        out float mattressTopY)
+    {
+        bedCenterPos = new Vector3(-14f, 0.65f, -18f);
+        bedEdgePos = new Vector3(-14f, 0.02f, -18f);
+        openOutDir = Vector3.forward;
+        floorY = 0.02f;
+        mattressTopY = 0.65f;
+
+        Transform bedRoot = FindActualBedRoot();
+        if (bedRoot == null) return;
+
+        Transform cabinRoot = FindCabinRootTransform(bedRoot);
+        bool hasCabinBounds = TryComputeCabinShellBounds(cabinRoot, out Bounds cabinBounds);
+
+        Renderer[] rends = bedRoot.GetComponentsInChildren<Renderer>(true);
+        Bounds bedBounds = default;
+        bool hasBounds = false;
+        foreach (Renderer r in rends)
+        {
+            if (r == null) continue;
+            if (!hasBounds) { bedBounds = r.bounds; hasBounds = true; }
+            else bedBounds.Encapsulate(r.bounds);
+        }
+
+        if (!hasBounds)
+        {
+            bedCenterPos = bedRoot.position + Vector3.up * 0.65f;
+            bedEdgePos = bedRoot.position;
+            floorY = Mathf.Max(0.01f, bedRoot.position.y);
+            return;
+        }
+
+        // Bed frame rests directly on the bedroom floor; cross-check against measured cabin interior floor
+        floorY = bedBounds.min.y + 0.005f;
+        if (cabinRoot != null)
+        {
+            float cabinFloorY = CabinHouseBuilder.MeasureCabinInteriorFloorY(cabinRoot.gameObject);
+            if (!float.IsNaN(cabinFloorY) && Mathf.Abs(cabinFloorY - bedBounds.min.y) < 0.35f)
+            {
+                floorY = Mathf.Max(bedBounds.min.y, cabinFloorY) + 0.005f;
+            }
+        }
+
+        // Measure the true mattress top directly at the center of the bed (avoiding the taller headboard)
+        mattressTopY = bedBounds.min.y + bedBounds.size.y * 0.56f;
+        Vector3 mattressProbe = new Vector3(bedBounds.center.x, bedBounds.max.y + 0.5f, bedBounds.center.z);
+        RaycastHit[] mattressHits = Physics.RaycastAll(mattressProbe, Vector3.down, bedBounds.size.y + 1.0f, ~0, QueryTriggerInteraction.Ignore);
+        float bestMattressY = float.NegativeInfinity;
+        foreach (RaycastHit mh in mattressHits)
+        {
+            if (mh.collider == null || !mh.collider.transform.IsChildOf(bedRoot)) continue;
+            if (mh.normal.y < 0.6f) continue;
+            if (mh.point.y >= floorY + 0.25f && mh.point.y <= floorY + 1.15f && mh.point.y > bestMattressY)
+            {
+                bestMattressY = mh.point.y;
+            }
+        }
+        if (bestMattressY > float.NegativeInfinity)
+        {
+            mattressTopY = bestMattressY;
+        }
+
+        bedCenterPos = new Vector3(bedBounds.center.x, mattressTopY, bedBounds.center.z);
+
+        // Use the bed's own horizontal axes (paired as opposite directions: 0<->1, 2<->3)
+        Vector3 fwd = new Vector3(bedRoot.forward.x, 0f, bedRoot.forward.z);
+        if (fwd.sqrMagnitude < 0.001f) fwd = Vector3.forward;
+        fwd.Normalize();
+        Vector3 right = Vector3.Cross(Vector3.up, fwd).normalized;
+        Vector3[] candidateDirs = { fwd, -fwd, right, -right };
+
+        BasicBehaviour player = FindAnyObjectByType<BasicBehaviour>();
+        Transform playerRoot = player != null ? player.transform : null;
+
+        float[] halfExtents = new float[4];
+        float[] clearPastBed = new float[4];
+        float[] probeHeights = { floorY + 0.35f, floorY + 0.90f, floorY + 1.45f };
+
+        // First pass: cast rays FROM INSIDE bedBounds.center outward at 3 heights so thin walls & windows
+        // right behind the headboard or beside the bed are always hit on their interior face!
+        for (int i = 0; i < 4; i++)
+        {
+            Vector3 dir = candidateDirs[i];
+            float halfExt = Mathf.Abs(dir.x) * bedBounds.extents.x + Mathf.Abs(dir.z) * bedBounds.extents.z;
+            halfExtents[i] = halfExt;
+
+            float minDistFromCenter = halfExt + 5.0f;
+            for (int hIdx = 0; hIdx < probeHeights.Length; hIdx++)
+            {
+                Vector3 origin = new Vector3(bedBounds.center.x, probeHeights[hIdx], bedBounds.center.z);
+                RaycastHit[] hits = Physics.RaycastAll(origin, dir, halfExt + 5.0f, ~0, QueryTriggerInteraction.Ignore);
+                foreach (RaycastHit hit in hits)
+                {
+                    if (hit.collider == null) continue;
+                    if (hit.collider.transform.IsChildOf(bedRoot)) continue;
+                    if (playerRoot != null && hit.collider.transform.IsChildOf(playerRoot)) continue;
+                    if (hit.distance < minDistFromCenter) minDistFromCenter = hit.distance;
+                }
+            }
+
+            clearPastBed[i] = Mathf.Max(0f, minDistFromCenter - halfExt);
+        }
+
+        // Second pass: score each side, strictly preferring verified INDOOR bedroom floor space
+        float bestScore = float.NegativeInfinity;
+        Vector3 bestDir = fwd;
+        float bestExtent = halfExtents[0];
+
+        for (int i = 0; i < 4; i++)
+        {
+            Vector3 dir = candidateDirs[i];
+            float halfExt = halfExtents[i];
+            float clear = clearPastBed[i];
+            float oppositeClear = clearPastBed[i ^ 1];
+            float perpExtent = halfExtents[(i + 2) % 4];
+
+            Vector3 testStandPos = new Vector3(bedBounds.center.x, floorY, bedBounds.center.z) + dir * (halfExt + 0.56f);
+
+            bool insideCabinHoriz = !hasCabinBounds || (
+                testStandPos.x >= cabinBounds.min.x + 0.25f && testStandPos.x <= cabinBounds.max.x - 0.25f &&
+                testStandPos.z >= cabinBounds.min.z + 0.25f && testStandPos.z <= cabinBounds.max.z - 0.25f);
+
+            bool hasCabinRoof = cabinRoot == null;
+            bool hasCabinFloor = cabinRoot == null;
+            if (cabinRoot != null)
+            {
+                RaycastHit[] upHits = Physics.RaycastAll(testStandPos + Vector3.up * 0.9f, Vector3.up, 5.0f, ~0, QueryTriggerInteraction.Ignore);
+                foreach (RaycastHit uh in upHits)
+                {
+                    if (uh.collider != null && uh.collider.transform.IsChildOf(cabinRoot))
+                    {
+                        hasCabinRoof = true;
+                        break;
+                    }
+                }
+
+                RaycastHit[] downHits = Physics.RaycastAll(testStandPos + Vector3.up * 0.8f, Vector3.down, 1.4f, ~0, QueryTriggerInteraction.Ignore);
+                foreach (RaycastHit dh in downHits)
+                {
+                    if (dh.collider != null && dh.collider.transform.IsChildOf(cabinRoot) && Mathf.Abs(dh.point.y - floorY) < 0.28f)
+                    {
+                        hasCabinFloor = true;
+                        break;
+                    }
+                }
+            }
+
+            bool capsuleBlocked = false;
+            Collider[] overlapCols = Physics.OverlapCapsule(
+                testStandPos + Vector3.up * 0.36f,
+                testStandPos + Vector3.up * 1.55f,
+                0.24f,
+                ~0,
+                QueryTriggerInteraction.Ignore);
+            foreach (Collider c in overlapCols)
+            {
+                if (c == null) continue;
+                if (c.transform.IsChildOf(bedRoot)) continue;
+                if (playerRoot != null && c.transform.IsChildOf(playerRoot)) continue;
+                if (c.bounds.max.y <= floorY + 0.18f) continue;
+                capsuleBlocked = true;
+                break;
+            }
+
+            // Cap clearance so an exterior side can never outscore an interior bedroom
+            float score = Mathf.Min(clear, 3.5f);
+            if (clear < 0.72f) score -= 12.0f;
+            if (insideCabinHoriz && hasCabinRoof && hasCabinFloor) score += 20.0f;
+            else if (insideCabinHoriz) score += 6.0f;
+            else score -= 30.0f;
+
+            if (!capsuleBlocked) score += 5.0f;
+            else score -= 8.0f;
+
+            // Strongly prefer the foot of the bed (opposite side is the headboard pressed against the wall)
+            if (clear >= 0.85f && oppositeClear < 0.45f) score += 3.0f;
+            if (halfExt >= perpExtent * 0.95f) score += 1.0f;
+
+            if (score > bestScore)
+            {
+                bestScore = score;
+                bestDir = dir;
+                bestExtent = halfExt;
+            }
+        }
+
+        openOutDir = bestDir;
+        bedEdgePos = new Vector3(bedBounds.center.x, floorY, bedBounds.center.z) + bestDir * bestExtent;
+    }
+
+    private static Transform FindActualBedRoot()
+    {
+        SleepBedZone bedZone = FindAnyObjectByType<SleepBedZone>();
+        if (bedZone != null)
+        {
+            Transform p = bedZone.transform.parent;
+            if (p != null &&
+                p.name.IndexOf("Bed", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                p.name.IndexOf("Cabin_House", StringComparison.OrdinalIgnoreCase) < 0 &&
+                p.name.IndexOf("FurnishedCabin", StringComparison.OrdinalIgnoreCase) < 0)
+            {
+                return p;
+            }
+        }
+
+        GameObject house = GameObject.Find("Cabin_House");
+        if (house != null)
+        {
+            foreach (Transform t in house.GetComponentsInChildren<Transform>(true))
+            {
+                string n = t.name;
+                if (n.IndexOf("PFB_Bed", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                    n.IndexOf("Bedside", StringComparison.OrdinalIgnoreCase) < 0 &&
+                    n.IndexOf("Sofa", StringComparison.OrdinalIgnoreCase) < 0)
+                {
+                    return t;
+                }
+            }
+        }
+
+        if (bedZone != null)
+        {
+            return bedZone.transform.parent != null ? bedZone.transform.parent : bedZone.transform;
+        }
+        return null;
+    }
+
+    private static Transform FindCabinRootTransform(Transform bedRoot)
+    {
+        Transform cur = bedRoot;
+        while (cur != null)
+        {
+            if (cur.name == CabinHouseBuilder.CabinMarkerName || cur.name == "PFB_Building_Full")
+            {
+                return cur;
+            }
+            cur = cur.parent;
+        }
+
+        GameObject house = GameObject.Find("Cabin_House");
+        if (house != null)
+        {
+            Transform cabin = house.transform.Find(CabinHouseBuilder.CabinMarkerName);
+            if (cabin != null) return cabin;
+        }
+        return null;
+    }
+
+    private static bool TryComputeCabinShellBounds(Transform cabinRoot, out Bounds bounds)
+    {
+        bounds = default;
+        if (cabinRoot == null) return false;
+
+        foreach (MeshCollider mc in cabinRoot.GetComponentsInChildren<MeshCollider>(true))
+        {
+            if (mc == null || mc.isTrigger || !mc.enabled) continue;
+            string n = mc.gameObject.name.ToLowerInvariant();
+            string m = mc.sharedMesh != null ? mc.sharedMesh.name.ToLowerInvariant() : string.Empty;
+            if (n.Contains("building_base") || m.Contains("building_col"))
+            {
+                bounds = mc.bounds;
+                return true;
+            }
+        }
+
+        bool hasAny = false;
+        foreach (Renderer r in cabinRoot.GetComponentsInChildren<Renderer>(true))
+        {
+            if (r == null) continue;
+            if (!hasAny) { bounds = r.bounds; hasAny = true; }
+            else bounds.Encapsulate(r.bounds);
+        }
+        return hasAny;
+    }
+
+    private static void ApplyPlayerTransformForBed(BasicBehaviour player, Vector3 worldPos, Vector3 faceDir)
+    {
+        if (player == null) return;
+        faceDir.y = 0f;
+        if (faceDir.sqrMagnitude < 0.001f) faceDir = Vector3.forward;
+        faceDir.Normalize();
+
+        Quaternion rot = Quaternion.LookRotation(faceDir, Vector3.up);
         Rigidbody rb = player.GetComponent<Rigidbody>();
         if (rb != null)
         {
-            rb.linearVelocity = Vector3.zero;
-            rb.angularVelocity = Vector3.zero;
-            rb.position = wakePos;
+            if (!rb.isKinematic)
+            {
+                rb.linearVelocity = Vector3.zero;
+                rb.angularVelocity = Vector3.zero;
+            }
+            rb.position = worldPos;
+            rb.rotation = rot;
         }
-        player.transform.position = wakePos;
-        player.transform.rotation = Quaternion.LookRotation(Vector3.left, Vector3.up);
+        player.transform.SetPositionAndRotation(worldPos, rot);
+        player.SetLastDirection(faceDir);
     }
 
     private void RollTargetCatchesForCurrentDay()
     {
-        if (currentDay >= totalDays)
+        targetCatchesToday = currentDay switch
         {
-            targetCatchesToday = Mathf.Max(1, lastDayCatches);
-        }
-        else
-        {
-            int minC = Mathf.Max(1, minCatchesPerDay);
-            int maxC = Mathf.Max(minC, maxCatchesPerDay);
-            targetCatchesToday = UnityEngine.Random.Range(minC, maxC + 1);
-        }
+            1 => 5,
+            2 => 8,
+            3 => 10,
+            4 => 12,
+            _ => Mathf.Max(1, lastDayCatches > 0 ? lastDayCatches : 10)
+        };
     }
 
     public void AddInsanity(float amount)
@@ -332,6 +1170,7 @@ public class InsanityManager : MonoBehaviour
         if (amount <= 0f || peaceRestored) return;
 
         insanity = Mathf.Clamp(insanity + amount, 0f, maxInsanity);
+        SyncBlackwaterLoopDayAndSanity();
         OnInsanityChanged?.Invoke(insanity);
         UpdateUI();
 
@@ -339,8 +1178,74 @@ public class InsanityManager : MonoBehaviour
         {
             peakReached = true;
             OnPeakInsanityReached?.Invoke();
-            DeadweightHUD.Instance?.SetObjective("PEAK INSANITY: Something massive lurks under the dock. Cast your line!");
-            DeadweightHUD.Instance?.ShowNotification("Something heavy is thrashing beneath the dock...", 4.5f);
+            if (IsLastDay)
+            {
+                DeadweightHUD.Instance?.SetObjective("0% SANITY: Something massive lurks under the dock. Cast your line!");
+                DeadweightHUD.Instance?.ShowNotification("Something heavy is thrashing beneath the dock...", 4.5f);
+            }
+            else
+            {
+                BlackwaterLoopManager.Instance?.HandleZeroSanityFromManager();
+            }
+        }
+    }
+
+    public void RestoreSanity(float amount)
+    {
+        if (amount <= 0f) return;
+
+        insanity = Mathf.Clamp(insanity - amount, 0f, maxInsanity);
+        if (insanity < maxInsanity)
+        {
+            peakReached = false;
+        }
+        SyncBlackwaterLoopDayAndSanity();
+        OnInsanityChanged?.Invoke(insanity);
+        ApplyAtmosphereImmediate();
+        UpdateUI();
+    }
+
+    public void RestoreFromDay3Checkpoint()
+    {
+        currentDay = 3;
+        totalDays = 5;
+        insanity = 0f;
+        peakReached = false;
+        bossHooked = false;
+        bossDefeated = false;
+        peaceRestored = false;
+        catchesToday = 0;
+        quotaMetToday = false;
+        questTurnedInToday = false;
+        currentPhase = DailyPhase.Morning_FreeRoam;
+        currentTimeOfDay = 0f;
+        targetTimeOfDay = 0f;
+
+        RollTargetCatchesForCurrentDay();
+        SyncBlackwaterLoopDayAndSanity();
+        ApplyTutorialStateForDay();
+        ApplyAtmosphereImmediate();
+        UpdateUI();
+    }
+
+    private void SyncBlackwaterLoopDayAndSanity()
+    {
+        BlackwaterLoopManager loop = BlackwaterLoopManager.Instance;
+        if (loop == null) return;
+        loop.currentDay = currentDay;
+        loop.totalDays = totalDays;
+        loop.sanity = SanityPercent;
+    }
+
+    public void ApplyTutorialStateForDay()
+    {
+        bool showTutorials = IsTutorialEnabled;
+        DeadweightHUD.Instance?.SetTutorialElementsVisible(showTutorials);
+        ControlsTutorial legacyTut = FindAnyObjectByType<ControlsTutorial>();
+        if (legacyTut != null)
+        {
+            legacyTut.enabled = showTutorials;
+            legacyTut.SetShowMsg(false);
         }
     }
 
@@ -367,8 +1272,8 @@ public class InsanityManager : MonoBehaviour
         BossEnemy boss = bossObj.GetComponent<BossEnemy>();
         if (boss == null) boss = bossObj.AddComponent<BossEnemy>();
 
-        DeadweightHUD.Instance?.SetObjective("SURVIVE & FIGHT: Defeat the Manifestation (Swap to Rifle [2])");
-        DeadweightHUD.Instance?.ShowNotification("IT CAME OUT OF THE WATER!\nSwap to your Rifle [2] and fight!", 4.0f);
+        DeadweightHUD.Instance?.SetObjective("SURVIVE & FIGHT: Defeat the Manifestation (Swap to Rifle [3])");
+        DeadweightHUD.Instance?.ShowNotification("IT CAME OUT OF THE WATER!\nSwap to your Rifle [3] and fight!", 4.0f);
         return boss;
     }
 
@@ -404,8 +1309,8 @@ public class InsanityManager : MonoBehaviour
         OnInsanityChanged?.Invoke(insanity);
         OnTruthRevealed?.Invoke();
 
-        DeadweightHUD.Instance?.SetInsanityVisible(false);
-        DeadweightHUD.Instance?.UpdateInsanity(insanity, maxInsanity);
+        DeadweightHUD.Instance?.SetSanityVisible(false);
+        DeadweightHUD.Instance?.UpdateSanity(SanityPercent, maxInsanity, 0f);
         DeadweightHUD.Instance?.SetObjective("Return to the Cabin Basement — Face what you locked away");
         DeadweightHUD.Instance?.ShowNotification("The fog lifts. The basement padlock falls open.", 4.5f);
     }
@@ -530,37 +1435,222 @@ public class InsanityManager : MonoBehaviour
         return root;
     }
 
-    private void ApplyAtmosphereImmediate()
+    private void ComputeTargetAtmosphere(
+        out float fogDensity,
+        out Color fogColor,
+        out Color ambientColor,
+        out float lightIntensity,
+        out Color lightColor,
+        out Quaternion sunRotation,
+        out Color skyTint,
+        out Color groundTint,
+        out float atmosphereThickness,
+        out float sunSize,
+        out float skyExposure)
     {
-        if (!controlFogAndLighting) return;
-        float t = NormalizedInsanity;
-        RenderSettings.fogDensity = Mathf.Lerp(calmFogDensity, peakFogDensity, t);
-        RenderSettings.fogColor = Color.Lerp(calmFogColor, peakFogColor, t);
-        RenderSettings.ambientLight = Color.Lerp(calmAmbientColor, peakAmbientColor, t);
-        if (sunOrMoonLight != null)
+        if (peaceRestored)
         {
-            sunOrMoonLight.intensity = Mathf.Lerp(calmLightIntensity, peakLightIntensity, t);
+            fogDensity = 0.008f;
+            fogColor = peacefulDawnFogColor;
+            ambientColor = peacefulDawnAmbient;
+            lightIntensity = peacefulLightIntensity;
+            lightColor = new Color(1.0f, 0.92f, 0.80f);
+            sunRotation = Quaternion.Euler(22f, 180f, 0f); // peaceful dawn over the sea horizon
+            skyTint = new Color(0.46f, 0.56f, 0.68f);
+            groundTint = new Color(0.24f, 0.22f, 0.21f);
+            atmosphereThickness = 0.95f;
+            sunSize = 0.045f;
+            skyExposure = 0.95f;
+            return;
+        }
+
+        // Morning (0) -> Sunset on Sea Horizon (1) -> Dark Horror Night (2)
+        // Note: In Unity's Skybox/Procedural, the visible sun sits at -sunLight.forward.
+        // Yaw = 180° puts -forward straight along +Z (out over the open sea horizon!).
+        float tod = Mathf.Clamp(currentTimeOfDay, 0f, 2f);
+        bool bloodMorning = currentDay >= totalDays;
+
+        // Overcast coastal horror Morning (desaturated cold mist, sun rising over eastern sea)
+        Color mFog = bloodMorning ? new Color(0.26f, 0.09f, 0.09f) : new Color(0.28f, 0.31f, 0.34f);
+        Color mAmb = bloodMorning ? new Color(0.30f, 0.14f, 0.14f) : new Color(0.28f, 0.30f, 0.33f);
+        float mFogDen = bloodMorning ? 0.020f : 0.013f;
+        float mLightInt = bloodMorning ? 0.78f : 0.92f;
+        Color mLightCol = bloodMorning ? new Color(0.95f, 0.42f, 0.34f) : new Color(0.84f, 0.87f, 0.90f);
+        Quaternion mSunRot = Quaternion.Euler(32f, 212f, 0f);
+        Color mSky = bloodMorning ? new Color(0.42f, 0.14f, 0.12f) : new Color(0.30f, 0.34f, 0.38f);
+        Color mGround = bloodMorning ? new Color(0.14f, 0.06f, 0.06f) : new Color(0.14f, 0.15f, 0.17f);
+        float mAtmo = bloodMorning ? 1.35f : 0.85f;
+        float mSunSize = 0.042f;
+        float mExp = bloodMorning ? 0.78f : 0.82f;
+
+        // Brooding Horror Sunset directly on the Sea Horizon (+Z, low 5.5° elevation)
+        Color sFog = bloodMorning ? new Color(0.14f, 0.03f, 0.04f) : new Color(0.24f, 0.12f, 0.10f);
+        Color sAmb = bloodMorning ? new Color(0.16f, 0.05f, 0.06f) : new Color(0.22f, 0.14f, 0.13f);
+        float sFogDen = bloodMorning ? 0.028f : 0.019f;
+        float sLightInt = bloodMorning ? 0.52f : 0.82f;
+        Color sLightCol = bloodMorning ? new Color(0.95f, 0.22f, 0.14f) : new Color(1.0f, 0.42f, 0.18f);
+        Quaternion sSunRot = Quaternion.Euler(5.5f, 180f, 0f);
+        Color sSky = bloodMorning ? new Color(0.30f, 0.07f, 0.07f) : new Color(0.42f, 0.19f, 0.14f);
+        Color sGround = new Color(0.08f, 0.05f, 0.06f);
+        float sAtmo = 1.42f;
+        float sSunSize = 0.068f;
+        float sExp = bloodMorning ? 0.68f : 0.88f;
+
+        // Pitch-dark Horror Night over the harbor
+        Color nFog = new Color(0.035f, 0.045f, 0.065f);
+        Color nAmb = new Color(0.08f, 0.10f, 0.14f);
+        float nFogDen = 0.030f;
+        float nLightInt = 0.22f;
+        Color nLightCol = new Color(0.45f, 0.56f, 0.76f);
+        Quaternion nSunRot = Quaternion.Euler(18f, 162f, 0f);
+        Color nSky = new Color(0.05f, 0.06f, 0.10f);
+        Color nGround = new Color(0.02f, 0.025f, 0.04f);
+        float nAtmo = 0.35f;
+        float nSunSize = 0.03f;
+        float nExp = 0.38f;
+
+        if (tod <= 1f)
+        {
+            fogDensity = Mathf.Lerp(mFogDen, sFogDen, tod);
+            fogColor = Color.Lerp(mFog, sFog, tod);
+            ambientColor = Color.Lerp(mAmb, sAmb, tod);
+            lightIntensity = Mathf.Lerp(mLightInt, sLightInt, tod);
+            lightColor = Color.Lerp(mLightCol, sLightCol, tod);
+            sunRotation = Quaternion.Slerp(mSunRot, sSunRot, tod);
+            skyTint = Color.Lerp(mSky, sSky, tod);
+            groundTint = Color.Lerp(mGround, sGround, tod);
+            atmosphereThickness = Mathf.Lerp(mAtmo, sAtmo, tod);
+            sunSize = Mathf.Lerp(mSunSize, sSunSize, tod);
+            skyExposure = Mathf.Lerp(mExp, sExp, tod);
+        }
+        else
+        {
+            float nt = tod - 1f;
+            fogDensity = Mathf.Lerp(sFogDen, nFogDen, nt);
+            fogColor = Color.Lerp(sFog, nFog, nt);
+            ambientColor = Color.Lerp(sAmb, nAmb, nt);
+            lightIntensity = Mathf.Lerp(sLightInt, nLightInt, nt);
+            lightColor = Color.Lerp(sLightCol, nLightCol, nt);
+            sunRotation = Quaternion.Slerp(sSunRot, nSunRot, nt);
+            skyTint = Color.Lerp(sSky, nSky, nt);
+            groundTint = Color.Lerp(sGround, nGround, nt);
+            atmosphereThickness = Mathf.Lerp(sAtmo, nAtmo, nt);
+            sunSize = Mathf.Lerp(sSunSize, nSunSize, nt);
+            skyExposure = Mathf.Lerp(sExp, nExp, nt);
+        }
+
+        // Apply low-Sanity darkening only when Sanity is depleted (mitigated by Boat Spotlight)
+        int spotLv = BlackwaterLoopManager.Instance != null ? BlackwaterLoopManager.Instance.boatSpotlightLevel : 0;
+        float effectiveSanityLoss = Mathf.Max(0f, NormalizedInsanity - spotLv * 0.22f);
+        if (effectiveSanityLoss > 0.001f)
+        {
+            fogDensity = Mathf.Lerp(fogDensity, peakFogDensity, effectiveSanityLoss);
+            fogColor = Color.Lerp(fogColor, peakFogColor, effectiveSanityLoss * 0.85f);
+            ambientColor = Color.Lerp(ambientColor, peakAmbientColor, effectiveSanityLoss * 0.85f);
+            lightIntensity = Mathf.Lerp(lightIntensity, peakLightIntensity, effectiveSanityLoss * 0.85f);
+            skyTint = Color.Lerp(skyTint, new Color(0.05f, 0.015f, 0.02f), effectiveSanityLoss * 0.78f);
+            skyExposure = Mathf.Lerp(skyExposure, 0.30f, effectiveSanityLoss * 0.7f);
         }
     }
 
-    private void UpdateUI()
+    private void ApplyAtmosphereBlended(float lerpFactor)
     {
+        if (!controlFogAndLighting) return;
+        float t = Mathf.Clamp01(lerpFactor);
+        ComputeTargetAtmosphere(
+            out float fogDen, out Color fogCol, out Color ambCol,
+            out float lightInt, out Color lightCol, out Quaternion sunRot,
+            out Color skyTint, out Color groundTint, out float atmo,
+            out float sunSize, out float skyExp);
+
+        RenderSettings.fogDensity = Mathf.Lerp(RenderSettings.fogDensity, fogDen, t);
+        RenderSettings.fogColor = Color.Lerp(RenderSettings.fogColor, fogCol, t);
+        RenderSettings.ambientLight = Color.Lerp(RenderSettings.ambientLight, ambCol, t);
+
+        if (sunOrMoonLight != null)
+        {
+            sunOrMoonLight.intensity = Mathf.Lerp(sunOrMoonLight.intensity, lightInt, t);
+            sunOrMoonLight.color = Color.Lerp(sunOrMoonLight.color, lightCol, t);
+            sunOrMoonLight.transform.rotation = Quaternion.Slerp(sunOrMoonLight.transform.rotation, sunRot, t);
+        }
+
+        if (runtimeSkyboxMaterial != null)
+        {
+            if (runtimeSkyboxMaterial.HasProperty("_SkyTint"))
+                runtimeSkyboxMaterial.SetColor("_SkyTint", Color.Lerp(runtimeSkyboxMaterial.GetColor("_SkyTint"), skyTint, t));
+            if (runtimeSkyboxMaterial.HasProperty("_GroundColor"))
+                runtimeSkyboxMaterial.SetColor("_GroundColor", Color.Lerp(runtimeSkyboxMaterial.GetColor("_GroundColor"), groundTint, t));
+            if (runtimeSkyboxMaterial.HasProperty("_AtmosphereThickness"))
+                runtimeSkyboxMaterial.SetFloat("_AtmosphereThickness", Mathf.Lerp(runtimeSkyboxMaterial.GetFloat("_AtmosphereThickness"), atmo, t));
+            if (runtimeSkyboxMaterial.HasProperty("_SunSize"))
+                runtimeSkyboxMaterial.SetFloat("_SunSize", Mathf.Lerp(runtimeSkyboxMaterial.GetFloat("_SunSize"), sunSize, t));
+            if (runtimeSkyboxMaterial.HasProperty("_SunSizeConvergence"))
+                runtimeSkyboxMaterial.SetFloat("_SunSizeConvergence", 4.2f);
+            if (runtimeSkyboxMaterial.HasProperty("_Exposure"))
+                runtimeSkyboxMaterial.SetFloat("_Exposure", Mathf.Lerp(runtimeSkyboxMaterial.GetFloat("_Exposure"), skyExp, t));
+        }
+    }
+
+    private void ApplyAtmosphereImmediate()
+    {
+        if (!controlFogAndLighting) return;
+        ComputeTargetAtmosphere(
+            out float fogDen, out Color fogCol, out Color ambCol,
+            out float lightInt, out Color lightCol, out Quaternion sunRot,
+            out Color skyTint, out Color groundTint, out float atmo,
+            out float sunSize, out float skyExp);
+
+        RenderSettings.fogDensity = fogDen;
+        RenderSettings.fogColor = fogCol;
+        RenderSettings.ambientLight = ambCol;
+
+        if (sunOrMoonLight != null)
+        {
+            sunOrMoonLight.intensity = lightInt;
+            sunOrMoonLight.color = lightCol;
+            sunOrMoonLight.transform.rotation = sunRot;
+        }
+
+        if (runtimeSkyboxMaterial != null)
+        {
+            if (runtimeSkyboxMaterial.HasProperty("_SkyTint")) runtimeSkyboxMaterial.SetColor("_SkyTint", skyTint);
+            if (runtimeSkyboxMaterial.HasProperty("_GroundColor")) runtimeSkyboxMaterial.SetColor("_GroundColor", groundTint);
+            if (runtimeSkyboxMaterial.HasProperty("_AtmosphereThickness")) runtimeSkyboxMaterial.SetFloat("_AtmosphereThickness", atmo);
+            if (runtimeSkyboxMaterial.HasProperty("_SunSize")) runtimeSkyboxMaterial.SetFloat("_SunSize", sunSize);
+            if (runtimeSkyboxMaterial.HasProperty("_SunSizeConvergence")) runtimeSkyboxMaterial.SetFloat("_SunSizeConvergence", 4.2f);
+            if (runtimeSkyboxMaterial.HasProperty("_Exposure")) runtimeSkyboxMaterial.SetFloat("_Exposure", skyExp);
+        }
+    }
+
+    public void UpdateUI()
+    {
+        int spotLv = BlackwaterLoopManager.Instance != null ? BlackwaterLoopManager.Instance.boatSpotlightLevel : 0;
+        float effectiveLoss = Mathf.Max(0f, NormalizedInsanity - spotLv * 0.22f);
+
         DeadweightHUD.Instance?.UpdateDay(currentDay);
-        DeadweightHUD.Instance?.SetInsanityVisible(IsInsanityVisible);
-        DeadweightHUD.Instance?.UpdateInsanity(insanity, maxInsanity);
+        // Show the Sanity indicator only while Sanity is below 100%, so restoring to 100% with Sanity Pills cleanly clears it
+        bool showSanityBar = !peaceRestored && HasSanityLoss;
+        DeadweightHUD.Instance?.SetSanityVisible(showSanityBar);
+        DeadweightHUD.Instance?.UpdateSanity(SanityPercent, maxInsanity, effectiveLoss);
+        ApplyTutorialStateForDay();
+
         if (!peakReached && !peaceRestored)
         {
-            if (quotaMetToday && !IsLastDay)
+            string sanityTag = HasSanityLoss ? $" — {Mathf.RoundToInt(SanityPercent)}% Sanity" : "";
+            switch (currentPhase)
             {
-                DeadweightHUD.Instance?.SetObjective($"Day {currentDay}/{totalDays}: Quota Complete! Go to your cabin bed to sleep for Day {currentDay + 1}");
-            }
-            else if (IsInsanityVisible)
-            {
-                DeadweightHUD.Instance?.SetObjective($"Day {currentDay}/{totalDays}: Fish at the dock ({catchesToday}/{targetCatchesToday}) — {Mathf.RoundToInt(insanity)}% Insanity");
-            }
-            else
-            {
-                DeadweightHUD.Instance?.SetObjective($"Day {currentDay}/{totalDays}: Catch fish at the dock ({catchesToday}/{targetCatchesToday})");
+                case DailyPhase.Morning_FreeRoam:
+                    DeadweightHUD.Instance?.SetObjective($"Day {currentDay}/{totalDays} (Morning Free Roam): Explore the harbor or speak to Foreman Vance by the pier to start shift{sanityTag}");
+                    break;
+                case DailyPhase.Sunset_QuestActive:
+                    DeadweightHUD.Instance?.SetObjective($"Day {currentDay}/{totalDays} (Sunset): Catch fish ({catchesToday}/{targetCatchesToday}) for Foreman Vance{sanityTag}");
+                    break;
+                case DailyPhase.Night_TurnInRequired:
+                    DeadweightHUD.Instance?.SetObjective($"Day {currentDay}/{totalDays} (Night): Quota Complete! Talk to Foreman Vance by the pier to turn in your job{sanityTag}");
+                    break;
+                case DailyPhase.Night_ReadyToSleep:
+                    DeadweightHUD.Instance?.SetObjective($"Day {currentDay}/{totalDays} (Night): Job complete! Go to your cabin bed to sleep for Day {currentDay + 1}{sanityTag}");
+                    break;
             }
         }
     }

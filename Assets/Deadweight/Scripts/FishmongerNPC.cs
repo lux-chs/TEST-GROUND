@@ -10,6 +10,13 @@ public class FishmongerNPC : MonoBehaviour
     public static bool IsPlayerNearSeller => nearbySellerCount > 0;
     private bool PlayerInRange => playerColliders.Count > 0;
 
+    private HarborNPC companionHarborNpc;
+
+    void Awake()
+    {
+        companionHarborNpc = GetComponent<HarborNPC>();
+    }
+
     void Reset()
     {
         Collider col = GetComponent<Collider>();
@@ -18,10 +25,11 @@ public class FishmongerNPC : MonoBehaviour
 
     void Update()
     {
-        if (!PlayerInRange || Time.timeScale == 0f) return;
+        if (companionHarborNpc != null) return;
+        if (!PlayerInRange || BlackwaterInputGuard.IsUiBlockingGameplay) return;
 
-        DeadweightHUD.Instance?.ShowPrompt("Fishmonger: Press [E] to Sell Fish or Buy Gear");
-        if (Input.GetKeyDown(KeyCode.E))
+        DeadweightHUD.Instance?.ShowPrompt("Barnaby (Shopkeeper)  —  [E] Sell Fish, Pills & Perks");
+        if (Input.GetKeyDown(KeyCode.E) && BlackwaterInputGuard.TryConsumeInteract())
         {
             DeadweightHUD.Instance?.HidePrompt();
             DeadweightInventoryUI.Instance?.Open();

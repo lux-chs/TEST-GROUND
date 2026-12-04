@@ -1,0 +1,85 @@
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+/// <summary>
+/// Syncs the open gameplay scene in Edit Mode with scattered NPCs (including Foreman Vance),
+/// coastal & graveyard pathways, the Port Fish Box, persistent horror environment materials,
+/// and the updated HUD/Lobby UI so Edit Mode matches Play Mode 1:1.
+/// </summary>
+[InitializeOnLoad]
+public static class DeadweightSceneSyncTool
+{
+    private const string SessionKey = "Deadweight_EditModeSync_V5";
+
+    static DeadweightSceneSyncTool()
+    {
+        EditorApplication.delayCall += AutoSyncOnceInEditMode;
+    }
+
+    private static void AutoSyncOnceInEditMode()
+    {
+        if (Application.isPlaying || EditorApplication.isPlayingOrWillChangePlaymode) return;
+        if (SessionState.GetBool(SessionKey, false)) return;
+
+        Scene scene = SceneManager.GetActiveScene();
+        if (!scene.IsValid() || !scene.isLoaded) return;
+        if (Object.FindAnyObjectByType<BasicBehaviour>() == null) return;
+
+        SessionState.SetBool(SessionKey, true);
+        SyncOpenSceneInEditMode(saveImmediately: false);
+    }
+
+    [MenuItem("Tools/Deadweight/Sync Scene in Edit Mode (NPCs, Pathways, Fish Box & Horror Look)")]
+    public static void SyncSceneMenu()
+    {
+        if (Application.isPlaying || EditorApplication.isPlayingOrWillChangePlaymode)
+        {
+            Debug.LogWarning("[Deadweight] Exit Play Mode before syncing the scene in Edit Mode.");
+            return;
+        }
+
+        SyncOpenSceneInEditMode(saveImmediately: true);
+    }
+
+    public static void SyncOpenSceneInEditMode(bool saveImmediately)
+    {
+        Scene scene = SceneManager.GetActiveScene();
+        if (!scene.IsValid() || !scene.isLoaded) return;
+
+        // Clear Inspector selection before rebuilding canvases/props so GameObjectInspector stays clean
+        Selection.objects = System.Array.Empty<Object>();
+        Selection.activeObject = null;
+        ActiveEditorTracker.sharedTracker.ForceRebuild();
+
+        // Ensure Basement3D textures & house-matched annex materials are up to date before syncing Cabin_House
+        Basement3DAssetImporter.EnsureAssetsPrepared(forceRebuild: false);
+
+        // Update NPC prefabs (adds Foreman Vance & updated Barnaby nameplate)
+        DeadweightPlaceholderPrefabs.CreateDistinctNpcPrefabs();
+
+        // Rebuild/update world props, scattered NPCs, Port Fish Box, pathways, horror materials, and UI
+        DeadweightUIBuilder.EnsureEventSystemReady();
+        DeadweightUIBuilder.EnsureGameplaySystemsAndUI();
+
+        // Ensure directional sun light is pointed cleanly for Edit Mode preview
+        InsanityManager mgr = Object.FindAnyObjectByType<InsanityManager>();
+        if (mgr != null && mgr.sunOrMoonLight != null)
+        {
+            RenderSettings.sun = mgr.sunOrMoonLight;
+        }
+
+        AssetDatabase.SaveAssets();
+        EditorSceneManager.MarkSceneDirty(scene);
+        if (saveImmediately)
+        {
+            EditorSceneManager.SaveScene(scene);
+            Debug.Log($"[Deadweight] Synced & saved Edit Mode scene '{scene.name}' (scattered NPCs, pathways, Graveyard path, Fish Box, horror materials & UI).");
+        }
+        else
+        {
+            Debug.Log($"[Deadweight] Synced Edit Mode scene '{scene.name}' with scattered NPCs, pathways, Fish Box, horror materials & UI. Press Ctrl+S to save!");
+        }
+    }
+}

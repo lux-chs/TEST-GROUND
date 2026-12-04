@@ -23,11 +23,13 @@ public class BasementPortal : MonoBehaviour
 
     void Update()
     {
-        if (!playerInRange || destinationPoint == null || Time.timeScale == 0f) return;
+        if (!playerInRange || destinationPoint == null || BlackwaterInputGuard.IsUiBlockingGameplay) return;
 
         DeadweightHUD.Instance?.ShowPrompt(promptText);
 
-        if (Input.GetKeyDown(KeyCode.E) && Time.unscaledTime - lastTeleportTime >= cooldownSeconds)
+        if (Input.GetKeyDown(KeyCode.E)
+            && Time.unscaledTime - lastTeleportTime >= cooldownSeconds
+            && BlackwaterInputGuard.TryConsumeInteract())
         {
             TeleportPlayer();
         }

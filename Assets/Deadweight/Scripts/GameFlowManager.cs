@@ -27,6 +27,7 @@ public class GameFlowManager : MonoBehaviour
     public GameObject graveEpilogueRoot;
 
     private GameState currentState = GameState.Playing;
+    private bool canLoadCheckpointOnEnd;
     public GameState CurrentState => currentState;
     public bool IsGameplayActive => currentState == GameState.Playing;
 
@@ -40,7 +41,7 @@ public class GameFlowManager : MonoBehaviour
         Instance = this;
         Time.timeScale = 1f;
 
-        if (graveEpilogueRoot != null)
+        if (graveEpilogueRoot != null && graveEpilogueRoot.transform.Find(PSXGraveyardBuilder.VersionMarkerName) == null)
         {
             graveEpilogueRoot.SetActive(false);
         }
@@ -79,6 +80,21 @@ public class GameFlowManager : MonoBehaviour
 
     void Update()
     {
+        if (BlackwaterIntroUI.Instance != null && BlackwaterIntroUI.Instance.IsPlaying)
+        {
+            return;
+        }
+
+        if (ItemUnlockCutscene.Instance != null && ItemUnlockCutscene.Instance.IsPlaying)
+        {
+            return;
+        }
+
+        if (GraveEpilogueCutscene.Instance != null && GraveEpilogueCutscene.Instance.IsPlaying)
+        {
+            return;
+        }
+
         if (CutsceneDialogueManager.Instance != null && CutsceneDialogueManager.Instance.IsPlayingCutscene)
         {
             return;
@@ -99,6 +115,11 @@ public class GameFlowManager : MonoBehaviour
             return;
         }
 
+        if (FishBoxUI.Instance != null && FishBoxUI.Instance.IsOpen)
+        {
+            return;
+        }
+
         if (currentState == GameState.MainMenu || currentState == GameState.Lobby)
         {
             return;
@@ -109,7 +130,14 @@ public class GameFlowManager : MonoBehaviour
             UnlockCursor();
             if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.Space))
             {
-                RestartCurrentScene();
+                if (canLoadCheckpointOnEnd)
+                {
+                    LoadDay3Checkpoint();
+                }
+                else
+                {
+                    RestartCurrentScene();
+                }
             }
             return;
         }
@@ -119,7 +147,7 @@ public class GameFlowManager : MonoBehaviour
             UnlockCursor();
         }
 
-        if (Input.GetKeyDown(KeyCode.P) || Input.GetKeyDown(KeyCode.Escape))
+        if (Input.GetKeyDown(KeyCode.P) || (Input.GetKeyDown(KeyCode.Escape) && BlackwaterInputGuard.TryConsumeEscape()))
         {
             TogglePause();
         }
@@ -133,6 +161,8 @@ public class GameFlowManager : MonoBehaviour
 
     public void BeginGameplayFromLobby()
     {
+        DeadweightCheckpoint.ClearCheckpoint();
+        canLoadCheckpointOnEnd = false;
         currentState = GameState.Playing;
         Time.timeScale = 1f;
         if (pausePanel != null) pausePanel.SetActive(false);
@@ -143,8 +173,7 @@ public class GameFlowManager : MonoBehaviour
             BlackwaterIntroUI.Instance.PlayIntroSequence(() =>
             {
                 DeadweightHUD.Instance?.ShowNotification(
-                    "Barnaby: \"New boat, new debt. Hope you've got a strong stomach, kid.\"\n" +
-                    "\"If the edges of your vision start going black... stop fishing and come home [V].\"",
+                    "Day 1 Morning Free Roam: Explore the harbor, visit Barnaby or the Port Fish Box, and talk to Foreman Vance by the pier to begin your shift.",
                     5.5f);
                 if (mgr != null) mgr.TriggerWakeUpForDay(mgr.currentDay);
             });
@@ -152,6 +181,42 @@ public class GameFlowManager : MonoBehaviour
         else if (mgr != null)
         {
             mgr.TriggerWakeUpForDay(mgr.currentDay);
+        }
+    }
+
+    public void BeginFromDay3Checkpoint()
+    {
+        canLoadCheckpointOnEnd = false;
+        currentState = GameState.Playing;
+        Time.timeScale = 1f;
+        if (pausePanel != null) pausePanel.SetActive(false);
+        LockCursor();
+
+        DeadweightCheckpoint.ApplyCheckpointToScene();
+        DeadweightHUD.Instance?.ShowDayBanner(3, 2.0f);
+        DeadweightHUD.Instance?.ShowNotification("DAY 3 CHECKPOINT RESTORED — Prepare at the harbor and speak to Foreman Vance when ready.", 4.5f);
+        if (InsanityManager.Instance != null)
+        {
+            InsanityManager.Instance.TriggerWakeUpForDay(3);
+        }
+    }
+
+    public void ForceEnterGameplayImmediate()
+    {
+        currentState = GameState.Playing;
+        Time.timeScale = 1f;
+        if (pausePanel != null) pausePanel.SetActive(false);
+        if (DeadweightHUD.Instance != null && DeadweightHUD.Instance.endScreenRoot != null)
+        {
+            DeadweightHUD.Instance.endScreenRoot.SetActive(false);
+        }
+        if (BlackwaterIntroUI.Instance != null)
+        {
+            BlackwaterIntroUI.Instance.ForceStopForDevPreview();
+        }
+        if (GraveEpilogueCutscene.Instance != null)
+        {
+            GraveEpilogueCutscene.Instance.ForceStopForDevPreview();
         }
     }
 
@@ -184,29 +249,82 @@ public class GameFlowManager : MonoBehaviour
     public void TriggerGraveEnding(string title, string summary, Transform graveCameraPoint = null)
     {
         if (currentState == GameState.Ended) return;
+        canLoadCheckpointOnEnd = false;
+        currentState = GameState.Ended;
+        Time.timeScale = 1f;
+
+        if (graveEpilogueRoot == null)
+        {
+            graveEpilogueRoot = GameObject.Find(PSXGraveyardBuilder.GraveRootName);
+        }
 
         if (graveEpilogueRoot != null)
         {
             graveEpilogueRoot.SetActive(true);
         }
 
-        if (graveCameraPoint != null && Camera.main != null)
-        {
-            ThirdPersonOrbitCamBasic orbitCam = Camera.main.GetComponent<ThirdPersonOrbitCamBasic>();
-            if (orbitCam != null) orbitCam.enabled = false;
-            Camera.main.transform.SetPositionAndRotation(graveCameraPoint.position, graveCameraPoint.rotation);
-        }
+        GraveEpilogueCutscene.GetOrCreate().PlayEnding(
+            GraveEpilogueCutscene.EndingCutsceneKind.ClearWatersGrave,
+            title,
+            summary,
+            graveEpilogueRoot,
+            graveCameraPoint,
+            showCheckpointButton: false);
+    }
 
-        TriggerEnding(title, summary);
+    public void TriggerPillsLieEnding(string title, string summary)
+    {
+        if (currentState == GameState.Ended) return;
+        canLoadCheckpointOnEnd = false;
+        currentState = GameState.Ended;
+        Time.timeScale = 1f;
+
+        GraveEpilogueCutscene.GetOrCreate().PlayEnding(
+            GraveEpilogueCutscene.EndingCutsceneKind.ThePillsLie,
+            title,
+            summary,
+            showCheckpointButton: false);
+    }
+
+    public void TriggerConsumedByTheDeepEnding(string title, string summary)
+    {
+        if (currentState == GameState.Ended) return;
+        currentState = GameState.Ended;
+        Time.timeScale = 1f;
+
+        int day = InsanityManager.Instance != null ? InsanityManager.Instance.currentDay : 1;
+        bool eligibleForDay3Checkpoint = day >= 3;
+        if (eligibleForDay3Checkpoint && !DeadweightCheckpoint.HasDay3Checkpoint)
+        {
+            DeadweightCheckpoint.SaveDay3Checkpoint();
+        }
+        canLoadCheckpointOnEnd = eligibleForDay3Checkpoint && DeadweightCheckpoint.HasDay3Checkpoint;
+
+        GraveEpilogueCutscene.GetOrCreate().PlayEnding(
+            GraveEpilogueCutscene.EndingCutsceneKind.ConsumedByTheDeep,
+            title,
+            summary,
+            showCheckpointButton: canLoadCheckpointOnEnd);
     }
 
     public void TriggerEnding(string title, string summary)
     {
         if (currentState == GameState.Ended) return;
-        currentState = GameState.Ended;
-        Time.timeScale = 0f;
-        UnlockCursor();
-        DeadweightHUD.Instance?.ShowEndScreen(title, $"{summary}\n\n[Click Return to Menu or press Enter]");
+
+        string upper = string.IsNullOrEmpty(title) ? string.Empty : title.ToUpperInvariant();
+        if (upper.Contains("PILL"))
+        {
+            TriggerPillsLieEnding(title, summary);
+            return;
+        }
+        if (upper.Contains("CONSUMED") || upper.Contains("DEEP"))
+        {
+            TriggerConsumedByTheDeepEnding(title, summary);
+            return;
+        }
+
+        BasementDoor door = FindAnyObjectByType<BasementDoor>();
+        TriggerGraveEnding(title, summary, door != null ? door.graveCameraViewPoint : null);
     }
 
     public void TriggerGameOver(string reason)
@@ -215,11 +333,36 @@ public class GameFlowManager : MonoBehaviour
         currentState = GameState.Ended;
         Time.timeScale = 0f;
         UnlockCursor();
-        DeadweightHUD.Instance?.ShowEndScreen("YOU DID NOT SURVIVE", $"{reason}\n\n[Click Return to Menu or press Enter]");
+
+        int day = InsanityManager.Instance != null ? InsanityManager.Instance.currentDay : 1;
+        bool eligibleForDay3Checkpoint = day >= 3;
+        if (eligibleForDay3Checkpoint && !DeadweightCheckpoint.HasDay3Checkpoint)
+        {
+            DeadweightCheckpoint.SaveDay3Checkpoint();
+        }
+        canLoadCheckpointOnEnd = eligibleForDay3Checkpoint && DeadweightCheckpoint.HasDay3Checkpoint;
+
+        string hint = canLoadCheckpointOnEnd
+            ? "[Press Enter / Click LOAD DAY 3 CHECKPOINT to retry from Day 3, or Return to Menu]"
+            : "[Click Return to Menu or press Enter]";
+        DeadweightHUD.Instance?.ShowEndScreen("YOU DID NOT SURVIVE", $"{reason}\n\n{hint}", showCheckpointButton: canLoadCheckpointOnEnd);
+    }
+
+    public void LoadDay3Checkpoint()
+    {
+        if (!DeadweightCheckpoint.HasDay3Checkpoint)
+        {
+            RestartCurrentScene();
+            return;
+        }
+        DeadweightCheckpoint.PendingCheckpointRestore = true;
+        Time.timeScale = 1f;
+        SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
     }
 
     public void RestartCurrentScene()
     {
+        DeadweightCheckpoint.ClearCheckpoint();
         Time.timeScale = 1f;
         SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
     }

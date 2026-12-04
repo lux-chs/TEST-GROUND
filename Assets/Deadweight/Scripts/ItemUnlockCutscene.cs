@@ -1,0 +1,747 @@
+using System;
+using System.Collections;
+using TMPro;
+using UnityEngine;
+using UnityEngine.UI;
+
+/// <summary>
+/// Plays cinematic camera cutscenes whenever a story item or gear upgrade is unlocked
+/// (Day 3 Rusty Pete's Hunting Rifle, Day 3 Barnaby's Sanity Pills, Day 3 Sister Mara's Boat Spotlight,
+/// and Rod / Gun upgrades).
+/// Smoothly glides the camera to frame the item or target with letterbox bars and canonical story caption,
+/// then smoothly returns camera and control to the player.
+/// </summary>
+public class ItemUnlockCutscene : MonoBehaviour
+{
+    public enum ShowcasePropKind
+    {
+        None,
+        Rifle,
+        SanityPills,
+        FishingRod
+    }
+
+    public static ItemUnlockCutscene Instance { get; private set; }
+    public bool IsPlaying { get; private set; }
+
+    private GameObject canvasRoot;
+    private RectTransform topBar;
+    private RectTransform bottomBar;
+    private CanvasGroup textGroup;
+    private TextMeshProUGUI badgeLabel;
+    private TextMeshProUGUI titleLabel;
+    private TextMeshProUGUI storyLabel;
+    private TextMeshProUGUI skipHintLabel;
+
+    private Coroutine activeRoutine;
+
+    public static ItemUnlockCutscene GetOrCreate()
+    {
+        if (Instance != null) return Instance;
+        ItemUnlockCutscene existing = FindAnyObjectByType<ItemUnlockCutscene>();
+        if (existing != null)
+        {
+            Instance = existing;
+            return existing;
+        }
+        GameObject go = new GameObject("ItemUnlockCutsceneManager");
+        Instance = go.AddComponent<ItemUnlockCutscene>();
+        return Instance;
+    }
+
+    void Awake()
+    {
+        if (Instance != null && Instance != this)
+        {
+            Destroy(gameObject);
+            return;
+        }
+        Instance = this;
+    }
+
+    void OnDestroy()
+    {
+        if (Instance == this) Instance = null;
+        if (canvasRoot != null) Destroy(canvasRoot);
+    }
+
+    public static void PlayRifleUnlock(Transform rustyPeteTransform, Action onCompleted = null)
+    {
+        GetOrCreate().PlayPropShowcaseCutscene(
+            badge: "ITEM UNLOCKED  —  DAY 3",
+            itemTitle: "HUNTING RIFLE  [SLOT 3]",
+            storyQuote: "Rusty Pete: \"Things are waking up out there at sunset. Take my rifle—cleaned and loaded. Hold [RMB] to aim down sights and [LMB] to fire.\"",
+            propKind: ShowcasePropKind.Rifle,
+            anchorTransform: rustyPeteTransform,
+            holdDuration: 3.0f,
+            onMidCutsceneAction: null,
+            onCompleted: onCompleted);
+    }
+
+    public static void PlaySanityPillsUnlock(Transform barnabyTransform, Action onCompleted = null)
+    {
+        GetOrCreate().PlayPropShowcaseCutscene(
+            badge: "ITEM UNLOCKED  —  DAY 3",
+            itemTitle: "SANITY PILLS [H]  &  HP PILLS [J]",
+            storyQuote: "Barnaby: \"Bad memories get loud out on the fog. I just got Sanity Pills under the counter—swallow one when the fish start looking wrong.\"",
+            propKind: ShowcasePropKind.SanityPills,
+            anchorTransform: barnabyTransform,
+            holdDuration: 3.0f,
+            onMidCutsceneAction: null,
+            onCompleted: onCompleted);
+    }
+
+    public static void PlaySpotlightUnlock(Transform sisterMaraTransform, Action onMidIgnite = null, Action onCompleted = null)
+    {
+        GetOrCreate().PlayBoatSpotlightCutscene(
+            badge: "UPGRADE UNLOCKED  —  DAY 3",
+            itemTitle: "BOAT SPOTLIGHT",
+            storyQuote: "Sister Mara: \"Medicine only hides the guilt; it doesn't forgive you. Let me reinforce your boat's spotlight so you can pierce the darkness.\"",
+            fallbackAnchor: sisterMaraTransform,
+            holdDuration: 3.0f,
+            onMidIgnite: onMidIgnite,
+            onCompleted: onCompleted);
+    }
+
+    public static void PlayGearUpgradeUnlock(string gearName, string description, ShowcasePropKind propKind, Action onCompleted = null)
+    {
+        BasicBehaviour player = FindAnyObjectByType<BasicBehaviour>();
+        GetOrCreate().PlayPropShowcaseCutscene(
+            badge: "GEAR UNLOCKED",
+            itemTitle: gearName.ToUpperInvariant(),
+            storyQuote: description,
+            propKind: propKind,
+            anchorTransform: player != null ? player.transform : null,
+            holdDuration: 2.2f,
+            onMidCutsceneAction: null,
+            onCompleted: onCompleted);
+    }
+
+    private void PlayPropShowcaseCutscene(
+        string badge,
+        string itemTitle,
+        string storyQuote,
+        ShowcasePropKind propKind,
+        Transform anchorTransform,
+        float holdDuration,
+        Action onMidCutsceneAction,
+        Action onCompleted)
+    {
+        if (IsPlaying)
+        {
+            onMidCutsceneAction?.Invoke();
+            onCompleted?.Invoke();
+            return;
+        }
+
+        // Close any open shop UI so the 3D camera cutscene is unobstructed
+        if (DeadweightInventoryUI.Instance != null && DeadweightInventoryUI.Instance.IsOpen)
+        {
+            DeadweightInventoryUI.Instance.Close();
+        }
+
+        if (activeRoutine != null) StopCoroutine(activeRoutine);
+        activeRoutine = StartCoroutine(PropShowcaseRoutine(
+            badge, itemTitle, storyQuote, propKind, anchorTransform, holdDuration, onMidCutsceneAction, onCompleted));
+    }
+
+    private void PlayBoatSpotlightCutscene(
+        string badge,
+        string itemTitle,
+        string storyQuote,
+        Transform fallbackAnchor,
+        float holdDuration,
+        Action onMidIgnite,
+        Action onCompleted)
+    {
+        if (IsPlaying)
+        {
+            onMidIgnite?.Invoke();
+            onCompleted?.Invoke();
+            return;
+        }
+
+        if (DeadweightInventoryUI.Instance != null && DeadweightInventoryUI.Instance.IsOpen)
+        {
+            DeadweightInventoryUI.Instance.Close();
+        }
+
+        if (activeRoutine != null) StopCoroutine(activeRoutine);
+        activeRoutine = StartCoroutine(BoatSpotlightRoutine(
+            badge, itemTitle, storyQuote, fallbackAnchor, holdDuration, onMidIgnite, onCompleted));
+    }
+
+    private IEnumerator PropShowcaseRoutine(
+        string badge,
+        string itemTitle,
+        string storyQuote,
+        ShowcasePropKind propKind,
+        Transform anchorTransform,
+        float holdDuration,
+        Action onMidCutsceneAction,
+        Action onCompleted)
+    {
+        IsPlaying = true;
+        BlackwaterInputGuard.IsCameraTransitionActive = true;
+        EnsureOverlayUI();
+
+        Camera cam = Camera.main;
+        ThirdPersonOrbitCamBasic orbitCam = cam != null ? cam.GetComponent<ThirdPersonOrbitCamBasic>() : null;
+        BasicBehaviour player = FindAnyObjectByType<BasicBehaviour>();
+
+        bool orbitWasEnabled = orbitCam != null && orbitCam.enabled;
+        if (orbitCam != null) orbitCam.enabled = false;
+        LockPlayer(player, locked: true, out bool savedBasic, out bool savedMove, out bool savedAim);
+
+        Vector3 savedPos = cam != null ? cam.transform.position : Vector3.zero;
+        Quaternion savedRot = cam != null ? cam.transform.rotation : Quaternion.identity;
+        Vector3 savedEuler = savedRot.eulerAngles;
+        float savedPitch = savedEuler.x > 180f ? savedEuler.x - 360f : savedEuler.x;
+
+        // Place showcase prop cleanly between anchor (NPC or player) and the camera direction
+        Transform refTf = anchorTransform != null ? anchorTransform : (player != null ? player.transform : null);
+        Vector3 refForward = refTf != null ? refTf.forward : Vector3.forward;
+        refForward.y = 0f;
+        if (refForward.sqrMagnitude < 0.001f) refForward = Vector3.forward;
+        refForward.Normalize();
+
+        Vector3 propPos = refTf != null
+            ? refTf.position + refForward * 1.15f + Vector3.up * 1.25f
+            : savedPos + savedRot * Vector3.forward * 2.2f;
+
+        GameObject propRoot = SpawnShowcaseProp(propKind, propPos);
+        Vector3 camFocusPos = propPos + refForward * 1.65f + Vector3.up * 0.25f;
+        Quaternion camFocusRot = Quaternion.LookRotation((propPos - camFocusPos).normalized, Vector3.up);
+
+        PrepareBannerText(badge, itemTitle, storyQuote);
+        canvasRoot.SetActive(true);
+        DeadweightHUD.Instance?.HidePrompt();
+
+        // 1. Glide camera to showcase prop + slide in letterbox bars
+        const float glideIn = 0.85f;
+        float t = 0f;
+        while (t < glideIn)
+        {
+            t += Time.unscaledDeltaTime;
+            float s = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t / glideIn));
+            if (cam != null)
+            {
+                cam.transform.position = Vector3.Lerp(savedPos, camFocusPos, s);
+                cam.transform.rotation = Quaternion.Slerp(savedRot, camFocusRot, s);
+            }
+            SetLetterboxProgress(s);
+            if (textGroup != null) textGroup.alpha = Mathf.InverseLerp(0.35f, 1f, s);
+            RotateShowcaseProp(propRoot, Time.unscaledDeltaTime);
+            yield return null;
+        }
+
+        onMidCutsceneAction?.Invoke();
+
+        // 2. Gentle orbit & showcase hold (skippable after 0.65s with Space or Esc)
+        float elapsed = 0f;
+        Vector3 orbitOffset = camFocusPos - propPos;
+        while (elapsed < holdDuration)
+        {
+            elapsed += Time.unscaledDeltaTime;
+            if (elapsed > 0.65f && (Input.GetKeyDown(KeyCode.Space) || Input.GetKeyDown(KeyCode.Return) || (Input.GetKeyDown(KeyCode.Escape) && BlackwaterInputGuard.TryConsumeEscape())))
+            {
+                break;
+            }
+
+            float angle = Mathf.Sin(elapsed * 0.9f) * 14f;
+            Vector3 rotatedOffset = Quaternion.Euler(0f, angle, 0f) * orbitOffset;
+            if (cam != null)
+            {
+                cam.transform.position = propPos + rotatedOffset;
+                cam.transform.rotation = Quaternion.LookRotation((propPos - cam.transform.position).normalized, Vector3.up);
+            }
+            RotateShowcaseProp(propRoot, Time.unscaledDeltaTime);
+            yield return null;
+        }
+
+        // 3. Glide smoothly back to the player's camera
+        Vector3 returnStartPos = cam != null ? cam.transform.position : camFocusPos;
+        Quaternion returnStartRot = cam != null ? cam.transform.rotation : camFocusRot;
+        const float glideOut = 0.70f;
+        t = 0f;
+        while (t < glideOut)
+        {
+            t += Time.unscaledDeltaTime;
+            float s = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t / glideOut));
+            if (cam != null)
+            {
+                cam.transform.position = Vector3.Lerp(returnStartPos, savedPos, s);
+                cam.transform.rotation = Quaternion.Slerp(returnStartRot, savedRot, s);
+            }
+            SetLetterboxProgress(1f - s);
+            if (textGroup != null) textGroup.alpha = 1f - Mathf.Clamp01(s * 1.4f);
+            RotateShowcaseProp(propRoot, Time.unscaledDeltaTime);
+            yield return null;
+        }
+
+        if (propRoot != null) Destroy(propRoot);
+        canvasRoot.SetActive(false);
+
+        if (cam != null) cam.transform.SetPositionAndRotation(savedPos, savedRot);
+        if (orbitCam != null)
+        {
+            orbitCam.SetAngles(savedEuler.y, -savedPitch);
+            orbitCam.enabled = orbitWasEnabled || !BlackwaterInputGuard.IsDevFreeCamActive;
+        }
+
+        RestorePlayer(player, savedBasic, savedMove, savedAim);
+        BlackwaterInputGuard.IsCameraTransitionActive = false;
+        IsPlaying = false;
+        activeRoutine = null;
+
+        onCompleted?.Invoke();
+    }
+
+    private IEnumerator BoatSpotlightRoutine(
+        string badge,
+        string itemTitle,
+        string storyQuote,
+        Transform fallbackAnchor,
+        float holdDuration,
+        Action onMidIgnite,
+        Action onCompleted)
+    {
+        IsPlaying = true;
+        BlackwaterInputGuard.IsCameraTransitionActive = true;
+        EnsureOverlayUI();
+
+        Camera cam = Camera.main;
+        ThirdPersonOrbitCamBasic orbitCam = cam != null ? cam.GetComponent<ThirdPersonOrbitCamBasic>() : null;
+        BasicBehaviour player = FindAnyObjectByType<BasicBehaviour>();
+
+        bool orbitWasEnabled = orbitCam != null && orbitCam.enabled;
+        if (orbitCam != null) orbitCam.enabled = false;
+        LockPlayer(player, locked: true, out bool savedBasic, out bool savedMove, out bool savedAim);
+
+        Vector3 savedPos = cam != null ? cam.transform.position : Vector3.zero;
+        Quaternion savedRot = cam != null ? cam.transform.rotation : Quaternion.identity;
+        Vector3 savedEuler = savedRot.eulerAngles;
+        float savedPitch = savedEuler.x > 180f ? savedEuler.x - 360f : savedEuler.x;
+
+        BoatController boat = BoatController.ActiveBoat ?? FindAnyObjectByType<BoatController>();
+        Vector3 targetPoint;
+        Vector3 camFocusPos;
+        if (boat != null)
+        {
+            Vector3 bowFwd = boat.VisualBowForward;
+            Vector3 bowRight = Vector3.Cross(Vector3.up, bowFwd).normalized;
+            targetPoint = boat.transform.position + bowFwd * 1.2f + Vector3.up * 0.9f;
+            camFocusPos = targetPoint + bowFwd * 4.8f + bowRight * 2.8f + Vector3.up * 2.2f;
+        }
+        else
+        {
+            Transform refTf = fallbackAnchor != null ? fallbackAnchor : (player != null ? player.transform : null);
+            targetPoint = refTf != null ? refTf.position + Vector3.up * 1.3f : savedPos + savedRot * Vector3.forward * 4f;
+            camFocusPos = targetPoint + Vector3.forward * 3.2f + Vector3.up * 1.2f;
+        }
+        Quaternion camFocusRot = Quaternion.LookRotation((targetPoint - camFocusPos).normalized, Vector3.up);
+
+        PrepareBannerText(badge, itemTitle, storyQuote);
+        canvasRoot.SetActive(true);
+        DeadweightHUD.Instance?.HidePrompt();
+
+        // 1. Glide camera over to frame the boat bow & spotlight
+        const float glideIn = 0.95f;
+        float t = 0f;
+        while (t < glideIn)
+        {
+            t += Time.unscaledDeltaTime;
+            float s = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t / glideIn));
+            if (cam != null)
+            {
+                cam.transform.position = Vector3.Lerp(savedPos, camFocusPos, s);
+                cam.transform.rotation = Quaternion.Slerp(savedRot, camFocusRot, s);
+            }
+            SetLetterboxProgress(s);
+            if (textGroup != null) textGroup.alpha = Mathf.InverseLerp(0.35f, 1f, s);
+            yield return null;
+        }
+
+        // Ignite the boat spotlight visibly during the cutscene!
+        onMidIgnite?.Invoke();
+        GameObject tempBeamLight = null;
+        if (boat != null)
+        {
+            tempBeamLight = new GameObject("SpotlightCutsceneFlare");
+            tempBeamLight.transform.position = targetPoint + Vector3.up * 0.35f;
+            Light flare = tempBeamLight.AddComponent<Light>();
+            flare.type = LightType.Point;
+            flare.color = new Color(1f, 0.94f, 0.74f);
+            flare.intensity = 10f;
+            flare.range = 14f;
+        }
+
+        float elapsed = 0f;
+        Vector3 orbitOffset = camFocusPos - targetPoint;
+        while (elapsed < holdDuration)
+        {
+            elapsed += Time.unscaledDeltaTime;
+            if (elapsed > 0.65f && (Input.GetKeyDown(KeyCode.Space) || Input.GetKeyDown(KeyCode.Return) || (Input.GetKeyDown(KeyCode.Escape) && BlackwaterInputGuard.TryConsumeEscape())))
+            {
+                break;
+            }
+
+            float angle = Mathf.Sin(elapsed * 0.7f) * 10f;
+            Vector3 rotatedOffset = Quaternion.Euler(0f, angle, 0f) * orbitOffset;
+            if (cam != null)
+            {
+                cam.transform.position = targetPoint + rotatedOffset;
+                cam.transform.rotation = Quaternion.LookRotation((targetPoint - cam.transform.position).normalized, Vector3.up);
+            }
+            yield return null;
+        }
+
+        if (tempBeamLight != null) Destroy(tempBeamLight);
+
+        // Return smoothly to player camera
+        Vector3 returnStartPos = cam != null ? cam.transform.position : camFocusPos;
+        Quaternion returnStartRot = cam != null ? cam.transform.rotation : camFocusRot;
+        const float glideOut = 0.80f;
+        t = 0f;
+        while (t < glideOut)
+        {
+            t += Time.unscaledDeltaTime;
+            float s = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t / glideOut));
+            if (cam != null)
+            {
+                cam.transform.position = Vector3.Lerp(returnStartPos, savedPos, s);
+                cam.transform.rotation = Quaternion.Slerp(returnStartRot, savedRot, s);
+            }
+            SetLetterboxProgress(1f - s);
+            if (textGroup != null) textGroup.alpha = 1f - Mathf.Clamp01(s * 1.4f);
+            yield return null;
+        }
+
+        canvasRoot.SetActive(false);
+
+        if (cam != null) cam.transform.SetPositionAndRotation(savedPos, savedRot);
+        if (orbitCam != null)
+        {
+            orbitCam.SetAngles(savedEuler.y, -savedPitch);
+            orbitCam.enabled = orbitWasEnabled || !BlackwaterInputGuard.IsDevFreeCamActive;
+        }
+
+        RestorePlayer(player, savedBasic, savedMove, savedAim);
+        BlackwaterInputGuard.IsCameraTransitionActive = false;
+        IsPlaying = false;
+        activeRoutine = null;
+
+        onCompleted?.Invoke();
+    }
+
+    private static void RotateShowcaseProp(GameObject propRoot, float dt)
+    {
+        if (propRoot == null) return;
+        propRoot.transform.Rotate(Vector3.up, 42f * dt, Space.World);
+    }
+
+    private static GameObject SpawnShowcaseProp(ShowcasePropKind kind, Vector3 worldPos)
+    {
+        GameObject root = new GameObject("ItemUnlockShowcaseProp");
+        root.transform.position = worldPos;
+
+        // Warm cinematic highlight light on the unlocked item
+        GameObject lightObj = new GameObject("ShowcaseLight");
+        lightObj.transform.SetParent(root.transform, false);
+        lightObj.transform.localPosition = new Vector3(0.3f, 0.55f, 0.5f);
+        Light spot = lightObj.AddComponent<Light>();
+        spot.type = LightType.Point;
+        spot.color = new Color(1f, 0.90f, 0.68f);
+        spot.intensity = 6.5f;
+        spot.range = 6.0f;
+
+        if (kind == ShowcasePropKind.Rifle)
+        {
+            HotbarManager hotbar = FindAnyObjectByType<HotbarManager>();
+            ItemData rifleData = hotbar != null ? hotbar.GetRifleItemDataForShowcase() : null;
+            GameObject src = rifleData != null ? (rifleData.worldPrefab ?? rifleData.equippedPrefab) : null;
+            if (src != null)
+            {
+                GameObject inst = Instantiate(src, root.transform);
+                inst.SetActive(true);
+                StripPhysicsAndScripts(inst);
+                NormalizeAndCenterProp(inst, targetMaxDimension: 1.05f);
+            }
+            else
+            {
+                BuildFallbackRifleVisual(root.transform);
+            }
+        }
+        else if (kind == ShowcasePropKind.FishingRod)
+        {
+            HotbarManager hotbar = FindAnyObjectByType<HotbarManager>();
+            ItemData rodData = hotbar != null ? hotbar.FindSlotItemByType(ItemType.FishingRod) : null;
+            GameObject src = rodData != null ? (rodData.worldPrefab ?? rodData.equippedPrefab) : null;
+            if (src != null)
+            {
+                GameObject inst = Instantiate(src, root.transform);
+                inst.SetActive(true);
+                StripPhysicsAndScripts(inst);
+                NormalizeAndCenterProp(inst, targetMaxDimension: 1.25f);
+            }
+        }
+        else if (kind == ShowcasePropKind.SanityPills)
+        {
+            BuildSanityPillBottleVisual(root.transform);
+        }
+
+        return root;
+    }
+
+    private static void StripPhysicsAndScripts(GameObject go)
+    {
+        foreach (Collider c in go.GetComponentsInChildren<Collider>(true)) Destroy(c);
+        foreach (Rigidbody rb in go.GetComponentsInChildren<Rigidbody>(true)) Destroy(rb);
+        foreach (InteractableItem ii in go.GetComponentsInChildren<InteractableItem>(true)) Destroy(ii);
+    }
+
+    private static void NormalizeAndCenterProp(GameObject inst, float targetMaxDimension)
+    {
+        inst.transform.localPosition = Vector3.zero;
+        inst.transform.localRotation = Quaternion.identity;
+        Renderer[] renderers = inst.GetComponentsInChildren<Renderer>(true);
+        if (renderers == null || renderers.Length == 0) return;
+
+        Bounds b = renderers[0].bounds;
+        for (int i = 1; i < renderers.Length; i++) b.Encapsulate(renderers[i].bounds);
+
+        float maxDim = Mathf.Max(b.size.x, Mathf.Max(b.size.y, b.size.z));
+        if (maxDim > 0.001f)
+        {
+            float scaleFactor = targetMaxDimension / maxDim;
+            inst.transform.localScale *= scaleFactor;
+        }
+
+        // Recompute bounds after scaling and recenter to parent origin
+        b = renderers[0].bounds;
+        for (int i = 1; i < renderers.Length; i++) b.Encapsulate(renderers[i].bounds);
+        Vector3 worldOffset = inst.transform.parent.position - b.center;
+        inst.transform.position += worldOffset;
+    }
+
+    private static void BuildFallbackRifleVisual(Transform parent)
+    {
+        Material woodMat = MakeLitMat(new Color(0.32f, 0.20f, 0.11f), 0.25f, 0.05f);
+        Material steelMat = MakeLitMat(new Color(0.20f, 0.22f, 0.25f), 0.60f, 0.75f);
+
+        GameObject stock = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        stock.transform.SetParent(parent, false);
+        stock.transform.localPosition = new Vector3(-0.18f, 0f, 0f);
+        stock.transform.localScale = new Vector3(0.55f, 0.11f, 0.07f);
+        stock.GetComponent<Renderer>().sharedMaterial = woodMat;
+        Destroy(stock.GetComponent<Collider>());
+
+        GameObject barrel = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        barrel.transform.SetParent(parent, false);
+        barrel.transform.localPosition = new Vector3(0.24f, 0.03f, 0f);
+        barrel.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
+        barrel.transform.localScale = new Vector3(0.04f, 0.36f, 0.04f);
+        barrel.GetComponent<Renderer>().sharedMaterial = steelMat;
+        Destroy(barrel.GetComponent<Collider>());
+    }
+
+    private static void BuildSanityPillBottleVisual(Transform parent)
+    {
+        Material amberMat = MakeLitMat(new Color(0.68f, 0.36f, 0.08f), 0.75f, 0.05f);
+        Material capWhiteMat = MakeLitMat(new Color(0.92f, 0.93f, 0.94f), 0.45f, 0.02f);
+        Material labelMat = MakeLitMat(new Color(0.86f, 0.92f, 0.86f), 0.20f, 0f);
+        Material crossMat = MakeLitMat(new Color(0.18f, 0.62f, 0.38f), 0.30f, 0f);
+
+        GameObject body = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        body.transform.SetParent(parent, false);
+        body.transform.localPosition = Vector3.zero;
+        body.transform.localScale = new Vector3(0.24f, 0.22f, 0.24f);
+        body.GetComponent<Renderer>().sharedMaterial = amberMat;
+        Destroy(body.GetComponent<Collider>());
+
+        GameObject label = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        label.transform.SetParent(parent, false);
+        label.transform.localPosition = new Vector3(0f, -0.01f, 0f);
+        label.transform.localScale = new Vector3(0.248f, 0.12f, 0.248f);
+        label.GetComponent<Renderer>().sharedMaterial = labelMat;
+        Destroy(label.GetComponent<Collider>());
+
+        GameObject cap = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        cap.transform.SetParent(parent, false);
+        cap.transform.localPosition = new Vector3(0f, 0.24f, 0f);
+        cap.transform.localScale = new Vector3(0.22f, 0.055f, 0.22f);
+        cap.GetComponent<Renderer>().sharedMaterial = capWhiteMat;
+        Destroy(cap.GetComponent<Collider>());
+
+        // Small green medical cross on front of bottle
+        GameObject cH = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        cH.transform.SetParent(parent, false);
+        cH.transform.localPosition = new Vector3(0f, -0.01f, 0.126f);
+        cH.transform.localScale = new Vector3(0.10f, 0.03f, 0.012f);
+        cH.GetComponent<Renderer>().sharedMaterial = crossMat;
+        Destroy(cH.GetComponent<Collider>());
+
+        GameObject cV = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        cV.transform.SetParent(parent, false);
+        cV.transform.localPosition = new Vector3(0f, -0.01f, 0.126f);
+        cV.transform.localScale = new Vector3(0.03f, 0.10f, 0.012f);
+        cV.GetComponent<Renderer>().sharedMaterial = crossMat;
+        Destroy(cV.GetComponent<Collider>());
+    }
+
+    private static Material MakeLitMat(Color color, float smoothness, float metallic)
+    {
+        Shader shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+        Material m = new Material(shader);
+        if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", color);
+        if (m.HasProperty("_Color")) m.SetColor("_Color", color);
+        if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", smoothness);
+        if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", metallic);
+        return m;
+    }
+
+    private static void LockPlayer(BasicBehaviour player, bool locked, out bool savedBasic, out bool savedMove, out bool savedAim)
+    {
+        savedBasic = false;
+        savedMove = false;
+        savedAim = false;
+        if (player == null) return;
+
+        MoveBehaviour mb = player.GetComponent<MoveBehaviour>();
+        AimBehaviourBasic ab = player.GetComponent<AimBehaviourBasic>();
+        savedBasic = player.enabled;
+        savedMove = mb != null && mb.enabled;
+        savedAim = ab != null && ab.enabled;
+
+        if (locked)
+        {
+            player.enabled = false;
+            if (mb != null) mb.enabled = false;
+            if (ab != null) ab.enabled = false;
+
+            Rigidbody rb = player.GetComponent<Rigidbody>();
+            if (rb != null && !rb.isKinematic)
+            {
+#if UNITY_6000_0_OR_NEWER
+                rb.linearVelocity = Vector3.zero;
+#else
+                rb.velocity = Vector3.zero;
+#endif
+            }
+            Animator anim = player.GetComponentInChildren<Animator>();
+            if (anim != null && anim.isInitialized)
+            {
+                anim.SetFloat("Speed", 0f);
+            }
+        }
+    }
+
+    private static void RestorePlayer(BasicBehaviour player, bool savedBasic, bool savedMove, bool savedAim)
+    {
+        if (player == null) return;
+        bool aboardBoat = BoatController.ActiveBoat != null && BoatController.ActiveBoat.IsPlayerAboard;
+        MoveBehaviour mb = player.GetComponent<MoveBehaviour>();
+        AimBehaviourBasic ab = player.GetComponent<AimBehaviourBasic>();
+
+        if (!aboardBoat)
+        {
+            player.enabled = savedBasic;
+            if (mb != null) mb.enabled = savedMove;
+            if (ab != null) ab.enabled = savedAim;
+        }
+        else if (ab != null)
+        {
+            ab.enabled = true;
+        }
+    }
+
+    private void EnsureOverlayUI()
+    {
+        if (canvasRoot != null) return;
+
+        canvasRoot = new GameObject("ItemUnlockCutsceneCanvas");
+        Canvas canvas = canvasRoot.AddComponent<Canvas>();
+        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        canvas.sortingOrder = 95;
+        CanvasScaler scaler = canvasRoot.AddComponent<CanvasScaler>();
+        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+        scaler.referenceResolution = new Vector2(1920f, 1080f);
+        scaler.matchWidthOrHeight = 0.5f;
+
+        // Top cinematic letterbox bar
+        GameObject topObj = new GameObject("TopLetterbox");
+        topObj.transform.SetParent(canvasRoot.transform, false);
+        topBar = topObj.AddComponent<RectTransform>();
+        topBar.anchorMin = new Vector2(0f, 1f);
+        topBar.anchorMax = new Vector2(1f, 1f);
+        topBar.pivot = new Vector2(0.5f, 1f);
+        topBar.sizeDelta = new Vector2(0f, 0f);
+        Image topImg = topObj.AddComponent<Image>();
+        topImg.color = new Color(0.02f, 0.02f, 0.03f, 0.96f);
+        topImg.raycastTarget = false;
+
+        // Bottom cinematic letterbox bar
+        GameObject botObj = new GameObject("BottomLetterbox");
+        botObj.transform.SetParent(canvasRoot.transform, false);
+        bottomBar = botObj.AddComponent<RectTransform>();
+        bottomBar.anchorMin = new Vector2(0f, 0f);
+        bottomBar.anchorMax = new Vector2(1f, 0f);
+        bottomBar.pivot = new Vector2(0.5f, 0f);
+        bottomBar.sizeDelta = new Vector2(0f, 0f);
+        Image botImg = botObj.AddComponent<Image>();
+        botImg.color = new Color(0.02f, 0.02f, 0.03f, 0.96f);
+        botImg.raycastTarget = false;
+
+        GameObject textContainer = new GameObject("TextContainer");
+        textContainer.transform.SetParent(canvasRoot.transform, false);
+        RectTransform tcRt = textContainer.AddComponent<RectTransform>();
+        tcRt.anchorMin = Vector2.zero;
+        tcRt.anchorMax = Vector2.one;
+        tcRt.offsetMin = Vector2.zero;
+        tcRt.offsetMax = Vector2.zero;
+        textGroup = textContainer.AddComponent<CanvasGroup>();
+        textGroup.alpha = 0f;
+        textGroup.blocksRaycasts = false;
+
+        badgeLabel = DeadweightUIBuilder.CreateLabel(
+            textContainer.transform, "UnlockBadge", "ITEM UNLOCKED",
+            new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -34f),
+            20f, TextAlignmentOptions.Center, 820f, new Color(0.95f, 0.80f, 0.45f), 32f);
+        badgeLabel.fontStyle = FontStyles.Bold;
+
+        titleLabel = DeadweightUIBuilder.CreateLabel(
+            textContainer.transform, "UnlockTitle", "HUNTING RIFLE",
+            new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -74f),
+            36f, TextAlignmentOptions.Center, 1080f, Color.white, 48f);
+        titleLabel.fontStyle = FontStyles.Bold;
+
+        storyLabel = DeadweightUIBuilder.CreateLabel(
+            textContainer.transform, "UnlockStory", "",
+            new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 76f),
+            22f, TextAlignmentOptions.Center, 1380f, new Color(0.90f, 0.92f, 0.95f), 96f);
+        storyLabel.textWrappingMode = TextWrappingModes.Normal;
+
+        skipHintLabel = DeadweightUIBuilder.CreateLabel(
+            textContainer.transform, "SkipHint", "[Space] Skip",
+            new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-120f, 24f),
+            16f, TextAlignmentOptions.Right, 200f, new Color(0.65f, 0.70f, 0.76f, 0.8f), 28f);
+
+        canvasRoot.SetActive(false);
+    }
+
+    private void PrepareBannerText(string badge, string title, string quote)
+    {
+        if (badgeLabel != null) badgeLabel.text = badge;
+        if (titleLabel != null) titleLabel.text = title;
+        if (storyLabel != null) storyLabel.text = quote;
+        if (textGroup != null) textGroup.alpha = 0f;
+        SetLetterboxProgress(0f);
+    }
+
+    private void SetLetterboxProgress(float p)
+    {
+        float clamped = Mathf.Clamp01(p);
+        if (topBar != null) topBar.sizeDelta = new Vector2(0f, 118f * clamped);
+        if (bottomBar != null) bottomBar.sizeDelta = new Vector2(0f, 146f * clamped);
+    }
+}

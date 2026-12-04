@@ -4,9 +4,10 @@ using UnityEngine;
 using UnityEngine.Rendering;
 
 /// <summary>
-/// 3D third-person dock fishing state machine inspired by SGV Game's fishing mechanics:
-/// Idle -> Charging/Casting -> Waiting/Bobbing -> Hooked/Reeling (with line tension) -> Catch.
-/// Integrates with HotbarManager, AimBehaviourBasic, FishingZone, and InsanityManager.
+/// Reworked 3D third-person fishing controller (dock & boat):
+/// Idle -> Charging (camera-aimed ballistic arc + water validation) -> Casting (synchronized with FishingArmIK whip)
+/// -> Waiting (ambient ripples + 1-2 teaser nibbles) -> Hooked (world 3D "!" + HUD strike window)
+/// -> Reeling (calm vs thrashing fish fight along the water surface with dual progress/tension gauges) -> Catch.
 /// </summary>
 public class FishingController : MonoBehaviour
 {
@@ -32,47 +33,47 @@ public class FishingController : MonoBehaviour
     [SerializeField] private Transform catchHoldPoint;
     [SerializeField] private LayerMask waterLayer;
 
-    [Header("Landing Preview")]
-    [SerializeField] private float landingPreviewRadius = 0.38f;
-    [SerializeField] private float landingPreviewLift = 0.035f;
-    [SerializeField] private float landingPreviewRefreshInterval = 0.08f;
-    [SerializeField] private float landingPreviewStep = 0.05f;
-    [SerializeField] private float landingPreviewMaxTime = 8f;
-    [SerializeField] private float bobberCollisionRadius = 0.07f;
+    [Header("Aiming & Trajectory Preview")]
+    [SerializeField] private float landingPreviewRadius = 0.48f;
+    [SerializeField] private float landingPreviewLift = 0.04f;
+    [SerializeField] private float landingPreviewStep = 0.06f;
+    [SerializeField] private float landingPreviewMaxTime = 4.5f;
+    [SerializeField] private float bobberCollisionRadius = 0.08f;
+    [SerializeField] private float turnTowardAimSpeed = 10f;
 
     [Header("Casting")]
-    [SerializeField] private float minCastForce = 2.2f;
-    [SerializeField] private float maxCastForce = 5.5f;
-    [SerializeField] private float chargeRate = 1.2f;
-    [SerializeField] private float castUpwardArc = 0.25f;
-    [SerializeField] private float castReleaseDelay = 0.45f;
-    [SerializeField] private float postCastCooldown = 0.8f;
+    [SerializeField] private float minCastForce = 5.5f;
+    [SerializeField] private float maxCastForce = 14.0f;
+    [SerializeField] private float chargeRate = 0.95f;
+    [SerializeField] private float castUpwardArc = 0.48f;
+    [SerializeField] private float castReleaseDelay = 0.14f;
+    [SerializeField] private float maxCastFlightTime = 4.5f;
 
-    [Header("Bite Detection")]
-    [SerializeField] private float minBiteTime = 2f;
-    [SerializeField] private float maxBiteTime = 6f;
-    [SerializeField] private float biteWindowDuration = 3f;
+    [Header("Bite & Nibble Timing")]
+    [SerializeField] private float minBiteTime = 1.4f;
+    [SerializeField] private float maxBiteTime = 3.4f;
+    [SerializeField] private float biteWindowDuration = 3.2f;
 
-    [Header("Reeling & Line Tension")]
-    [SerializeField] private float reelSpeed = 6.5f;
-    [SerializeField] private float catchDistance = 0.65f;
-    [SerializeField] private float tensionIncreaseRate = 42f;
-    [SerializeField] private float tensionDecayRate = 30f;
+    [Header("Reeling & Fish Fight")]
+    [SerializeField] private float calmReelSpeed = 5.6f;
+    [SerializeField] private float thrashReelSpeed = 1.6f;
+    [SerializeField] private float thrashDriftBackSpeed = 0.9f;
+    [SerializeField] private float catchDistance = 1.65f;
+    [SerializeField] private float calmTensionRate = 11f;
+    [SerializeField] private float thrashTensionRate = 44f;
+    [SerializeField] private float tensionDecayRate = 48f;
     [SerializeField] private float maxTension = 100f;
-    [SerializeField] private float fishResistanceStrength = 1.8f;
-    [SerializeField] private float catchPullUpDelay = 0.4f;
-    [SerializeField] private float caughtFishDisplayDuration = 1.5f;
-    [SerializeField] private float caughtFishDisplayScale = 0.2f;
-    [SerializeField] private float bobberScaleMultiplier = 0.15f;
+    [SerializeField] private float fishResistanceStrength = 2.0f;
+    [SerializeField] private float catchPullUpDelay = 0.25f;
+    [SerializeField] private float caughtFishDisplayDuration = 1.15f;
+    [SerializeField] private float caughtFishDisplayScale = 0.24f;
 
     [Header("Dynamic Fishing Line")]
-    [SerializeField] private int lineSegmentCount = 16;
-    [SerializeField] private float waterSlackSag = 0.45f;
+    [SerializeField] private int lineSegmentCount = 20;
+    [SerializeField] private float waterSlackSag = 0.42f;
 
-    [Header("Insanity Catch Loot Tables")]
+    [Header("Sanity Catch Loot Tables")]
     [SerializeField] private float mediumHighInsanityThreshold = 40f;
-    [SerializeField] private float lowInsanityStabilizeAmount = -3f;
-    [SerializeField] private float highInsanitySpikeAmount = 12f;
     [SerializeField] private List<InsanityManager.CatchEntry> normalFishTable = new List<InsanityManager.CatchEntry>();
     [SerializeField] private List<InsanityManager.CatchEntry> hallucinationCatchTable = new List<InsanityManager.CatchEntry>();
 
@@ -80,60 +81,121 @@ public class FishingController : MonoBehaviour
     private FishingZone activeZone;
     private BobberController activeBobber;
     private GameObject activeCatchPreview;
+    private FishingIndicatorUI indicatorUI;
+    private FishingArmIK armIK;
+    private BasicBehaviour basicBehaviour;
+    private Animator animator;
+    private int fishingAnimatorLayerIndex = -1;
+
     private float chargeProgress;
     private float biteTimer;
     private float biteWindowTimer;
+    private float nextNibbleAtRemaining;
+    private int nibblesRemaining;
+    private float nibbleVisualTimer;
+    private float castFlightTimer;
+
     private float currentTension;
-    private float reelInputBlockedUntil;
-    private bool showingFishingPrompt;
+    private float initialHookDistance = 6f;
+    private float catchProgress01;
+    private bool isFishThrashing;
+    private float fishPhaseTimer;
+    private float fishDartSeed;
+
+    private bool showingIdlePrompt;
     private bool catchInProgress;
-    private Animator animator;
+    private bool lastPreviewHitWater;
+    private float lastPreviewDistance;
+    private Vector3 lockedCastHorizontalDir = Vector3.forward;
+
     private Coroutine castCoroutine;
     private Coroutine catchCoroutine;
-    private int fishingAnimatorLayerIndex = -1;
-    private bool warnedMissingFishingLayer;
-    private bool warnedMissingCastTrigger;
+
     private LineRenderer landingPreviewLine;
     private Material landingPreviewMaterial;
+    private LineRenderer trajectoryArcLine;
+    private Material trajectoryArcMaterial;
     private Material runtimeFishingLineMaterial;
     private readonly RaycastHit[] landingPreviewHits = new RaycastHit[16];
-    private float nextLandingPreviewTime;
+    private readonly List<Vector3> arcPoints = new List<Vector3>(48);
 
     public FishingState CurrentState => currentState;
     public float ChargeProgress => chargeProgress;
     public float NormalizedTension => maxTension > 0f ? Mathf.Clamp01(currentTension / maxTension) : 0f;
+    public bool HasActiveBobber => activeBobber != null;
+    public Vector3 ActiveBobberPosition => activeBobber != null ? activeBobber.Position : transform.position + transform.forward * 4f;
+    public bool IsActivelyReeling => currentState == FishingState.Reeling && Input.GetMouseButton(0) && !catchInProgress;
+    public bool IsFishThrashing => currentState == FishingState.Reeling && isFishThrashing;
+    public bool IsNibbling => currentState == FishingState.Waiting && nibbleVisualTimer > 0f;
+    public bool IsCatchPullUp => catchInProgress;
 
     private void Awake()
     {
+        UpgradeLegacySerializedDefaults();
+
         if (hotbarManager == null) hotbarManager = FindAnyObjectByType<HotbarManager>();
         if (insanityManager == null) insanityManager = InsanityManager.Instance != null ? InsanityManager.Instance : FindAnyObjectByType<InsanityManager>();
+        basicBehaviour = GetComponent<BasicBehaviour>();
+
         animator = GetComponentInChildren<Animator>();
         if (animator != null)
         {
             fishingAnimatorLayerIndex = animator.GetLayerIndex(FishingAnimatorLayerName);
-            if (fishingAnimatorLayerIndex < 0 && animator.GetComponent<FishingArmIK>() == null)
+            armIK = animator.GetComponent<FishingArmIK>();
+            if (armIK == null)
             {
-                animator.gameObject.AddComponent<FishingArmIK>();
+                armIK = animator.gameObject.AddComponent<FishingArmIK>();
             }
         }
-        EnsureCatchHoldPoint();
 
+        EnsureCatchHoldPoint();
+        EnsureFishingLineComponent();
+        CreatePreviewRenderers();
+        EnsureWaterLayerMask();
+    }
+
+    private void UpgradeLegacySerializedDefaults()
+    {
+        // Upgrade old scene-serialized values (e.g. minCastForce=2.2, maxCastForce=5.5, catchDistance=0.65)
+        // so the reworked cast arc, boat clearance, and water-surface reel tuning work immediately on Play.
+        if (maxCastForce < 9.0f)
+        {
+            minCastForce = 5.5f;
+            maxCastForce = 14.0f;
+            chargeRate = 0.95f;
+            castUpwardArc = 0.48f;
+            castReleaseDelay = 0.14f;
+            catchDistance = 1.65f;
+            landingPreviewRadius = 0.48f;
+            landingPreviewStep = 0.06f;
+            landingPreviewMaxTime = 4.5f;
+            bobberCollisionRadius = 0.08f;
+            lineSegmentCount = 20;
+        }
+    }
+
+    private void EnsureFishingLineComponent()
+    {
         if (fishingLine == null)
         {
             fishingLine = GetComponent<LineRenderer>();
             if (fishingLine == null)
             {
                 fishingLine = gameObject.AddComponent<LineRenderer>();
-                fishingLine.startWidth = 0.015f;
-                fishingLine.endWidth = 0.015f;
             }
         }
 
+        fishingLine.startWidth = 0.014f;
+        fishingLine.endWidth = 0.012f;
+        fishingLine.shadowCastingMode = ShadowCastingMode.Off;
+        fishingLine.receiveShadows = false;
         fishingLine.positionCount = 0;
         fishingLine.enabled = false;
         EnsureFishingLineMaterial();
-        CreateLandingPreview();
+    }
 
+    private void EnsureWaterLayerMask()
+    {
         if (waterLayer.value == 0)
         {
             int waterLayerIndex = LayerMask.NameToLayer("Water");
@@ -156,25 +218,35 @@ public class FishingController : MonoBehaviour
 
         if (!CanFish())
         {
-            HideLandingPreview();
+            HidePreviews();
             HideFishingLine();
+            indicatorUI?.Hide();
             if (currentState != FishingState.Idle)
             {
                 ResetFishing();
             }
-            else if (showingFishingPrompt)
+            else if (showingIdlePrompt)
             {
                 DeadweightHUD.Instance?.HidePrompt();
                 DeadweightHUD.Instance?.HideFishingProgress();
-                showingFishingPrompt = false;
+                showingIdlePrompt = false;
             }
             return;
         }
 
-        UpdateLandingPreview();
+        if (indicatorUI == null)
+        {
+            indicatorUI = FishingIndicatorUI.GetOrCreate();
+        }
+
         if (currentState == FishingState.Idle || currentState == FishingState.Charging)
         {
+            UpdateLandingPreview();
             HideFishingLine();
+        }
+        else
+        {
+            HidePreviews();
         }
 
         switch (currentState)
@@ -185,10 +257,15 @@ public class FishingController : MonoBehaviour
             case FishingState.Charging:
                 HandleChargingState();
                 break;
+            case FishingState.Casting:
+                HandleCastingState();
+                break;
             case FishingState.Waiting:
                 HandleWaitingState();
                 break;
             case FishingState.Hooked:
+                HandleHookedState();
+                break;
             case FishingState.Reeling:
                 HandleReelingState();
                 break;
@@ -199,6 +276,10 @@ public class FishingController : MonoBehaviour
 
     private bool CanFish()
     {
+        if (PlayerWaterSwimming.IsPlayerSwimming) return false;
+        if (InsanityManager.Instance != null && InsanityManager.Instance.IsBedSequenceActive) return false;
+        if (DeadweightMenuLobby.Instance != null && DeadweightMenuLobby.Instance.IsAnyPanelOpen) return false;
+        if (GameFlowManager.Instance != null && !GameFlowManager.Instance.IsGameplayActive) return false;
         bool hasZone = activeZone != null && activeZone.IsPlayerInZone;
         bool hasRod = hotbarManager != null && hotbarManager.HasItemTypeEquipped(ItemType.FishingRod);
         return hasZone && hasRod && !hotbarManager.IsPlayerSprinting;
@@ -206,33 +287,320 @@ public class FishingController : MonoBehaviour
 
     private void HandleIdleState()
     {
-        if (!showingFishingPrompt)
+        indicatorUI?.Hide();
+        DeadweightHUD.Instance?.HideFishingProgress();
+
+        bool hasFishBox = FishBoxChest.HasFishBoxForFishing(transform);
+
+        // While aboard the boat, BoatController displays the stopped-boat prompt; only drive the dock prompt on foot.
+        bool onBoat = GetComponentInParent<BoatController>() != null;
+        if (!hasFishBox)
         {
-            DeadweightHUD.Instance?.ShowPrompt("Aim [RMB]; hold [LMB] to cast");
-            DeadweightHUD.Instance?.HideFishingProgress();
-            showingFishingPrompt = true;
+            if (!showingIdlePrompt)
+            {
+                DeadweightHUD.Instance?.ShowPrompt(onBoat
+                    ? "No Fish Box aboard! Return to pier, pick up Fish Box [E], and board boat to fish."
+                    : "Fishing requires your Fish Box! Pick up the Fish Box [E] beside the pier first.");
+                showingIdlePrompt = true;
+            }
+        }
+        else if (!onBoat && !showingIdlePrompt)
+        {
+            DeadweightHUD.Instance?.ShowPrompt("Look toward water  |  Hold [LMB] to Charge & Cast");
+            showingIdlePrompt = true;
+        }
+        else if (onBoat && showingIdlePrompt)
+        {
+            showingIdlePrompt = false;
         }
 
         if (Input.GetMouseButtonDown(0))
         {
-            chargeProgress = 0f;
+            if (!hasFishBox)
+            {
+                DeadweightHUD.Instance?.ShowNotification(
+                    "You need your Fish Box to store caught fish! Pick up the Fish Box [E] beside the pier (carry it onto your boat to fish at sea).",
+                    3.6f);
+                return;
+            }
+            chargeProgress = 0.08f;
+            lockedCastHorizontalDir = GetAimHorizontalDirection();
             currentState = FishingState.Charging;
+            DeadweightHUD.Instance?.HidePrompt();
+            showingIdlePrompt = false;
         }
     }
 
     private void HandleChargingState()
     {
+        // Cancel charge cleanly on RMB or Escape (consuming Escape so Pause doesn't trigger)
+        if (Input.GetMouseButtonDown(1) || (Input.GetKeyDown(KeyCode.Escape) && BlackwaterInputGuard.TryConsumeEscape()))
+        {
+            chargeProgress = 0f;
+            currentState = FishingState.Idle;
+            indicatorUI?.Hide();
+            return;
+        }
+
+        lockedCastHorizontalDir = GetAimHorizontalDirection();
+        SmoothFaceDirection(lockedCastHorizontalDir);
+
         if (Input.GetMouseButton(0))
         {
             chargeProgress = Mathf.Clamp01(chargeProgress + chargeRate * Time.deltaTime);
-            DeadweightHUD.Instance?.SetFishingProgress(chargeProgress);
-            DeadweightHUD.Instance?.ShowPrompt("Charging Cast... Release [LMB]");
-            showingFishingPrompt = true;
+            DeadweightHUD.Instance?.HidePrompt();
+            DeadweightHUD.Instance?.HideFishingProgress();
+            indicatorUI?.ShowCharging(chargeProgress, lastPreviewDistance, lastPreviewHitWater);
         }
 
         if (Input.GetMouseButtonUp(0))
         {
             BeginCast();
+        }
+    }
+
+    private void HandleCastingState()
+    {
+        SmoothFaceDirection(lockedCastHorizontalDir);
+
+        if (activeBobber != null)
+        {
+            castFlightTimer += Time.deltaTime;
+            if (castFlightTimer > maxCastFlightTime)
+            {
+                DeadweightHUD.Instance?.ShowNotification("Cast missed the water — try aiming out over the sea.", 2.0f);
+                ResetFishing();
+            }
+        }
+    }
+
+    private void HandleWaitingState()
+    {
+        if (activeBobber == null)
+        {
+            ResetFishing();
+            return;
+        }
+
+        FaceBobber();
+
+        // Allow cleanly retrieving line anytime while waiting (consuming Escape so Pause doesn't trigger)
+        if (Input.GetMouseButtonDown(1) || (Input.GetKeyDown(KeyCode.Escape) && BlackwaterInputGuard.TryConsumeEscape()))
+        {
+            DeadweightHUD.Instance?.ShowNotification("Reeled line back in.", 1.2f);
+            ResetFishing();
+            return;
+        }
+
+        if (nibbleVisualTimer > 0f)
+        {
+            nibbleVisualTimer = Mathf.Max(0f, nibbleVisualTimer - Time.deltaTime);
+        }
+
+        if (biteTimer > 0f)
+        {
+            biteTimer -= Time.deltaTime;
+
+            // Fire 1-2 realistic pre-bite teaser nibbles so the bobber feels alive
+            if (nibblesRemaining > 0 && biteTimer <= nextNibbleAtRemaining && biteTimer > 0.7f)
+            {
+                nibblesRemaining--;
+                nibbleVisualTimer = 0.65f;
+                activeBobber.TriggerNibble();
+                nextNibbleAtRemaining = biteTimer * 0.45f;
+            }
+
+            indicatorUI?.ShowWaiting(nibbleVisualTimer > 0f);
+
+            if (biteTimer <= 0f)
+            {
+                // TRUE BITE!
+                activeBobber.SetBiting(true);
+                biteWindowTimer = biteWindowDuration;
+                currentState = FishingState.Hooked;
+                DeadweightHUD.Instance?.HidePrompt();
+                indicatorUI?.ShowBiteAlert(1f);
+            }
+        }
+    }
+
+    private void HandleHookedState()
+    {
+        if (activeBobber == null)
+        {
+            ResetFishing();
+            return;
+        }
+
+        FaceBobber();
+
+        biteWindowTimer -= Time.deltaTime;
+        float remaining01 = biteWindowDuration > 0f ? Mathf.Clamp01(biteWindowTimer / biteWindowDuration) : 0f;
+        indicatorUI?.ShowBiteAlert(remaining01);
+
+        if (Input.GetMouseButtonDown(0) || Input.GetMouseButton(0))
+        {
+            // HOOK SET! Begin the fish fight along the water surface
+            currentState = FishingState.Reeling;
+            currentTension = 14f;
+            isFishThrashing = false;
+            fishPhaseTimer = Random.Range(1.4f, 2.2f);
+            fishDartSeed = Random.Range(0f, 100f);
+            activeBobber.SetReelingMode(true);
+
+            Vector3 tipXZ = GetHorizontalRefPoint();
+            Vector3 bobXZ = new Vector3(activeBobber.Position.x, 0f, activeBobber.Position.z);
+            initialHookDistance = Mathf.Max(catchDistance + 1.5f, Vector3.Distance(tipXZ, bobXZ));
+            catchProgress01 = 0f;
+            return;
+        }
+
+        if (biteWindowTimer <= 0f)
+        {
+            DeadweightHUD.Instance?.ShowNotification("Too slow — the fish slipped off the hook!", 2.0f);
+            ResetFishing();
+        }
+    }
+
+    private void HandleReelingState()
+    {
+        if (catchInProgress) return;
+
+        Transform tip = GetRodTipTransform();
+        if (activeBobber == null || tip == null)
+        {
+            ResetFishing();
+            return;
+        }
+
+        FaceBobber();
+
+        // Cycle fish behavior between Calm (reel safely) and Thrashing (ease off to avoid snap)
+        fishPhaseTimer -= Time.deltaTime;
+        if (fishPhaseTimer <= 0f)
+        {
+            isFishThrashing = !isFishThrashing;
+            fishPhaseTimer = isFishThrashing
+                ? Random.Range(0.95f, 1.65f)
+                : Random.Range(1.60f, 2.55f);
+        }
+
+        bool holdingReel = Input.GetMouseButton(0);
+        Vector3 toBobberXZ = activeBobber.Position - transform.position;
+        toBobberXZ.y = 0f;
+        Vector3 awayDir = toBobberXZ.sqrMagnitude > 0.001f ? toBobberXZ.normalized : transform.forward;
+        Vector3 lateralAxis = Vector3.Cross(Vector3.up, awayDir).normalized;
+
+        float dartWave = Mathf.Sin((Time.time + fishDartSeed) * (isFishThrashing ? 7.5f : 3.2f));
+        Vector3 lateralPull = lateralAxis * (dartWave * fishResistanceStrength * (isFishThrashing ? 1.35f : 0.35f));
+
+        if (holdingReel)
+        {
+            float tensionRate = isFishThrashing ? thrashTensionRate : calmTensionRate;
+            currentTension += tensionRate * Time.deltaTime;
+
+            if (currentTension >= maxTension)
+            {
+                DeadweightHUD.Instance?.ShowNotification("The line snapped! Release [LMB] when the fish thrashes.", 2.6f);
+                ResetFishing();
+                return;
+            }
+
+            float activeSpeed = isFishThrashing ? thrashReelSpeed : calmReelSpeed;
+            bool reachedBoat = activeBobber.ReelToward(
+                tip.position,
+                transform.position,
+                activeSpeed,
+                catchDistance,
+                lateralPull,
+                isFishThrashing);
+
+            if (reachedBoat)
+            {
+                catchProgress01 = 1f;
+                BeginCatch();
+                return;
+            }
+        }
+        else
+        {
+            currentTension = Mathf.Max(0f, currentTension - tensionDecayRate * Time.deltaTime);
+
+            // While thrashing and player eases off, the fish pulls slightly out along the water
+            float currentDist = Vector3.Distance(
+                GetHorizontalRefPoint(),
+                new Vector3(activeBobber.Position.x, 0f, activeBobber.Position.z));
+            float maxRunDist = initialHookDistance + 3.0f;
+            float driftSpeed = isFishThrashing && currentDist < maxRunDist ? thrashDriftBackSpeed : 0.15f;
+            activeBobber.DriftAway(awayDir, driftSpeed, lateralPull * 0.65f);
+        }
+
+        float distNow = Vector3.Distance(
+            GetHorizontalRefPoint(),
+            new Vector3(activeBobber.Position.x, 0f, activeBobber.Position.z));
+        float span = Mathf.Max(0.5f, initialHookDistance - catchDistance);
+        catchProgress01 = Mathf.Clamp01(1f - (distNow - catchDistance) / span);
+
+        DeadweightHUD.Instance?.HidePrompt();
+        DeadweightHUD.Instance?.HideFishingProgress();
+        indicatorUI?.ShowReeling(catchProgress01, NormalizedTension, isFishThrashing, holdingReel);
+    }
+
+    private Vector3 GetHorizontalRefPoint()
+    {
+        Transform tip = GetRodTipTransform();
+        Vector3 p = tip != null ? tip.position : transform.position;
+        return new Vector3(p.x, 0f, p.z);
+    }
+
+    private Vector3 GetAimHorizontalDirection()
+    {
+        Camera cam = Camera.main;
+        if (cam != null)
+        {
+            Vector3 camFwd = cam.transform.forward;
+            camFwd.y = 0f;
+            if (camFwd.sqrMagnitude > 0.001f)
+            {
+                return camFwd.normalized;
+            }
+        }
+
+        Vector3 charFwd = transform.forward;
+        charFwd.y = 0f;
+        return charFwd.sqrMagnitude > 0.001f ? charFwd.normalized : Vector3.forward;
+    }
+
+    private Vector3 GetCastVelocity(float charge01, Vector3 horizDir)
+    {
+        float force = Mathf.Lerp(minCastForce, maxCastForce, charge01);
+        Vector3 dir = (horizDir.normalized + Vector3.up * castUpwardArc).normalized;
+        return dir * force;
+    }
+
+    private void SmoothFaceDirection(Vector3 horizDir)
+    {
+        horizDir.y = 0f;
+        if (horizDir.sqrMagnitude < 0.001f) return;
+
+        Vector3 normalizedDir = horizDir.normalized;
+        Quaternion targetRot = Quaternion.LookRotation(normalizedDir, Vector3.up);
+        transform.rotation = Quaternion.Slerp(transform.rotation, targetRot, turnTowardAimSpeed * Time.deltaTime);
+
+        if (basicBehaviour != null && basicBehaviour.enabled)
+        {
+            basicBehaviour.SetLastDirection(normalizedDir);
+        }
+    }
+
+    private void FaceBobber()
+    {
+        if (activeBobber == null) return;
+        Vector3 toBobber = activeBobber.Position - transform.position;
+        toBobber.y = 0f;
+        if (toBobber.sqrMagnitude > 0.25f)
+        {
+            SmoothFaceDirection(toBobber.normalized);
         }
     }
 
@@ -248,31 +616,38 @@ public class FishingController : MonoBehaviour
         return transform;
     }
 
-    private void CreateLandingPreview()
+    private void CreatePreviewRenderers()
     {
-        Shader markerShader = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Sprites/Default");
-        if (markerShader == null)
-        {
-            Debug.LogWarning("[FishingController] No supported shader was found for the landing preview.");
-            return;
-        }
+        Shader shader = Shader.Find("Sprites/Default") ?? Shader.Find("Universal Render Pipeline/Unlit");
+        if (shader == null) return;
 
-        GameObject markerObject = new GameObject("FishingLandingPreview");
-        landingPreviewLine = markerObject.AddComponent<LineRenderer>();
+        // 1. Water landing ring
+        GameObject ringObj = new GameObject("FishingLandingPreview");
+        landingPreviewLine = ringObj.AddComponent<LineRenderer>();
         landingPreviewLine.useWorldSpace = true;
         landingPreviewLine.loop = true;
         landingPreviewLine.positionCount = 32;
-        landingPreviewLine.startWidth = 0.045f;
-        landingPreviewLine.endWidth = 0.045f;
+        landingPreviewLine.startWidth = 0.055f;
+        landingPreviewLine.endWidth = 0.055f;
         landingPreviewLine.shadowCastingMode = ShadowCastingMode.Off;
         landingPreviewLine.receiveShadows = false;
         landingPreviewLine.enabled = false;
-
-        landingPreviewMaterial = new Material(markerShader);
-        landingPreviewMaterial.color = new Color(1f, 0.62f, 0.08f, 1f);
+        landingPreviewMaterial = new Material(shader) { color = Color.white };
         landingPreviewLine.sharedMaterial = landingPreviewMaterial;
-        landingPreviewLine.startColor = landingPreviewMaterial.color;
-        landingPreviewLine.endColor = landingPreviewMaterial.color;
+
+        // 2. Ballistic trajectory arc
+        GameObject arcObj = new GameObject("FishingTrajectoryArc");
+        trajectoryArcLine = arcObj.AddComponent<LineRenderer>();
+        trajectoryArcLine.useWorldSpace = true;
+        trajectoryArcLine.loop = false;
+        trajectoryArcLine.positionCount = 0;
+        trajectoryArcLine.startWidth = 0.03f;
+        trajectoryArcLine.endWidth = 0.02f;
+        trajectoryArcLine.shadowCastingMode = ShadowCastingMode.Off;
+        trajectoryArcLine.receiveShadows = false;
+        trajectoryArcLine.enabled = false;
+        trajectoryArcMaterial = new Material(shader) { color = Color.white };
+        trajectoryArcLine.sharedMaterial = trajectoryArcMaterial;
     }
 
     private void EnsureCatchHoldPoint()
@@ -293,7 +668,7 @@ public class FishingController : MonoBehaviour
         {
             catchHoldPoint = new GameObject("CatchHoldPoint").transform;
             catchHoldPoint.SetParent(hand, false);
-            catchHoldPoint.localPosition = new Vector3(0f, 0.08f, 0.12f);
+            catchHoldPoint.localPosition = new Vector3(0f, 0.08f, 0.14f);
         }
     }
 
@@ -308,19 +683,12 @@ public class FishingController : MonoBehaviour
         }
 
         Shader shader = Shader.Find("Sprites/Default");
-        if (shader == null)
-        {
-            Debug.LogError("[FishingController] Could not find Sprites/Default for the fishing line.", this);
-            return;
-        }
+        if (shader == null) return;
 
         if (runtimeFishingLineMaterial == null || runtimeFishingLineMaterial.shader != shader)
         {
             if (runtimeFishingLineMaterial != null) Destroy(runtimeFishingLineMaterial);
-            runtimeFishingLineMaterial = new Material(shader)
-            {
-                name = "Fishing Line Runtime"
-            };
+            runtimeFishingLineMaterial = new Material(shader) { name = "Fishing Line Runtime" };
         }
 
         fishingLine.sharedMaterial = runtimeFishingLineMaterial;
@@ -328,46 +696,90 @@ public class FishingController : MonoBehaviour
 
     private void UpdateLandingPreview()
     {
-        if (landingPreviewLine == null) return;
-        if (currentState != FishingState.Idle && currentState != FishingState.Charging)
-        {
-            HideLandingPreview();
-            return;
-        }
-
-        if (Time.time < nextLandingPreviewTime) return;
-        nextLandingPreviewTime = Time.time + landingPreviewRefreshInterval;
+        if (landingPreviewLine == null || trajectoryArcLine == null) return;
 
         Transform tip = GetRodTipTransform();
-        float force = Mathf.Lerp(minCastForce, maxCastForce, chargeProgress);
-        if (tip == null || !TryFindLanding(tip.position, GetCastDirection() * force, out RaycastHit landing))
+        if (tip == null)
         {
-            HideLandingPreview();
+            HidePreviews();
             return;
         }
 
+        Vector3 aimDir = GetAimHorizontalDirection();
+        float previewCharge = currentState == FishingState.Charging ? chargeProgress : 0.30f;
+        Vector3 launchOrigin = tip.position;
+        Vector3 velocity = GetCastVelocity(previewCharge, aimDir);
+
+        if (!TryFindLanding(launchOrigin, velocity, out RaycastHit landing, out bool hitWater))
+        {
+            lastPreviewHitWater = false;
+            lastPreviewDistance = 0f;
+            HidePreviews();
+            return;
+        }
+
+        // Only draw the landing circle over water (or while actively charging a cast) so no stray ring appears on ghosts or shore objects
+        if (!hitWater && currentState != FishingState.Charging)
+        {
+            lastPreviewHitWater = false;
+            lastPreviewDistance = 0f;
+            HidePreviews();
+            return;
+        }
+
+        lastPreviewHitWater = hitWater;
+        lastPreviewDistance = Vector3.Distance(
+            new Vector3(transform.position.x, 0f, transform.position.z),
+            new Vector3(landing.point.x, 0f, landing.point.z));
+
+        Color previewColor = hitWater
+            ? new Color(0.24f, 0.88f, 0.94f, currentState == FishingState.Charging ? 0.95f : 0.55f)
+            : new Color(0.92f, 0.28f, 0.24f, 0.72f);
+
+        // Draw smooth trajectory arc during Charging (subtle when Idle)
+        if (arcPoints.Count >= 2)
+        {
+            trajectoryArcLine.positionCount = arcPoints.Count;
+            for (int i = 0; i < arcPoints.Count; i++)
+            {
+                trajectoryArcLine.SetPosition(i, arcPoints[i]);
+            }
+            trajectoryArcLine.startColor = new Color(previewColor.r, previewColor.g, previewColor.b, previewColor.a * 0.25f);
+            trajectoryArcLine.endColor = previewColor;
+            trajectoryArcLine.enabled = currentState == FishingState.Charging;
+        }
+
+        // Animated pulsing landing ring on water/surface
+        float pulseRadius = landingPreviewRadius * (1f + Mathf.Sin(Time.time * 5.5f) * 0.08f);
         Vector3 normal = landing.normal.sqrMagnitude > 0.001f ? landing.normal.normalized : Vector3.up;
         Vector3 reference = Mathf.Abs(Vector3.Dot(normal, Vector3.up)) < 0.95f ? Vector3.up : Vector3.forward;
         Vector3 tangent = Vector3.Cross(reference, normal).normalized;
         Vector3 bitangent = Vector3.Cross(normal, tangent).normalized;
         Vector3 center = landing.point + normal * landingPreviewLift;
 
-        for (int i = 0; i < landingPreviewLine.positionCount; i++)
+        int ringCount = landingPreviewLine.positionCount;
+        for (int i = 0; i < ringCount; i++)
         {
-            float angle = i * Mathf.PI * 2f / landingPreviewLine.positionCount;
-            Vector3 offset = (tangent * Mathf.Cos(angle) + bitangent * Mathf.Sin(angle)) * landingPreviewRadius;
+            float angle = i * Mathf.PI * 2f / ringCount;
+            Vector3 offset = (tangent * Mathf.Cos(angle) + bitangent * Mathf.Sin(angle)) * pulseRadius;
             landingPreviewLine.SetPosition(i, center + offset);
         }
 
+        landingPreviewLine.startColor = previewColor;
+        landingPreviewLine.endColor = previewColor;
         landingPreviewLine.enabled = true;
     }
 
-    private bool TryFindLanding(Vector3 origin, Vector3 velocity, out RaycastHit landing)
+    private bool TryFindLanding(Vector3 origin, Vector3 velocity, out RaycastHit landing, out bool hitWater)
     {
+        arcPoints.Clear();
+        arcPoints.Add(origin);
+
         Vector3 previousPoint = origin;
-        float stepSize = Mathf.Max(0.01f, landingPreviewStep);
+        float stepSize = Mathf.Max(0.02f, landingPreviewStep);
         int stepCount = Mathf.CeilToInt(Mathf.Max(stepSize, landingPreviewMaxTime) / stepSize);
-        float castRadius = Mathf.Max(0f, bobberCollisionRadius);
+        float castRadius = Mathf.Max(0.02f, bobberCollisionRadius);
+        BoatController currentBoat = GetComponentInParent<BoatController>();
 
         for (int i = 1; i <= stepCount; i++)
         {
@@ -375,6 +787,7 @@ public class FishingController : MonoBehaviour
             Vector3 point = origin + velocity * time + 0.5f * Physics.gravity * time * time;
             Vector3 segment = point - previousPoint;
             float segmentLength = segment.magnitude;
+
             if (segmentLength > 0.0001f)
             {
                 Vector3 direction = segment / segmentLength;
@@ -392,6 +805,8 @@ public class FishingController : MonoBehaviour
                 for (int hitIndex = 0; hitIndex < hitCount; hitIndex++)
                 {
                     RaycastHit candidate = landingPreviewHits[hitIndex];
+                    if (candidate.collider == null) continue;
+                    if (time < 0.22f && currentBoat != null && candidate.collider.transform.IsChildOf(currentBoat.transform)) continue;
                     if (!IsLandingSurface(candidate.collider) || candidate.distance >= nearestDistance) continue;
 
                     nearestDistance = candidate.distance;
@@ -401,15 +816,19 @@ public class FishingController : MonoBehaviour
                 if (nearestIndex >= 0)
                 {
                     landing = landingPreviewHits[nearestIndex];
+                    arcPoints.Add(landing.point);
+                    hitWater = IsWaterCollider(landing.collider);
                     return true;
                 }
             }
 
+            arcPoints.Add(point);
             previousPoint = point;
             if (point.y < origin.y - 20f) break;
         }
 
         landing = default;
+        hitWater = false;
         return false;
     }
 
@@ -417,37 +836,33 @@ public class FishingController : MonoBehaviour
     {
         if (candidate == null || candidate.CompareTag("Player") ||
             candidate.transform.IsChildOf(transform) ||
-            candidate.GetComponentInParent<FishingZone>() != null)
+            candidate.GetComponentInParent<FishingZone>() != null ||
+            candidate.GetComponentInParent<ShadowEnemy>() != null ||
+            candidate.GetComponentInParent<BossEnemy>() != null ||
+            candidate.GetComponentInParent<IDamageable>() != null ||
+            candidate.GetComponentInParent<HarborNPC>() != null)
         {
             return false;
         }
 
-        if (!candidate.isTrigger) return true;
-
-        int waterLayerIndex = LayerMask.NameToLayer("Water");
-        bool isWaterLayer = waterLayer.value == ~0
-            ? waterLayerIndex >= 0 && candidate.gameObject.layer == waterLayerIndex
-            : (waterLayer.value & (1 << candidate.gameObject.layer)) != 0;
-        return isWaterLayer;
+        if (IsWaterCollider(candidate)) return true;
+        return !candidate.isTrigger;
     }
 
-    private Vector3 GetCastDirection()
+    private bool IsWaterCollider(Collider candidate)
     {
-        Vector3 characterForward = transform.forward;
-        characterForward.y = 0f;
-        if (characterForward.sqrMagnitude < 0.0001f)
-        {
-            characterForward = transform.root.forward;
-            characterForward.y = 0f;
-        }
-
-        if (characterForward.sqrMagnitude < 0.0001f) characterForward = Vector3.forward;
-        return (characterForward.normalized + Vector3.up * castUpwardArc).normalized;
+        if (candidate == null) return false;
+        int waterLayerIndex = LayerMask.NameToLayer("Water");
+        if (waterLayerIndex >= 0 && candidate.gameObject.layer == waterLayerIndex) return true;
+        if (waterLayer.value != 0 && waterLayer.value != ~0 && (waterLayer.value & (1 << candidate.gameObject.layer)) != 0) return true;
+        return candidate.gameObject.name.IndexOf("Water", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
+               candidate.gameObject.name.IndexOf("Sea", System.StringComparison.OrdinalIgnoreCase) >= 0;
     }
 
-    private void HideLandingPreview()
+    private void HidePreviews()
     {
         if (landingPreviewLine != null) landingPreviewLine.enabled = false;
+        if (trajectoryArcLine != null) trajectoryArcLine.enabled = false;
     }
 
     private void HideFishingLine()
@@ -459,137 +874,89 @@ public class FishingController : MonoBehaviour
     {
         if (animator == null || animator.runtimeAnimatorController == null || !animator.isInitialized) return;
 
-        bool hasRod = hotbarManager != null &&
-            hotbarManager.HasItemTypeEquipped(ItemType.FishingRod) &&
-            !hotbarManager.IsPlayerSprinting;
-        if (HasAnimatorParameter("IsFishing", AnimatorControllerParameterType.Bool))
-        {
-            animator.SetBool("IsFishing", hasRod);
-        }
-
         if (fishingAnimatorLayerIndex < 0)
         {
             fishingAnimatorLayerIndex = animator.GetLayerIndex(FishingAnimatorLayerName);
         }
 
-        if (fishingAnimatorLayerIndex < 0)
+        // Let FishingArmIK (running cleanly on Base Layer with iKPass = true) drive the two-handed
+        // rod hold, overhead cast windup, forward whip, and reeling crank without UpperBody fighting it.
+        if (HasAnimatorParameter("IsFishing", AnimatorControllerParameterType.Bool))
         {
-            if (!warnedMissingFishingLayer)
-            {
-                Debug.LogWarning(
-                    "[FishingController] UpperBody animation layer is missing. Run Tools > Deadweight > 2. Setup Milestone Systems in Current Scene.",
-                    this);
-                warnedMissingFishingLayer = true;
-            }
-            return;
+            animator.SetBool("IsFishing", false);
         }
 
-        float targetLayerWeight = hasRod ? 1f : 0f;
-        float currentLayerWeight = animator.GetLayerWeight(fishingAnimatorLayerIndex);
-        float nextLayerWeight = Mathf.MoveTowards(currentLayerWeight, targetLayerWeight, 8f * Time.deltaTime);
-        animator.SetLayerWeight(fishingAnimatorLayerIndex, nextLayerWeight);
-
-        if (!hasRod && HasAnimatorParameter("CastTrigger", AnimatorControllerParameterType.Trigger))
+        if (fishingAnimatorLayerIndex >= 0)
         {
-            animator.ResetTrigger("CastTrigger");
+            float targetLayerWeight = 0f;
+            float currentLayerWeight = animator.GetLayerWeight(fishingAnimatorLayerIndex);
+            if (Mathf.Abs(currentLayerWeight - targetLayerWeight) > 0.001f)
+            {
+                animator.SetLayerWeight(fishingAnimatorLayerIndex, Mathf.MoveTowards(currentLayerWeight, targetLayerWeight, 10f * Time.deltaTime));
+            }
         }
     }
 
     private bool HasAnimatorParameter(string parameterName, AnimatorControllerParameterType parameterType)
     {
         if (animator == null) return false;
-
         foreach (AnimatorControllerParameter parameter in animator.parameters)
         {
             if (parameter.name == parameterName && parameter.type == parameterType) return true;
         }
-
         return false;
-    }
-
-    private BobberController CreateRuntimeBobber(Vector3 position)
-    {
-        GameObject bobberObj = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-        bobberObj.name = "RuntimeBobber";
-        bobberObj.transform.position = position;
-        bobberObj.transform.localScale = Vector3.one * bobberScaleMultiplier;
-
-        Renderer rend = bobberObj.GetComponent<Renderer>();
-        if (rend != null)
-        {
-            rend.material.color = new Color(0.95f, 0.25f, 0.2f, 1f);
-        }
-
-        Rigidbody rb = bobberObj.GetComponent<Rigidbody>();
-        if (rb == null) rb = bobberObj.AddComponent<Rigidbody>();
-        rb.mass = 0.2f;
-
-        return bobberObj.AddComponent<BobberController>();
     }
 
     private void BeginCast()
     {
-        HideLandingPreview();
+        HidePreviews();
         HideFishingLine();
+        indicatorUI?.Hide();
         currentState = FishingState.Casting;
         catchInProgress = false;
-        if (HasAnimatorParameter("CastTrigger", AnimatorControllerParameterType.Trigger))
-        {
-            animator.SetTrigger("CastTrigger");
-        }
-        else if (!warnedMissingCastTrigger)
-        {
-            Debug.LogWarning("[FishingController] Animator is missing the CastTrigger parameter.", this);
-            warnedMissingCastTrigger = true;
-        }
+        castFlightTimer = 0f;
 
+        if (castCoroutine != null) StopCoroutine(castCoroutine);
         castCoroutine = StartCoroutine(CastSequence());
     }
 
     private IEnumerator CastSequence()
     {
-        yield return new WaitForSeconds(Mathf.Max(0f, castReleaseDelay));
-
-        float force = Mathf.Lerp(minCastForce, maxCastForce, chargeProgress);
-        LaunchBobber(force);
+        // Release the bobber right at the snappy forward whip peak of FishingArmIK
+        yield return new WaitForSeconds(Mathf.Max(0.02f, castReleaseDelay));
+        LaunchBobber(chargeProgress);
         castCoroutine = null;
     }
 
-    private void LaunchBobber(float force)
+    private void LaunchBobber(float charge01)
     {
         Transform spawnTip = GetRodTipTransform();
-        Vector3 spawnPosition = spawnTip != null ? spawnTip.position : transform.position;
+        Vector3 spawnPosition = spawnTip != null ? spawnTip.position : transform.position + Vector3.up * 1.5f;
+
         activeBobber = bobberPrefab != null
             ? Instantiate(bobberPrefab, spawnPosition, Quaternion.identity)
-            : CreateRuntimeBobber(spawnPosition);
-
-        if (bobberPrefab != null && activeBobber.transform.localScale == Vector3.one)
-        {
-            activeBobber.transform.localScale = Vector3.one * bobberScaleMultiplier;
-        }
+            : BobberController.CreateStyledRuntimeBobber(spawnPosition, 1.0f);
 
         activeBobber.OnHitWater += HandleBobberHitWater;
+        activeBobber.OnHitInvalidSurface += HandleBobberHitInvalidSurface;
 
+        // Ignore collisions with player colliders
         Collider[] bobberColliders = activeBobber.GetComponentsInChildren<Collider>();
         Collider[] playerColliders = GetComponentsInChildren<Collider>();
-        foreach (Collider bobberCollider in bobberColliders)
+        foreach (Collider bc in bobberColliders)
         {
-            if (bobberCollider == null) continue;
-            foreach (Collider playerCollider in playerColliders)
+            if (bc == null) continue;
+            foreach (Collider pc in playerColliders)
             {
-                if (playerCollider != null && playerCollider != bobberCollider)
-                {
-                    Physics.IgnoreCollision(bobberCollider, playerCollider, true);
-                }
+                if (pc != null && pc != bc) Physics.IgnoreCollision(bc, pc, true);
             }
         }
 
-        activeBobber.Launch(GetCastDirection() * force, waterLayer);
-        reelInputBlockedUntil = Time.time + Mathf.Max(0f, postCastCooldown);
+        Vector3 launchVel = GetCastVelocity(charge01, lockedCastHorizontalDir);
+        activeBobber.Launch(launchVel, waterLayer);
 
         DeadweightHUD.Instance?.HideFishingProgress();
-        DeadweightHUD.Instance?.ShowPrompt("Casting...");
-        showingFishingPrompt = true;
+        DeadweightHUD.Instance?.HidePrompt();
 
         if (fishingLine != null)
         {
@@ -599,101 +966,32 @@ public class FishingController : MonoBehaviour
         }
     }
 
-
     private void HandleBobberHitWater(Vector3 hitPosition)
     {
         if (currentState != FishingState.Casting) return;
 
         currentState = FishingState.Waiting;
-        biteTimer = Random.Range(minBiteTime, maxBiteTime);
-        biteWindowTimer = biteWindowDuration;
-        DeadweightHUD.Instance?.ShowPrompt("Waiting for a bite...");
-        showingFishingPrompt = true;
+
+        // Respect FishingZone.maxBiteDelay (so Lobby perks & rod upgrades speed up bites)
+        float maxDelay = activeZone != null && activeZone.maxBiteDelay > 0.5f
+            ? Mathf.Min(maxBiteTime, activeZone.maxBiteDelay)
+            : maxBiteTime;
+        float minDelay = Mathf.Min(minBiteTime, maxDelay * 0.65f);
+
+        biteTimer = Random.Range(minDelay, maxDelay);
+        nibblesRemaining = biteTimer > 2.6f ? Random.Range(1, 3) : 1;
+        nextNibbleAtRemaining = biteTimer * Random.Range(0.48f, 0.70f);
+        nibbleVisualTimer = 0f;
+
+        indicatorUI?.ShowWaiting(false);
     }
 
-    private void HandleWaitingState()
+    private void HandleBobberHitInvalidSurface(Vector3 hitPosition)
     {
-        if (activeBobber == null)
-        {
-            ResetFishing();
-            return;
-        }
+        if (currentState != FishingState.Casting) return;
 
-        if (biteTimer > 0f)
-        {
-            biteTimer -= Time.deltaTime;
-            if (biteTimer <= 0f)
-            {
-                activeBobber.SetBiting(true);
-                currentState = FishingState.Hooked;
-                DeadweightHUD.Instance?.ShowPrompt("BITE! HOLD [LMB] now to reel (3-second bite window).");
-                showingFishingPrompt = true;
-            }
-        }
-    }
-
-    private void HandleReelingState()
-    {
-        if (Time.time < reelInputBlockedUntil || catchInProgress) return;
-
-        Transform tip = GetRodTipTransform();
-        if (activeBobber == null || tip == null)
-        {
-            ResetFishing();
-            return;
-        }
-
-        if (currentState == FishingState.Hooked)
-        {
-            biteWindowTimer -= Time.deltaTime;
-            if (Input.GetMouseButton(0))
-            {
-                currentState = FishingState.Reeling;
-                DeadweightHUD.Instance?.ShowPrompt("HOLD [LMB] to reel | RELEASE to ease tension | Catch is automatic at the rod tip");
-                showingFishingPrompt = true;
-            }
-            else if (biteWindowTimer <= 0f)
-            {
-                // Missed the bite window
-                DeadweightHUD.Instance?.ShowNotification("The fish got away...", 2f);
-                ResetFishing();
-                return;
-            }
-        }
-
-        if (currentState == FishingState.Reeling)
-        {
-            bool highTension = NormalizedTension >= 0.7f;
-            DeadweightHUD.Instance?.ShowPrompt(highTension
-                ? "HIGH TENSION! Release [LMB] to ease it. Catch is automatic at the rod tip."
-                : "HOLD [LMB] to reel | RELEASE to ease tension | Catch is automatic at the rod tip");
-
-            if (Input.GetMouseButton(0))
-            {
-                currentTension += tensionIncreaseRate * Time.deltaTime;
-                if (currentTension >= maxTension)
-                {
-                    // Line snapped
-                    DeadweightHUD.Instance?.ShowNotification("The line snapped!", 2.5f);
-                    ResetFishing();
-                    return;
-                }
-
-                Vector3 lateralPull = transform.right * (Mathf.Sin(Time.time * 5f) * fishResistanceStrength);
-                bool reachedTip = activeBobber.ReelToward(tip.position, reelSpeed, catchDistance, lateralPull);
-                if (reachedTip)
-                {
-                    BeginCatch();
-                    return;
-                }
-            }
-            else
-            {
-                currentTension = Mathf.Max(0f, currentTension - tensionDecayRate * Time.deltaTime);
-            }
-
-            DeadweightHUD.Instance?.SetFishingProgress(NormalizedTension);
-        }
+        DeadweightHUD.Instance?.ShowNotification("Cast into open water!", 1.8f);
+        ResetFishing();
     }
 
     private void BeginCatch()
@@ -701,6 +999,7 @@ public class FishingController : MonoBehaviour
         if (catchInProgress) return;
         EnsureCatchHoldPoint();
         HideFishingLine();
+        indicatorUI?.Hide();
         catchInProgress = true;
         catchCoroutine = StartCoroutine(CompleteCatchAfterPullUp());
     }
@@ -746,9 +1045,7 @@ public class FishingController : MonoBehaviour
         RegisterCatch(catchPosition, entry, weight, isHighInsanity);
     }
 
-    private GameObject CreateFallbackCatchPreview(
-        InsanityManager.CatchEntry entry,
-        float displayScale)
+    private GameObject CreateFallbackCatchPreview(InsanityManager.CatchEntry entry, float displayScale)
     {
         Transform parent = catchHoldPoint != null ? catchHoldPoint : transform;
         GameObject preview = entry.previewPrefab != null
@@ -768,9 +1065,7 @@ public class FishingController : MonoBehaviour
             if (preview.transform.parent != parent) preview.transform.SetParent(parent, true);
         }
 
-        Vector3 originalScale = entry.previewPrefab != null
-            ? entry.previewPrefab.transform.localScale
-            : Vector3.one;
+        Vector3 originalScale = entry.previewPrefab != null ? entry.previewPrefab.transform.localScale : Vector3.one;
         preview.transform.localScale = originalScale * displayScale;
         if (entry.previewPrefab == null)
         {
@@ -784,16 +1079,17 @@ public class FishingController : MonoBehaviour
         return preview;
     }
 
-    private void RegisterCatch(
-        Vector3 catchPosition,
-        InsanityManager.CatchEntry entry,
-        float weight,
-        bool isHighInsanity)
+    private void RegisterCatch(Vector3 catchPosition, InsanityManager.CatchEntry entry, float weight, bool isHighInsanity)
     {
         if (insanityManager != null)
         {
+            if (insanityManager.IsBossCatchReady)
+            {
+                insanityManager.SpawnBossFromCatch(catchPosition, transform);
+                ResetFishing();
+                return;
+            }
             insanityManager.RegisterCatch(catchPosition, entry, weight, transform, false);
-            insanityManager.AddInsanity(isHighInsanity ? highInsanitySpikeAmount : lowInsanityStabilizeAmount);
         }
         else
         {
@@ -810,8 +1106,8 @@ public class FishingController : MonoBehaviour
             DeadweightInventory.Instance?.AddCatch(
                 entry.displayName, entry.flavorText, weight, isHighInsanity, fishData.caughtOnDay, fishData);
             hotbarManager?.AddItem(fishData);
+            DeadweightHUD.Instance?.ShowNotification($"Caught: {entry.displayName} ({weight:F1} kg)!", 2.6f);
         }
-        DeadweightHUD.Instance?.ShowNotification($"Caught: {entry.displayName} ({weight:F1} kg)", 2.5f);
 
         ResetFishing();
     }
@@ -836,7 +1132,12 @@ public class FishingController : MonoBehaviour
 
         Vector3 start = tip.position;
         Vector3 end = activeBobber.Position;
-        float sag = activeBobber.IsInWater && currentState != FishingState.Reeling ? waterSlackSag : 0.05f;
+        float tension = NormalizedTension;
+
+        bool taut = currentState == FishingState.Reeling || currentState == FishingState.Hooked;
+        float sag = taut
+            ? Mathf.Lerp(0.10f, 0.01f, tension)
+            : (activeBobber.IsInWater ? waterSlackSag : 0.08f);
 
         for (int i = 0; i < lineSegmentCount; i++)
         {
@@ -845,6 +1146,26 @@ public class FishingController : MonoBehaviour
             point.y -= Mathf.Sin(t * Mathf.PI) * sag;
             fishingLine.SetPosition(i, point);
         }
+
+        // Dynamic tension color: subtle silver-white -> warm gold -> warning crimson
+        Color lineCol;
+        if (currentState == FishingState.Reeling)
+        {
+            lineCol = tension < 0.55f
+                ? Color.Lerp(new Color(0.86f, 0.92f, 0.96f, 0.9f), new Color(1f, 0.78f, 0.24f, 0.95f), tension / 0.55f)
+                : Color.Lerp(new Color(1f, 0.78f, 0.24f, 0.95f), new Color(1f, 0.22f, 0.18f, 1f), (tension - 0.55f) / 0.45f);
+        }
+        else if (currentState == FishingState.Hooked)
+        {
+            lineCol = new Color(1f, 0.85f, 0.35f, 0.95f);
+        }
+        else
+        {
+            lineCol = new Color(0.82f, 0.88f, 0.92f, 0.75f);
+        }
+
+        fishingLine.startColor = lineCol;
+        fishingLine.endColor = lineCol;
     }
 
     private void ResetFishing()
@@ -869,85 +1190,45 @@ public class FishingController : MonoBehaviour
         if (activeBobber != null)
         {
             activeBobber.OnHitWater -= HandleBobberHitWater;
+            activeBobber.OnHitInvalidSurface -= HandleBobberHitInvalidSurface;
             Destroy(activeBobber.gameObject);
             activeBobber = null;
         }
 
-        if (fishingLine == null)
-        {
-            fishingLine = GetComponent<LineRenderer>();
-            if (fishingLine == null)
-            {
-                fishingLine = gameObject.AddComponent<LineRenderer>();
-                fishingLine.startWidth = 0.015f;
-                fishingLine.endWidth = 0.015f;
-            }
-        }
-
-        EnsureFishingLineMaterial();
-        fishingLine.positionCount = 0;
+        EnsureFishingLineComponent();
         HideFishingLine();
-
-        if (waterLayer.value == 0)
-        {
-            int waterLayerIndex = LayerMask.NameToLayer("Water");
-            waterLayer = waterLayerIndex >= 0 ? (1 << waterLayerIndex) : ~0;
-        }
+        HidePreviews();
+        EnsureWaterLayerMask();
 
         chargeProgress = 0f;
         currentTension = 0f;
+        catchProgress01 = 0f;
+        isFishThrashing = false;
+        nibbleVisualTimer = 0f;
+        castFlightTimer = 0f;
         currentState = FishingState.Idle;
-        if (HasAnimatorParameter("CastTrigger", AnimatorControllerParameterType.Trigger))
-        {
-            animator.ResetTrigger("CastTrigger");
-        }
+
+        indicatorUI?.Hide();
         DeadweightHUD.Instance?.HideFishingProgress();
-        if (showingFishingPrompt)
+        if (showingIdlePrompt)
         {
             DeadweightHUD.Instance?.HidePrompt();
-            showingFishingPrompt = false;
+            showingIdlePrompt = false;
         }
     }
 
     private void OnDisable()
     {
-        if (castCoroutine != null)
-        {
-            StopCoroutine(castCoroutine);
-            castCoroutine = null;
-        }
-        if (catchCoroutine != null)
-        {
-            StopCoroutine(catchCoroutine);
-            catchCoroutine = null;
-        }
-        catchInProgress = false;
-        if (activeCatchPreview != null)
-        {
-            Destroy(activeCatchPreview);
-            activeCatchPreview = null;
-        }
-
-        HideLandingPreview();
-        HideFishingLine();
-        if (HasAnimatorParameter("IsFishing", AnimatorControllerParameterType.Bool))
-        {
-            animator.SetBool("IsFishing", false);
-        }
-        if (HasAnimatorParameter("CastTrigger", AnimatorControllerParameterType.Trigger))
-        {
-            animator.ResetTrigger("CastTrigger");
-        }
-        if (animator != null && fishingAnimatorLayerIndex >= 0 && animator.isInitialized)
-        {
-            animator.SetLayerWeight(fishingAnimatorLayerIndex, 0f);
-        }
+        ResetFishing();
+        HidePreviews();
     }
 
     private void OnDestroy()
     {
         if (landingPreviewLine != null) Destroy(landingPreviewLine.gameObject);
         if (landingPreviewMaterial != null) Destroy(landingPreviewMaterial);
+        if (trajectoryArcLine != null) Destroy(trajectoryArcLine.gameObject);
+        if (trajectoryArcMaterial != null) Destroy(trajectoryArcMaterial);
         if (runtimeFishingLineMaterial != null) Destroy(runtimeFishingLineMaterial);
     }
 }

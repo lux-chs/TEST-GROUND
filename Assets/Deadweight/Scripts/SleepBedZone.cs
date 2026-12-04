@@ -13,30 +13,47 @@ public class SleepBedZone : MonoBehaviour
 
     void Update()
     {
-        if (!playerInRange || Time.timeScale == 0f) return;
+        if (!playerInRange || BlackwaterInputGuard.IsUiBlockingGameplay) return;
 
         InsanityManager mgr = InsanityManager.Instance;
-        if (mgr == null) return;
+        if (mgr == null || mgr.IsBedSequenceActive) return;
 
         if (mgr.IsLastDay)
         {
-            DeadweightHUD.Instance?.ShowPrompt("Final Day — Finish your catches at the dock.");
+            DeadweightHUD.Instance?.ShowPrompt("Final Day — Speak to Foreman Vance and face what waits in the deep.");
             return;
         }
 
-        if (mgr.IsQuotaMetToday)
+        switch (mgr.CurrentPhase)
         {
-            DeadweightHUD.Instance?.ShowPrompt($"Press [E] to Sleep (Advance to Day {mgr.currentDay + 1})");
-            if (Input.GetKeyDown(KeyCode.E))
-            {
-                mgr.SleepToNextDay();
-                DeadweightHUD.Instance?.HidePrompt();
-            }
-        }
-        else
-        {
-            int remaining = Mathf.Max(0, mgr.TargetCatchesToday - mgr.CatchesToday);
-            DeadweightHUD.Instance?.ShowPrompt($"Cabin Bed — Catch {remaining} more before sleeping ({mgr.CatchesToday}/{mgr.TargetCatchesToday})");
+            case InsanityManager.DailyPhase.Morning_FreeRoam:
+                DeadweightHUD.Instance?.ShowPrompt($"Cabin Bed — It's still morning. Talk to Foreman Vance by the pier to start Day {mgr.currentDay}.");
+                break;
+
+            case InsanityManager.DailyPhase.Sunset_QuestActive:
+                int remaining = Mathf.Max(0, mgr.TargetCatchesToday - mgr.CatchesToday);
+                if (remaining > 0)
+                {
+                    DeadweightHUD.Instance?.ShowPrompt($"Cabin Bed — Catch {remaining} more fish ({mgr.CatchesToday}/{mgr.TargetCatchesToday}), then report to Foreman Vance.");
+                }
+                else
+                {
+                    DeadweightHUD.Instance?.ShowPrompt("Cabin Bed — Report to Foreman Vance by the pier to turn in your job before sleeping.");
+                }
+                break;
+
+            case InsanityManager.DailyPhase.Night_TurnInRequired:
+                DeadweightHUD.Instance?.ShowPrompt("Cabin Bed — Talk to Foreman Vance by the pier to turn in today's job first.");
+                break;
+
+            case InsanityManager.DailyPhase.Night_ReadyToSleep:
+                DeadweightHUD.Instance?.ShowPrompt($"Cabin Bed  —  [E] Sleep to Day {mgr.currentDay + 1} (+20 HP)");
+                if (Input.GetKeyDown(KeyCode.E) && BlackwaterInputGuard.TryConsumeInteract())
+                {
+                    mgr.SleepToNextDay();
+                    DeadweightHUD.Instance?.HidePrompt();
+                }
+                break;
         }
     }
 
