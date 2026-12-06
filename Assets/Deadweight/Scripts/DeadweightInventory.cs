@@ -138,6 +138,7 @@ public class DeadweightInventory : MonoBehaviour
 
         OnInventoryChanged?.Invoke();
         DeadweightHUD.Instance?.UpdateBagSummary(caughtItems.Count, money);
+        DeadweightAchievementManager.GetOrCreate()?.RecordFishCatch(itemName, weightKg, resolvedRarity, isHallucination);
     }
 
     public bool SellItem(int index)
@@ -165,6 +166,7 @@ public class DeadweightInventory : MonoBehaviour
         DeadweightHUD.Instance?.UpdateBagSummary(caughtItems.Count, money);
         string richName = DeepLureFishCatalog.FormatFishRichLabel(item.itemName, item.rarity);
         DeadweightHUD.Instance?.ShowNotification($"Sold {richName} for <color=#8BE0A2>${item.sellValue}</color>!", 2.4f);
+        DeadweightAchievementManager.GetOrCreate()?.RecordMoneyEarnedFromSales(item.sellValue);
         return true;
     }
 
@@ -194,6 +196,7 @@ public class DeadweightInventory : MonoBehaviour
         OnInventoryChanged?.Invoke();
         DeadweightHUD.Instance?.UpdateBagSummary(0, money);
         DeadweightHUD.Instance?.ShowNotification($"Sold {count} catches for ${totalEarned}!", 2.5f);
+        DeadweightAchievementManager.GetOrCreate()?.RecordMoneyEarnedFromSales(totalEarned);
         return totalEarned;
     }
 
@@ -224,6 +227,7 @@ public class DeadweightInventory : MonoBehaviour
 
         money -= tier.price;
         tier.purchased = true;
+        DeadweightAchievementManager.GetOrCreate()?.RecordRodUpgraded(tierIndex);
         OnInventoryChanged?.Invoke();
         DeadweightHUD.Instance?.UpdateBagSummary(caughtItems.Count, money);
         ItemUnlockCutscene.PlayGearUpgradeUnlock(
@@ -260,6 +264,7 @@ public class DeadweightInventory : MonoBehaviour
 
         money -= tier.price;
         tier.purchased = true;
+        DeadweightAchievementManager.GetOrCreate()?.RecordGunUpgraded(tierIndex);
         OnInventoryChanged?.Invoke();
         DeadweightHUD.Instance?.UpdateBagSummary(caughtItems.Count, money);
         ItemUnlockCutscene.PlayGearUpgradeUnlock(
@@ -436,6 +441,10 @@ public class DeadweightInventory : MonoBehaviour
         }
 
         ApplyOwnedPerks(grantHeavyRaincoatHeal: perk == DeadweightMenuLobby.SupplyPerk.HeavyRaincoat);
+        if (hasReinforcedTackle && hasHollowPointShells && hasHeavyRaincoat)
+        {
+            DeadweightAchievementManager.GetOrCreate()?.RecordAllPerksOwned();
+        }
         OnInventoryChanged?.Invoke();
         DeadweightHUD.Instance?.UpdateBagSummary(caughtItems.Count, money);
         DeadweightHUD.Instance?.ShowNotification($"Barnaby: \"Pleasure doing business!\" Unlocked {perkName}.", 2.8f);

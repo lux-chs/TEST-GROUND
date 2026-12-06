@@ -47,22 +47,7 @@ public class PlayerHealth : MonoBehaviour
         if (currentHealth <= 0f)
         {
             isDead = true;
-            InsanityManager mgr = InsanityManager.Instance;
-            if (mgr != null && (mgr.IsBossActive || mgr.IsLastDay))
-            {
-                if (BlackwaterLoopManager.Instance != null)
-                {
-                    BlackwaterLoopManager.Instance.TriggerEnding3_OneOfTheDeep();
-                }
-                else
-                {
-                    GameFlowManager.Instance?.TriggerConsumedByTheDeepEnding("ENDING 3: CONSUMED BY THE DEEP", null);
-                }
-            }
-            else
-            {
-                GameFlowManager.Instance?.TriggerGameOver("Consumed by the shoreline shadows.");
-            }
+            TriggerDeathOutcome("Consumed by the shoreline shadows.");
         }
     }
 
@@ -80,7 +65,27 @@ public class PlayerHealth : MonoBehaviour
         isDead = true;
         DeadweightHUD.Instance?.UpdateHealth(0f, maxHealth);
         DeadweightHUD.Instance?.TriggerDamageFlash();
-        GameFlowManager.Instance?.TriggerGameOver(string.IsNullOrEmpty(reason) ? "Drowned in the deep black water." : reason);
+        TriggerDeathOutcome(string.IsNullOrEmpty(reason) ? "Drowned in the deep black water." : reason);
+    }
+
+    private void TriggerDeathOutcome(string normalDeathReason)
+    {
+        InsanityManager mgr = InsanityManager.Instance;
+        // Ending 3 Condition: Dying during the Day 5 Boss fight triggers "Consumed by the Deep"
+        if (mgr != null && mgr.IsLastDay && mgr.IsBossActive)
+        {
+            if (BlackwaterLoopManager.Instance != null)
+            {
+                BlackwaterLoopManager.Instance.TriggerEnding3_OneOfTheDeep();
+            }
+            else
+            {
+                GameFlowManager.Instance?.TriggerConsumedByTheDeepEnding("ENDING 3: CONSUMED BY THE DEEP", null);
+            }
+            return;
+        }
+
+        GameFlowManager.Instance?.TriggerGameOver(normalDeathReason);
     }
 
     public void KillByLeviathan(float leviathanWeightKg)

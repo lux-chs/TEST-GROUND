@@ -499,6 +499,13 @@ public class FishBoxChest : MonoBehaviour
         HotbarManager hotbar = FindAnyObjectByType<HotbarManager>();
         hotbar?.SetCoolerCarriedInHotbar(true);
 
+        // If the player boarded the boat while the pickup animation was finishing, immediately stow on deck!
+        if (BoatController.ActiveBoat != null && BoatController.ActiveBoat.IsPlayerAboard)
+        {
+            OnPlayerBoardBoat(BoatController.ActiveBoat);
+            return;
+        }
+
         DeadweightHUD.Instance?.ShowNotification(
             "Carrying Fish Cooler! Bring it to the pier/boat to fish, press [I] to inspect catches, or [X] / [G] to drop.",
             3.4f);

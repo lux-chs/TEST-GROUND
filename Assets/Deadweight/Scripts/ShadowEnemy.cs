@@ -1195,6 +1195,7 @@ public class ShadowEnemy : MonoBehaviour, IDamageable
         }
 
         OnDied?.Invoke(this);
+        DeadweightAchievementManager.GetOrCreate()?.RecordShadowEnemyDefeated();
         StartCoroutine(DissolveAndDestroy());
     }
 

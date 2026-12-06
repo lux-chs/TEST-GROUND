@@ -1415,18 +1415,71 @@ public class GraveEpilogueCutscene : MonoBehaviour
     {
         outwardDir = Vector3.forward;
 
+        // 1. Prefer the live FurnishedCabin_Root / PFB_Building_Full transform so moving OR rotating
+        //    the house in the Scene View always frames the true front entrance door and outward porch direction!
+        GameObject cabinObj = GameObject.Find(CabinHouseBuilder.CabinMarkerName) ?? GameObject.Find("PFB_Building_Full");
+        GameObject house = GameObject.Find("Cabin_House");
+        Transform houseTf = cabinObj != null ? cabinObj.transform : (house != null ? house.transform : null);
+
+        if (houseTf != null)
+        {
+            Vector3 fwd = houseTf.forward;
+            fwd.y = 0f;
+            if (fwd.sqrMagnitude > 0.001f)
+            {
+                outwardDir = fwd.normalized;
+            }
+
+            // Compute cabin shell center to distinguish the exterior front entrance from interior doors
+            Bounds cabinBounds = default;
+            bool hasBounds = false;
+            foreach (Renderer r in houseTf.GetComponentsInChildren<Renderer>(true))
+            {
+                if (r == null) continue;
+                if (!hasBounds) { cabinBounds = r.bounds; hasBounds = true; }
+                else cabinBounds.Encapsulate(r.bounds);
+            }
+
+            FurnishedCabinDoor[] doors = houseTf.GetComponentsInChildren<FurnishedCabinDoor>(true);
+            FurnishedCabinDoor bestFrontDoor = null;
+            float bestScore = float.NegativeInfinity;
+            Vector3 refCenter = hasBounds ? cabinBounds.center : houseTf.position;
+
+            foreach (FurnishedCabinDoor d in doors)
+            {
+                if (d == null) continue;
+                Vector3 toDoor = d.transform.position - refCenter;
+                float proj = Vector3.Dot(new Vector3(toDoor.x, 0f, toDoor.z), outwardDir);
+                bool isDouble = d.name.IndexOf("Double", System.StringComparison.OrdinalIgnoreCase) >= 0
+                    || (d.transform.parent != null && d.transform.parent.name.IndexOf("Double", System.StringComparison.OrdinalIgnoreCase) >= 0);
+                float score = proj + (isDouble ? 3.5f : 0f);
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    bestFrontDoor = d;
+                }
+            }
+
+            if (bestFrontDoor != null)
+            {
+                Vector3 p = bestFrontDoor.transform.position;
+                float doorY = hasBounds ? cabinBounds.min.y + 1.32f : p.y + 0.15f;
+                return new Vector3(p.x, doorY, p.z);
+            }
+
+            if (hasBounds)
+            {
+                float extentAlongFwd = Mathf.Abs(outwardDir.x) * cabinBounds.extents.x + Mathf.Abs(outwardDir.z) * cabinBounds.extents.z;
+                Vector3 frontFace = cabinBounds.center + outwardDir * extentAlongFwd;
+                return new Vector3(frontFace.x, cabinBounds.min.y + 1.32f, frontFace.z);
+            }
+        }
+
         GameObject porchLight = GameObject.Find("CabinLight_Porch");
         if (porchLight != null)
         {
             Vector3 p = porchLight.transform.position;
-            return new Vector3(p.x, 1.32f, p.z - 1.15f);
-        }
-
-        GameObject house = GameObject.Find("Cabin_House");
-        if (house != null)
-        {
-            Vector3 p = house.transform.position;
-            return new Vector3(p.x, p.y + 1.32f, p.z + 4.0f);
+            return p - outwardDir * 1.15f + Vector3.down * 1.65f;
         }
 
         return new Vector3(-14.0f, 1.32f, 2.8f);

@@ -600,9 +600,38 @@ public static class DeadweightSceneSetup
         castToEmpty.hasExitTime = false;
         castToEmpty.duration = 0.15f;
 
+        // Preserve RifleAim ADS state & transitions on UpperBody so AimBehaviourBasic ADS animation never breaks
+        AnimationClip rifleAimClip = null;
+        foreach (Object obj in AssetDatabase.LoadAllAssetsAtPath("Assets/3rdPerson+Fly/Animations/Idle/RifleAimIdle.fbx"))
+        {
+            if (obj is AnimationClip clip && !clip.name.StartsWith("__preview__"))
+            {
+                rifleAimClip = clip;
+                break;
+            }
+        }
+        if (rifleAimClip != null)
+        {
+            if (!System.Array.Exists(controller.parameters, p => p.name == "Aim"))
+                controller.AddParameter("Aim", AnimatorControllerParameterType.Bool);
+            var rifleAimState = GetOrCreateState(fishingSM, "RifleAim");
+            rifleAimState.motion = rifleAimClip;
+            RemoveStateTransitions(rifleAimState);
+
+            var emptyToAim = emptyState.AddTransition(rifleAimState);
+            emptyToAim.AddCondition(UnityEditor.Animations.AnimatorConditionMode.If, 0f, "Aim");
+            emptyToAim.hasExitTime = false;
+            emptyToAim.duration = 0.12f;
+
+            var aimToEmpty = rifleAimState.AddTransition(emptyState);
+            aimToEmpty.AddCondition(UnityEditor.Animations.AnimatorConditionMode.IfNot, 0f, "Aim");
+            aimToEmpty.hasExitTime = false;
+            aimToEmpty.duration = 0.14f;
+        }
+
         EditorUtility.SetDirty(controller);
         AssetDatabase.SaveAssets();
-        Debug.Log("[Deadweight] Wired Fishing_Idle and Fishing_Cast to the UpperBody Animator layer.");
+        Debug.Log("[Deadweight] Wired Fishing_Idle, Fishing_Cast, and RifleAim to the UpperBody Animator layer.");
     }
 
     private static UnityEditor.Animations.AnimatorState GetOrCreateState(

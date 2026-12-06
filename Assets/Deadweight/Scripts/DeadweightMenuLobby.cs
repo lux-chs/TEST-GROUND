@@ -1,6 +1,9 @@
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
+#if UNITY_WEBGL && !UNITY_EDITOR
+using System.Runtime.InteropServices;
+#endif
 
 public class DeadweightMenuLobby : MonoBehaviour
 {
@@ -47,6 +50,7 @@ public class DeadweightMenuLobby : MonoBehaviour
 
     [Header("Main Menu Buttons")]
     public Button enterLobbyButton;
+    public Button menuAchievementsButton;
     public Button menuSettingsButton;
     public Button menuQuitButton;
 
@@ -92,6 +96,14 @@ public class DeadweightMenuLobby : MonoBehaviour
     private GameObject devPasswordOverlay;
     private TMP_InputField devPasswordField;
     private TextMeshProUGUI devPasswordErrorText;
+
+    // WebGL Quit overlay (browsers block window.close() on normal tabs)
+    private GameObject webQuitOverlay;
+
+#if UNITY_WEBGL && !UNITY_EDITOR
+    [DllImport("__Internal")]
+    private static extern void DeadweightWebQuit_TryQuit();
+#endif
 
     public bool IsMenuOrLobbyOpen => currentMode == ScreenMode.MainMenu
                                      || currentMode == ScreenMode.Lobby
@@ -169,6 +181,16 @@ public class DeadweightMenuLobby : MonoBehaviour
             Cursor.visible = true;
         }
 
+        if (DeadweightAchievementUI.Instance != null && DeadweightAchievementUI.Instance.IsOpen)
+        {
+            return;
+        }
+
+        if (webQuitOverlay != null && webQuitOverlay.activeSelf)
+        {
+            return;
+        }
+
         // Keyboard shortcuts for convenience alongside mouse clicking
         if (currentMode == ScreenMode.MainMenu && (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter)))
         {
@@ -224,7 +246,9 @@ public class DeadweightMenuLobby : MonoBehaviour
 
     public void WireButtons()
     {
+        EnsureMainMenuAchievementsButton();
         BindButton(enterLobbyButton, OpenLobby);
+        BindButton(menuAchievementsButton, OpenAchievementsFromMenu);
         BindButton(menuSettingsButton, () => OpenSettings(ScreenMode.SettingsFromMenu));
         BindButton(menuQuitButton, QuitGame);
 
@@ -291,9 +315,61 @@ public class DeadweightMenuLobby : MonoBehaviour
         if (mainMenuPanel != null) mainMenuPanel.SetActive(true);
         if (lobbyPanel != null) lobbyPanel.SetActive(false);
         if (settingsPanel != null) settingsPanel.SetActive(false);
+        if (webQuitOverlay != null) webQuitOverlay.SetActive(false);
+        AudioListener.pause = false;
 
+        RefreshAchievementsButtonLabel();
         SetGameplayWorldState(activeGameplay: false);
         GameFlowManager.Instance?.SetMenuOrLobbyState(inLobby: false);
+    }
+
+    private void EnsureMainMenuAchievementsButton()
+    {
+        if (mainMenuPanel == null) return;
+        if (menuAchievementsButton == null)
+        {
+            Transform existing = mainMenuPanel.transform.Find("MenuAchievementsBtn");
+            if (existing != null)
+            {
+                menuAchievementsButton = existing.GetComponent<Button>();
+            }
+            else
+            {
+                SetMenuButtonAnchorY(enterLobbyButton, 0.58f);
+                menuAchievementsButton = DeadweightUIBuilder.CreateButton(
+                    mainMenuPanel.transform, "MenuAchievementsBtn", "ACHIEVEMENTS",
+                    new Vector2(0.5f, 0.45f), new Vector2(460f, 56f), new Color(0.32f, 0.25f, 0.14f, 1f), 21);
+                SetMenuButtonAnchorY(menuSettingsButton, 0.33f);
+                SetMenuButtonAnchorY(menuQuitButton, 0.21f);
+            }
+        }
+        RefreshAchievementsButtonLabel();
+    }
+
+    private static void SetMenuButtonAnchorY(Button btn, float anchorY)
+    {
+        if (btn == null) return;
+        RectTransform rt = btn.GetComponent<RectTransform>();
+        if (rt == null) return;
+        rt.anchorMin = new Vector2(rt.anchorMin.x, anchorY);
+        rt.anchorMax = new Vector2(rt.anchorMax.x, anchorY);
+        rt.anchoredPosition = new Vector2(rt.anchoredPosition.x, 0f);
+    }
+
+    private void RefreshAchievementsButtonLabel()
+    {
+        if (menuAchievementsButton == null) return;
+        DeadweightAchievementManager mgr = DeadweightAchievementManager.GetOrCreate();
+        TextMeshProUGUI lbl = menuAchievementsButton.GetComponentInChildren<TextMeshProUGUI>();
+        if (lbl != null && mgr != null)
+        {
+            lbl.text = $"ACHIEVEMENTS ({mgr.UnlockedCount}/{mgr.TotalCount})";
+        }
+    }
+
+    private void OpenAchievementsFromMenu()
+    {
+        DeadweightAchievementUI.GetOrCreate()?.OpenFromMenuPanel(mainMenuPanel);
     }
 
     public void OpenLobby()
@@ -793,8 +869,79 @@ public class DeadweightMenuLobby : MonoBehaviour
     {
 #if UNITY_EDITOR
         UnityEditor.EditorApplication.isPlaying = false;
+#elif UNITY_WEBGL
+        TryWebGLQuit();
 #else
         Application.Quit();
 #endif
+    }
+
+    private void TryWebGLQuit()
+    {
+        Screen.fullScreen = false;
+        Cursor.lockState = CursorLockMode.None;
+        Cursor.visible = true;
+        AudioListener.pause = true;
+        Time.timeScale = 0f;
+
+#if UNITY_WEBGL && !UNITY_EDITOR
+        try
+        {
+            DeadweightWebQuit_TryQuit();
+        }
+        catch { }
+#endif
+
+        ShowWebQuitOverlay();
+    }
+
+    private void ShowWebQuitOverlay()
+    {
+        if (GameFlowManager.Instance != null && GameFlowManager.Instance.pausePanel != null)
+        {
+            GameFlowManager.Instance.pausePanel.SetActive(false);
+        }
+        if (menuCanvasRoot != null) menuCanvasRoot.SetActive(true);
+        if (mainMenuPanel != null) mainMenuPanel.SetActive(false);
+        if (lobbyPanel != null) lobbyPanel.SetActive(false);
+        if (settingsPanel != null) settingsPanel.SetActive(false);
+
+        if (webQuitOverlay == null && menuCanvasRoot != null)
+        {
+            webQuitOverlay = DeadweightUIBuilder.CreatePanel(
+                menuCanvasRoot.transform, "WebQuitOverlay", Vector2.zero, Vector2.one, new Color(0.02f, 0.03f, 0.04f, 0.98f));
+
+            DeadweightUIBuilder.CreateLabel(webQuitOverlay.transform, "QuitTitle", "THANKS FOR PLAYING",
+                new Vector2(0.5f, 0.62f), new Vector2(0.5f, 0.62f), Vector2.zero, 44, TextAlignmentOptions.Center, 900f, new Color(0.95f, 0.91f, 0.88f));
+
+            DeadweightUIBuilder.CreateLabel(webQuitOverlay.transform, "QuitSubtitle", "DEADWEIGHT",
+                new Vector2(0.5f, 0.54f), new Vector2(0.5f, 0.54f), Vector2.zero, 24, TextAlignmentOptions.Center, 700f, new Color(0.82f, 0.38f, 0.38f));
+
+            DeadweightUIBuilder.CreateLabel(webQuitOverlay.transform, "QuitHint",
+                "Your progress and achievements have been saved.\nYou can now safely close this browser tab.",
+                new Vector2(0.5f, 0.43f), new Vector2(0.5f, 0.43f), Vector2.zero, 20, TextAlignmentOptions.Center, 900f, new Color(0.76f, 0.80f, 0.85f), 80f);
+
+            Button returnBtn = DeadweightUIBuilder.CreateButton(webQuitOverlay.transform, "WebQuitReturnBtn",
+                "RETURN TO MAIN MENU", new Vector2(0.5f, 0.28f), new Vector2(360f, 58f), new Color(0.22f, 0.28f, 0.36f, 1f), 20);
+            BindButton(returnBtn, () =>
+            {
+                AudioListener.pause = false;
+                Time.timeScale = 1f;
+                if (GameFlowManager.Instance != null && GameFlowManager.Instance.CurrentState != GameFlowManager.GameState.MainMenu)
+                {
+                    GameFlowManager.Instance.RestartCurrentScene();
+                }
+                else
+                {
+                    OpenMainMenu();
+                }
+            });
+        }
+
+        if (webQuitOverlay != null)
+        {
+            webQuitOverlay.SetActive(true);
+            webQuitOverlay.transform.SetAsLastSibling();
+        }
     }
 }

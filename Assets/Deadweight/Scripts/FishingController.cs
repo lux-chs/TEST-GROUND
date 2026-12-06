@@ -228,6 +228,13 @@ public class FishingController : MonoBehaviour
         }
     }
 
+    public void ClearActiveZone(FishingZone exitingZone)
+    {
+        // Only clear activeZone if we are exiting the currently active zone (prevents pier exit from cancelling boat fishing!)
+        if (exitingZone != null && activeZone != exitingZone) return;
+        SetActiveZone(null);
+    }
+
     private void Update()
     {
         UpdateFishingAnimationLayer();
@@ -292,13 +299,17 @@ public class FishingController : MonoBehaviour
 
     private bool CanFish()
     {
+        if (BlackwaterInputGuard.IsUiBlockingGameplay) return false;
         if (PlayerWaterSwimming.IsPlayerSwimming) return false;
         if (InsanityManager.Instance != null && InsanityManager.Instance.IsBedSequenceActive) return false;
         if (DeadweightMenuLobby.Instance != null && DeadweightMenuLobby.Instance.IsAnyPanelOpen) return false;
         if (GameFlowManager.Instance != null && !GameFlowManager.Instance.IsGameplayActive) return false;
+        if (hotbarManager == null) hotbarManager = FindAnyObjectByType<HotbarManager>();
         bool hasZone = activeZone != null && activeZone.IsPlayerInZone;
         bool hasRod = hotbarManager != null && hotbarManager.HasItemTypeEquipped(ItemType.FishingRod);
-        return hasZone && hasRod && !hotbarManager.IsPlayerSprinting;
+        bool aboardBoat = BoatController.ActiveBoat != null && BoatController.ActiveBoat.IsPlayerAboard;
+        bool sprinting = !aboardBoat && hotbarManager != null && hotbarManager.IsPlayerSprinting;
+        return hasZone && hasRod && !sprinting;
     }
 
     private bool IsShiftLockedByForeman()
@@ -469,23 +480,15 @@ public class FishingController : MonoBehaviour
                 else
                 {
                     PreRollHookedFish();
-                    activeBobber.SetBossStruggleMode(hookedRarity == FishRarity.Mythic);
-                    activeBobber.SetBiting(true, hookedRarity);
+                    // Never spoil fish rarity on the bobber or HUD before the fish is actually landed
+                    activeBobber.SetBossStruggleMode(false);
+                    activeBobber.SetBiting(true, FishRarity.Common);
                     biteWindowTimer = hookedRarity == FishRarity.Mythic
                         ? Mathf.Max(2.2f, biteWindowDuration - 0.55f)
                         : biteWindowDuration;
                     currentState = FishingState.Hooked;
                     DeadweightHUD.Instance?.HidePrompt();
-                    bool isLev = hookedSpecies != null && hookedSpecies.IsLeviathan;
-                    if (hookedRarity == FishRarity.Mythic)
-                    {
-                        DeadweightHUD.Instance?.ShowNotification(
-                            isLev
-                                ? "<b><color=#FFB830>* THE SEA TREMBLES! SOMETHING COLOSSAL JUST STRUCK YOUR LINE! *</color></b>"
-                                : "<b><color=#FFB830>* MYTHIC BITE! A HEAVY LEGENDARY FISH HOOKED ON! *</color></b>",
-                            2.8f);
-                    }
-                    indicatorUI?.ShowBiteAlert(1f, hookedRarity, isLev);
+                    indicatorUI?.ShowBiteAlert(1f, FishRarity.Common, false);
                 }
             }
         }
@@ -550,9 +553,7 @@ public class FishingController : MonoBehaviour
             DeadweightHUD.Instance?.ShowNotification(
                 isBossHooked
                     ? "Whatever was down there slipped back into the deep... Cast again!"
-                    : (hookedRarity == FishRarity.Mythic
-                        ? "<color=#FFB830>A Mythic fish tore free from your hook and vanished into the abyss!</color>"
-                        : "Too slow — the fish slipped off the hook!"),
+                    : "Too slow — the fish slipped off the hook!",
                 2.5f);
             ResetFishing();
         }
@@ -721,10 +722,8 @@ public class FishingController : MonoBehaviour
             if (currentTension >= maxTension)
             {
                 DeadweightHUD.Instance?.ShowNotification(
-                    isLev
-                        ? "<b><color=#FFB830>THE LEVIATHAN SHREDDED YOUR LINE!</color></b> Upgrade your rod & ease off during its surges!"
-                        : "<b><color=#FFB830>THE MYTHIC FISH SNAPPED YOUR LINE!</color></b> Release [LMB] immediately when it surges!",
-                    3.4f);
+                    "The line snapped! Ease off [LMB] when a heavy catch surges!",
+                    3.0f);
                 ResetFishing();
                 return;
             }
@@ -1271,20 +1270,11 @@ public class FishingController : MonoBehaviour
         }
 
         // Let FishingArmIK (running cleanly on Base Layer with iKPass = true) drive the two-handed
-        // rod hold, overhead cast windup, forward whip, and reeling crank without UpperBody fighting it.
+        // rod hold, overhead cast windup, forward whip, and reeling crank.
+        // Do NOT force UpperBody layer weight to 0f here — AimBehaviourBasic owns UpperBody weight for Rifle ADS!
         if (HasAnimatorParameter("IsFishing", AnimatorControllerParameterType.Bool))
         {
             animator.SetBool("IsFishing", false);
-        }
-
-        if (fishingAnimatorLayerIndex >= 0)
-        {
-            float targetLayerWeight = 0f;
-            float currentLayerWeight = animator.GetLayerWeight(fishingAnimatorLayerIndex);
-            if (Mathf.Abs(currentLayerWeight - targetLayerWeight) > 0.001f)
-            {
-                animator.SetLayerWeight(fishingAnimatorLayerIndex, Mathf.MoveTowards(currentLayerWeight, targetLayerWeight, 10f * Time.deltaTime));
-            }
         }
     }
 

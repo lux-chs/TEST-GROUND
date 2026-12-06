@@ -1142,9 +1142,34 @@ public static class BasementAnnexBuilder
     public static void CarveGroundForExistingBasement()
     {
         GameObject house = GameObject.Find("Cabin_House");
-        if (house == null) return;
-        BasementStairwellCutoutData cutout = house.GetComponent<BasementStairwellCutoutData>();
+        GameObject basementObj = house != null
+            ? (house.transform.Find(CabinHouseBuilder.BasementMarkerName)?.gameObject ?? GameObject.Find(CabinHouseBuilder.BasementMarkerName))
+            : GameObject.Find(CabinHouseBuilder.BasementMarkerName);
+
+        BasementStairwellCutoutData cutout = house != null ? house.GetComponent<BasementStairwellCutoutData>() : null;
+        if (cutout == null && basementObj != null)
+        {
+            cutout = basementObj.GetComponentInParent<BasementStairwellCutoutData>() ?? basementObj.AddComponent<BasementStairwellCutoutData>();
+        }
         if (cutout == null) return;
+
+        // Recompute live world-space stairwell opening from Basement3D_Root's current position/rotation
+        // so moving or rotating the house/basement in the Scene View always carves the hole in the right spot.
+        if (basementObj != null)
+        {
+            Transform bt = basementObj.transform;
+            Vector3 c0 = bt.TransformPoint(new Vector3(-18.64f, 7.80f, 4.01f));
+            Vector3 c1 = bt.TransformPoint(new Vector3(-14.64f, 7.80f, 4.01f));
+            Vector3 c2 = bt.TransformPoint(new Vector3(-18.64f, 7.80f, -3.64f));
+            Vector3 c3 = bt.TransformPoint(new Vector3(-14.64f, 7.80f, -3.64f));
+
+            cutout.holeMinX = Mathf.Min(Mathf.Min(c0.x, c1.x), Mathf.Min(c2.x, c3.x)) + 0.02f;
+            cutout.holeMaxX = Mathf.Max(Mathf.Max(c0.x, c1.x), Mathf.Max(c2.x, c3.x)) - 0.02f;
+            cutout.holeMinZ = Mathf.Min(Mathf.Min(c0.z, c1.z), Mathf.Min(c2.z, c3.z)) + 0.02f;
+            cutout.holeMaxZ = Mathf.Max(Mathf.Max(c0.z, c1.z), Mathf.Max(c2.z, c3.z)) - 0.02f;
+            cutout.groundY = c0.y;
+        }
+
         CarveGroundForCutout(cutout);
     }
 

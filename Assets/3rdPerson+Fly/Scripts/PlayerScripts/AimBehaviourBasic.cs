@@ -9,7 +9,8 @@ public class AimBehaviourBasic : GenericBehaviour
     public string shoulderButton = "Aim Shoulder";                        // Switch shoulders button.
 
     [Header("Camera & Visuals")]
-    public Texture2D crosshair;                                           // Crosshair texture drawn at center screen.
+    public Texture2D crosshair;                                           // Optional custom crosshair texture (used if useHighContrastReticle is false).
+    public bool useHighContrastReticle = true;                            // Crisp outlined tactical reticle visible in both pitch dark and bright sunset glare.
     public float aimTurnSmoothing = 0.15f;                                // Speed of turn response when aiming to match camera facing.
 
     [Tooltip("Pivot offset: controls the height and look-target anchor relative to player origin.")]
@@ -28,10 +29,12 @@ public class AimBehaviourBasic : GenericBehaviour
     public PitchAxis bonePitchAxis = PitchAxis.X;                         // Bone local axis that bends forward/backward.
 
     private int aimBool;                                                  // Animator parameter hash for Aim.
+    private int upperBodyLayerIndex = -1;                                 // Animator layer index for UpperBody (RifleAim).
+    private float upperBodyLayerWeight;                                   // Smoothed UpperBody layer blend weight.
     private bool aim;                                                     // State boolean for aim.
     public bool IsAiming => aim;
-    private Coroutine activeAimCoroutine;
     private HotbarManager hotbarManager;
+    private Texture2D runtimeReticleTex;
 
     // Start is always called after any Awake functions.
     void Start()
@@ -39,29 +42,65 @@ public class AimBehaviourBasic : GenericBehaviour
         // Set up the references.
         aimBool = Animator.StringToHash("Aim");
         hotbarManager = FindAnyObjectByType<HotbarManager>();
+        ResolveAnimatorReferences();
+    }
+
+    private void ResolveAnimatorReferences()
+    {
+        Animator anim = behaviourManager != null ? behaviourManager.GetAnim : GetComponentInChildren<Animator>();
+        if (anim == null) return;
+
+        if (upperBodyLayerIndex < 0)
+        {
+            upperBodyLayerIndex = anim.GetLayerIndex("UpperBody");
+        }
+
+        if (spineBone == null && anim.isHuman)
+        {
+            spineBone = anim.GetBoneTransform(HumanBodyBones.UpperChest)
+                     ?? anim.GetBoneTransform(HumanBodyBones.Chest)
+                     ?? anim.GetBoneTransform(HumanBodyBones.Spine);
+        }
+    }
+
+    private void OnDisable()
+    {
+        // Cleanly release ADS override & UpperBody layer weight whenever disabled by a cutscene or state lock
+        if (aim || upperBodyLayerWeight > 0.001f)
+        {
+            DisableAimImmediately();
+        }
     }
 
     // Update is used to set features regardless of the active behaviour.
     void Update()
     {
-        if (BlackwaterInputGuard.IsUiBlockingGameplay)
+        if (hotbarManager == null) hotbarManager = FindAnyObjectByType<HotbarManager>();
+        ResolveAnimatorReferences();
+
+        bool aboardBoat = BoatController.ActiveBoat != null && BoatController.ActiveBoat.IsPlayerAboard;
+        bool blockedByState = BlackwaterInputGuard.IsUiBlockingGameplay
+                              || PlayerWaterSwimming.IsPlayerSwimming
+                              || (InsanityManager.Instance != null && InsanityManager.Instance.IsBedSequenceActive);
+
+        if (blockedByState)
         {
-            if (aim || activeAimCoroutine != null)
+            if (aim)
             {
                 DisableAimImmediately();
             }
-            behaviourManager.GetAnim.SetBool(aimBool, false);
+            ApplyAimAnimatorState(false);
             return;
         }
 
         // Aiming is reserved for the unlocked rifle; other held items or carrying the cooler must not enter ADS.
         bool gunUnlocked = BlackwaterLoopManager.Instance == null || BlackwaterLoopManager.Instance.gunUnlocked;
-        bool carryingCooler = FishBoxChest.Instance != null && FishBoxChest.Instance.IsCarriedByPlayer;
+        bool carryingCooler = !aboardBoat && FishBoxChest.Instance != null && FishBoxChest.Instance.IsCarriedByPlayer;
         bool hasRifle = gunUnlocked && !carryingCooler && hotbarManager != null && hotbarManager.HasItemTypeEquipped(ItemType.Rifle);
         bool hasFishingRod = hotbarManager != null && hotbarManager.HasItemTypeEquipped(ItemType.FishingRod);
         if (hasFishingRod || !hasRifle)
         {
-            if (aim || activeAimCoroutine != null)
+            if (aim)
             {
                 DisableAimImmediately();
             }
@@ -69,23 +108,21 @@ public class AimBehaviourBasic : GenericBehaviour
             {
                 canSprint = true;
             }
-            behaviourManager.GetAnim.SetBool(aimBool, false);
+            ApplyAimAnimatorState(false);
             return;
         }
 
         bool wantsAim = (Input.GetAxisRaw(aimButton) != 0) || Input.GetMouseButton(1);
 
-        // Activate aim
+        // Activate aim cleanly (synchronous — eliminates coroutine races and stale behaviour locks in the boat)
         if (wantsAim && !aim)
         {
-            if (activeAimCoroutine != null) StopCoroutine(activeAimCoroutine);
-            activeAimCoroutine = StartCoroutine(ToggleAimOn());
+            EnterAim(aboardBoat);
         }
         // Deactivate aim
         else if (!wantsAim && aim)
         {
-            if (activeAimCoroutine != null) StopCoroutine(activeAimCoroutine);
-            activeAimCoroutine = StartCoroutine(ToggleAimOff());
+            ExitAim();
         }
 
         // No sprinting while aiming.
@@ -98,64 +135,95 @@ public class AimBehaviourBasic : GenericBehaviour
             aimPivotOffset.x = aimPivotOffset.x * (-1);
         }
 
-        // Set aim boolean on the Animator Controller.
-        behaviourManager.GetAnim.SetBool(aimBool, aim);
+        // Drive both the Aim bool AND UpperBody layer weight so RifleAim animation plays reliably
+        ApplyAimAnimatorState(aim);
+    }
+
+    private void ApplyAimAnimatorState(bool aimingNow)
+    {
+        Animator anim = behaviourManager != null ? behaviourManager.GetAnim : GetComponentInChildren<Animator>();
+        if (anim == null || !anim.isInitialized) return;
+
+        anim.SetBool(aimBool, aimingNow);
+
+        if (upperBodyLayerIndex >= 0 && upperBodyLayerIndex < anim.layerCount)
+        {
+            float targetWeight = aimingNow ? 1f : 0f;
+            upperBodyLayerWeight = Mathf.MoveTowards(upperBodyLayerWeight, targetWeight, 12f * Time.deltaTime);
+            anim.SetLayerWeight(upperBodyLayerIndex, upperBodyLayerWeight);
+        }
     }
 
     private void DisableAimImmediately()
     {
-        if (activeAimCoroutine != null)
-        {
-            StopCoroutine(activeAimCoroutine);
-            activeAimCoroutine = null;
-        }
-
         aim = false;
         canSprint = true;
+        upperBodyLayerWeight = 0f;
 
-        if (behaviourManager.GetCamScript != null)
+        if (behaviourManager != null)
         {
-            behaviourManager.GetCamScript.ResetTargetOffsets();
-            behaviourManager.GetCamScript.ResetMaxVerticalAngle();
-        }
+            if (behaviourManager.GetCamScript != null)
+            {
+                behaviourManager.GetCamScript.ResetTargetOffsets();
+                behaviourManager.GetCamScript.ResetMaxVerticalAngle();
+            }
+            behaviourManager.RevokeOverridingBehaviour(this);
 
-        behaviourManager.RevokeOverridingBehaviour(this);
+            Animator anim = behaviourManager.GetAnim;
+            if (anim != null && anim.isInitialized)
+            {
+                anim.SetBool(aimBool, false);
+                if (upperBodyLayerIndex >= 0 && upperBodyLayerIndex < anim.layerCount)
+                {
+                    anim.SetLayerWeight(upperBodyLayerIndex, 0f);
+                }
+            }
+        }
     }
 
-    // Co-routine to start aiming mode cleanly without duplicate firing.
-    private IEnumerator ToggleAimOn()
+    private void EnterAim(bool aboardBoat)
     {
-        aim = true;
-
-        if (behaviourManager.GetTempLockStatus(this.behaviourCode) || behaviourManager.IsOverriding(this))
+        // Only check BasicBehaviour locks when walking on foot (BasicBehaviour is disabled aboard the boat)
+        if (!aboardBoat && behaviourManager != null && behaviourManager.enabled)
         {
-            aim = false;
-            yield break;
+            if (behaviourManager.GetTempLockStatus(this.behaviourCode))
+            {
+                return;
+            }
         }
+
+        aim = true;
 
         // Ensure negative X values for default Left-Shoulder aiming
         aimCamOffset.x = -Mathf.Abs(aimCamOffset.x);
         aimPivotOffset.x = -Mathf.Abs(aimPivotOffset.x);
 
-        behaviourManager.GetAnim.SetFloat(speedFloat, 0);
-        behaviourManager.OverrideWithBehaviour(this);
-
-        yield return null;
+        if (behaviourManager != null)
+        {
+            if (behaviourManager.GetAnim != null)
+            {
+                behaviourManager.GetAnim.SetFloat(speedFloat, 0f);
+            }
+            if (!aboardBoat && behaviourManager.enabled && !behaviourManager.IsOverriding(this))
+            {
+                behaviourManager.OverrideWithBehaviour(this);
+            }
+        }
     }
 
-    // Co-routine to end aiming mode and restore camera.
-    private IEnumerator ToggleAimOff()
+    private void ExitAim()
     {
         aim = false;
 
-        if (behaviourManager.GetCamScript != null)
+        if (behaviourManager != null)
         {
-            behaviourManager.GetCamScript.ResetTargetOffsets();
-            behaviourManager.GetCamScript.ResetMaxVerticalAngle();
+            if (behaviourManager.GetCamScript != null)
+            {
+                behaviourManager.GetCamScript.ResetTargetOffsets();
+                behaviourManager.GetCamScript.ResetMaxVerticalAngle();
+            }
+            behaviourManager.RevokeOverridingBehaviour(this);
         }
-
-        behaviourManager.RevokeOverridingBehaviour(this);
-        yield return null;
     }
 
     // LocalFixedUpdate overrides the virtual function of the base class.
@@ -225,17 +293,115 @@ public class AimBehaviourBasic : GenericBehaviour
         spineBone.localRotation *= Quaternion.Euler(pitchEuler);
     }
 
+    void OnDestroy()
+    {
+        if (runtimeReticleTex != null)
+        {
+            Destroy(runtimeReticleTex);
+            runtimeReticleTex = null;
+        }
+    }
+
+    private Texture2D GetOrCreateHighContrastReticle()
+    {
+        if (runtimeReticleTex != null) return runtimeReticleTex;
+
+        const int size = 128;
+        const float half = (size - 1) * 0.5f;
+        Texture2D tex = new Texture2D(size, size, TextureFormat.RGBA32, false)
+        {
+            name = "Deadweight_HighContrastCrosshair",
+            wrapMode = TextureWrapMode.Clamp,
+            filterMode = FilterMode.Bilinear
+        };
+
+        Color[] pixels = new Color[size * size];
+
+        // Geometry in 128px texture space (drawn at ~40px on 1080p -> ~3.2x supersampled!)
+        const float dotCoreR = 4.2f;
+        const float outlineWidth = 3.2f;
+        const float innerGap = 15.0f;
+        const float outerEnd = 38.0f;
+        const float tickHalfThick = 2.6f;
+
+        Color coreColor = new Color(1.0f, 0.99f, 0.95f, 0.98f);    // Crisp luminous white-ivory (pops in dark night)
+        Color outlineColor = new Color(0.02f, 0.02f, 0.03f, 0.92f); // Jet-black outline (pops against bright sunset sun)
+
+        for (int y = 0; y < size; y++)
+        {
+            float py = y - half;
+            for (int x = 0; x < size; x++)
+            {
+                float px = x - half;
+
+                // Signed distance to center precision dot
+                float dDot = Mathf.Sqrt(px * px + py * py) - dotCoreR;
+
+                // Signed distance to horizontal ticks (left & right)
+                float ax = Mathf.Abs(px);
+                float ay = Mathf.Abs(py);
+                float hCenter = (innerGap + outerEnd) * 0.5f;
+                float hHalfLen = (outerEnd - innerGap) * 0.5f;
+                Vector2 qH = new Vector2(Mathf.Abs(ax - hCenter) - hHalfLen, ay - tickHalfThick);
+                float dHoriz = new Vector2(Mathf.Max(qH.x, 0f), Mathf.Max(qH.y, 0f)).magnitude + Mathf.Min(Mathf.Max(qH.x, qH.y), 0f);
+
+                // Signed distance to vertical ticks (top & bottom)
+                Vector2 qV = new Vector2(ax - tickHalfThick, Mathf.Abs(ay - hCenter) - hHalfLen);
+                float dVert = new Vector2(Mathf.Max(qV.x, 0f), Mathf.Max(qV.y, 0f)).magnitude + Mathf.Min(Mathf.Max(qV.x, qV.y), 0f);
+
+                float sdf = Mathf.Min(dDot, Mathf.Min(dHoriz, dVert));
+
+                // Smooth 1.2px antialiasing for razor-sharp core + solid dark outline
+                float coreAlpha = 1f - Mathf.Clamp01((sdf + 0.6f) / 1.2f);
+                float outlineAlpha = 1f - Mathf.Clamp01((sdf - outlineWidth + 0.6f) / 1.4f);
+
+                if (outlineAlpha <= 0.001f)
+                {
+                    pixels[y * size + x] = Color.clear;
+                }
+                else
+                {
+                    Color c = Color.Lerp(outlineColor, coreColor, coreAlpha);
+                    c.a = Mathf.Max(outlineAlpha * outlineColor.a, coreAlpha * coreColor.a);
+                    pixels[y * size + x] = c;
+                }
+            }
+        }
+
+        tex.SetPixels(pixels);
+        tex.Apply(false, true);
+        runtimeReticleTex = tex;
+        return runtimeReticleTex;
+    }
+
     // Draw the crosshair when aiming.
     void OnGUI()
     {
-        if (crosshair && aim && behaviourManager.GetCamScript != null)
+        if (aim && behaviourManager.GetCamScript != null)
         {
+            Texture2D tex = useHighContrastReticle ? GetOrCreateHighContrastReticle() : crosshair;
+            if (tex == null) return;
+
             float mag = behaviourManager.GetCamScript.GetCurrentPivotMagnitude(aimPivotOffset);
             if (mag < 0.05f)
             {
-                GUI.DrawTexture(new Rect(Screen.width / 2.0f - (crosshair.width * 0.5f),
-                                         Screen.height / 2.0f - (crosshair.height * 0.5f),
-                                         crosshair.width, crosshair.height), crosshair);
+                float drawSize = useHighContrastReticle
+                    ? Mathf.Clamp(Screen.height * 0.044f, 36f, 58f)
+                    : tex.width;
+                float drawHeight = useHighContrastReticle ? drawSize : tex.height;
+
+                Color prevColor = GUI.color;
+                GUI.color = Color.white;
+                GUI.DrawTexture(
+                    new Rect(
+                        (Screen.width - drawSize) * 0.5f,
+                        (Screen.height - drawHeight) * 0.5f,
+                        drawSize,
+                        drawHeight),
+                    tex,
+                    ScaleMode.ScaleToFit,
+                    true);
+                GUI.color = prevColor;
             }
         }
     }

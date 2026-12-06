@@ -320,7 +320,9 @@ public class BoatController : MonoBehaviour
 
     void Update()
     {
-        if (Time.timeScale == 0f || (GameFlowManager.Instance != null && !GameFlowManager.Instance.IsGameplayActive))
+        if (BlackwaterInputGuard.IsUiBlockingGameplay
+            || Time.timeScale == 0f
+            || (GameFlowManager.Instance != null && !GameFlowManager.Instance.IsGameplayActive))
         {
             throttleInput = 0f;
             steerInput = 0f;
@@ -432,18 +434,22 @@ public class BoatController : MonoBehaviour
         bool devFreeCam = BlackwaterInputGuard.IsDevFreeCamActive || BlackwaterInputGuard.IsCameraTransitionActive;
         bool wantOrbitCam = !isDrivingBoat || isAimingRifle || isActivelyFishing;
 
-        if (!devFreeCam && wantOrbitCam != usingOrbitCamAboard)
+        if (!devFreeCam)
         {
-            usingOrbitCamAboard = wantOrbitCam;
-            if (wantOrbitCam)
+            bool orbitOutOfSync = orbitCam != null && orbitCam.enabled != wantOrbitCam;
+            if (wantOrbitCam != usingOrbitCamAboard || orbitOutOfSync)
             {
-                SyncOrbitCamFromMainCamera();
-                SetChaseCameraActive(active: false);
-            }
-            else
-            {
-                chaseCamVelocity = Vector3.zero;
-                SetChaseCameraActive(active: true);
+                usingOrbitCamAboard = wantOrbitCam;
+                if (wantOrbitCam)
+                {
+                    SyncOrbitCamFromMainCamera();
+                    SetChaseCameraActive(active: false);
+                }
+                else
+                {
+                    chaseCamVelocity = Vector3.zero;
+                    SetChaseCameraActive(active: true);
+                }
             }
         }
 
@@ -491,7 +497,8 @@ public class BoatController : MonoBehaviour
         }
 
         // Smooth Sailing Chase Camera behind the stern when driving and not aiming
-        if (!devFreeCam && !wantOrbitCam && mainCamera != null)
+        // Never fight or overwrite the camera during Mythic catch / Leviathan / unlock / dialogue cutscenes!
+        if (!devFreeCam && !wantOrbitCam && !BlackwaterInputGuard.IsCameraTransitionActive && mainCamera != null)
         {
             UpdateSailingChaseCamera();
         }
@@ -599,7 +606,15 @@ public class BoatController : MonoBehaviour
             HandleDeckWalking();
         }
 
+        // If the Fish Cooler ended up in CarriedByPlayer state (e.g. boarded mid-pickup animation),
+        // immediately stow it onto the boat deck so it never blocks fishing or rifle ADS/firing.
+        if (FishBoxChest.Instance != null && FishBoxChest.Instance.IsCarriedByPlayer)
+        {
+            FishBoxChest.Instance.OnPlayerBoardBoat(this);
+        }
+
         // Automatically enable fishing whenever the boat slows down / stops
+        if (boatFishingZone == null) EnsureBoatFishingZone();
         bool canFishNow = IsStoppedForFishing && Mathf.Abs(throttleInput) < 0.05f;
         if (boatFishingZone != null)
         {
@@ -809,7 +824,11 @@ public class BoatController : MonoBehaviour
     {
         if (lockedForSailing)
         {
-            if (playerBehaviour != null) playerBehaviour.enabled = false;
+            if (playerBehaviour != null)
+            {
+                playerBehaviour.ClearMovementAndLocksForVehicle();
+                playerBehaviour.enabled = false;
+            }
             if (playerMoveBehaviour != null) playerMoveBehaviour.enabled = false;
             if (playerAimBehaviour != null) playerAimBehaviour.enabled = true;
             if (playerFlyBehaviour != null) playerFlyBehaviour.enabled = false;

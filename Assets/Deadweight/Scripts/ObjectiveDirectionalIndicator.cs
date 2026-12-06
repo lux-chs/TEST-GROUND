@@ -204,7 +204,7 @@ public class ObjectiveDirectionalIndicator : MonoBehaviour
         int day = mgr != null ? mgr.currentDay : (loop != null ? loop.currentDay : 1);
 
         // 1. After Boss defeat & truth reveal -> guide straight to Basement Door
-        if (mgr != null && mgr.IsPeaceRestored)
+        if (mgr != null && (mgr.IsPeaceRestored || mgr.IsBossDefeated))
         {
             if (cachedBasementDoor != null)
             {

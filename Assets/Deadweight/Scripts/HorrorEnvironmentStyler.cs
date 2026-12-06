@@ -64,13 +64,26 @@ public static class HorrorEnvironmentStyler
 
         if (cachedWaterMat == null)
         {
-            cachedWaterMat = GetOrCreateMaterial("Blackwater_HorrorSea_Mat");
-            ConfigureTransparentMaterial(cachedWaterMat);
-            SetBaseColor(cachedWaterMat, new Color(0.035f, 0.085f, 0.115f, 0.72f));
-            SetMainTexture(cachedWaterMat, waterAlbedoTex, new Vector2(8f, 8f));
-            SetBumpTexture(cachedWaterMat, waterBumpTex, 0.55f);
-            SetSmoothness(cachedWaterMat, 0.78f, metallic: 0.12f);
-            MarkAssetDirty(cachedWaterMat);
+            Shader oceanShader = Shader.Find(BlackwaterAtmospherePresets.OceanShaderName);
+            Material resOcean = Resources.Load<Material>(BlackwaterAtmospherePresets.OceanMaterialResourcePath);
+            if (oceanShader == null && resOcean != null) oceanShader = resOcean.shader;
+
+            if (oceanShader != null && oceanShader.isSupported)
+            {
+                cachedWaterMat = GetOrCreateMaterialWithShader("Blackwater_SunsetOcean_Mat", oceanShader);
+                ApplyCalibratedOceanProperties(cachedWaterMat, waterBumpTex);
+                MarkAssetDirty(cachedWaterMat);
+            }
+            else
+            {
+                cachedWaterMat = GetOrCreateMaterial("Blackwater_HorrorSea_Mat");
+                ConfigureTransparentMaterial(cachedWaterMat);
+                SetBaseColor(cachedWaterMat, new Color(0.08f, 0.055f, 0.068f, 0.85f));
+                SetMainTexture(cachedWaterMat, waterAlbedoTex, new Vector2(8f, 8f));
+                SetBumpTexture(cachedWaterMat, waterBumpTex, 0.55f);
+                SetSmoothness(cachedWaterMat, 0.86f, metallic: 0.18f);
+                MarkAssetDirty(cachedWaterMat);
+            }
         }
 
         foreach (Renderer r in waterRoot.GetComponentsInChildren<Renderer>(true))
@@ -78,9 +91,28 @@ public static class HorrorEnvironmentStyler
             if (r == null) continue;
             if (r.gameObject.name == "Blackwater_Seabed" || r.gameObject.name == "Blackwater_ShoreUndergroundSkirt") continue;
             r.sharedMaterial = cachedWaterMat;
+            r.shadowCastingMode = ShadowCastingMode.Off;
         }
 
         EnsureUnderwaterSeabedAndShoreSkirt(waterRoot);
+    }
+
+    public static void ApplyCalibratedOceanProperties(Material mat, Texture2D bumpTex = null)
+    {
+        if (mat == null) return;
+        if (mat.HasProperty("_BumpMap") && bumpTex != null) mat.SetTexture("_BumpMap", bumpTex);
+        if (mat.HasProperty("_ShorelineZ")) mat.SetFloat("_ShorelineZ", BlackwaterWaterPhysics.ShorelineZ);
+        if (mat.HasProperty("_WaveScale")) mat.SetFloat("_WaveScale", 0.085f);
+        if (mat.HasProperty("_WaveSpeed")) mat.SetFloat("_WaveSpeed", 0.42f);
+        if (mat.HasProperty("_WaveStrength")) mat.SetFloat("_WaveStrength", 0.21f);
+        if (mat.HasProperty("_VertexWaveAmp")) mat.SetFloat("_VertexWaveAmp", 0.022f);
+        if (mat.HasProperty("_FresnelPower")) mat.SetFloat("_FresnelPower", 3.6f);
+        if (mat.HasProperty("_ReflectionStrength")) mat.SetFloat("_ReflectionStrength", 0.64f);
+        if (mat.HasProperty("_SunGlintSharpness")) mat.SetFloat("_SunGlintSharpness", 180f);
+        if (mat.HasProperty("_SunGlintIntensity")) mat.SetFloat("_SunGlintIntensity", 1.65f);
+        if (mat.HasProperty("_SunSheenSharpness")) mat.SetFloat("_SunSheenSharpness", 28f);
+        if (mat.HasProperty("_SunSheenIntensity")) mat.SetFloat("_SunSheenIntensity", 0.48f);
+        if (mat.HasProperty("_CrestFoamAmount")) mat.SetFloat("_CrestFoamAmount", 0.16f);
     }
 
     private static void EnsureUnderwaterSeabedAndShoreSkirt(Transform waterRoot)
@@ -240,9 +272,9 @@ public static class HorrorEnvironmentStyler
 
         Material foamMat = GetOrCreateMaterial("Blackwater_ShoreFoamLine_Mat");
         ConfigureTransparentMaterial(foamMat);
-        SetBaseColor(foamMat, new Color(0.62f, 0.72f, 0.76f, 0.38f));
+        SetBaseColor(foamMat, new Color(0.76f, 0.72f, 0.66f, 0.28f));
         SetMainTexture(foamMat, waterAlbedoTex, new Vector2(45f, 1f));
-        SetSmoothness(foamMat, 0.35f, metallic: 0f);
+        SetSmoothness(foamMat, 0.32f, metallic: 0f);
         MarkAssetDirty(foamMat);
 
         Material bollardMat = GetOrCreateMaterial("Blackwater_QuayBollard_Mat");
@@ -439,8 +471,19 @@ public static class HorrorEnvironmentStyler
 
     private static Material BuildHorrorVariant(Material source, string contextName)
     {
+        // Already a styled Horror_* material with a clean short name -> keep as-is (prevents recursive re-darkening & filename growth!)
+        if (source != null && source.name.StartsWith("Horror_", System.StringComparison.OrdinalIgnoreCase) && source.name.Length <= 72)
+        {
+            return source;
+        }
+
         Color orig = ExtractColor(source);
         string srcName = source != null ? source.name.ToLowerInvariant() : "null";
+        if (srcName.StartsWith("horror_"))
+        {
+            // Collapse any previously stacked "horror_marsh_horror_marsh_..." name to a short stable key
+            srcName = "styled";
+        }
         string key = $"{srcName}_{Mathf.RoundToInt(orig.r * 20)}_{Mathf.RoundToInt(orig.g * 20)}_{Mathf.RoundToInt(orig.b * 20)}";
 
         bool isRock = contextName.Contains("rock") || contextName.Contains("mountain") || contextName.Contains("stone") || srcName.Contains("rock") || srcName.Contains("stone") || srcName.Contains("grey") || srcName.Contains("gray");
@@ -517,7 +560,12 @@ public static class HorrorEnvironmentStyler
 
     public static Material GetOrCreateMaterial(string matName)
     {
-        Shader shader = GetLitShader();
+        return GetOrCreateMaterialWithShader(matName, GetLitShader());
+    }
+
+    public static Material GetOrCreateMaterialWithShader(string matName, Shader shader)
+    {
+        if (shader == null) shader = GetLitShader();
 #if UNITY_EDITOR
         if (!Application.isPlaying)
         {
@@ -580,7 +628,13 @@ public static class HorrorEnvironmentStyler
             char c = chars[i];
             if (!char.IsLetterOrDigit(c) && c != '_' && c != '-') chars[i] = '_';
         }
-        return new string(chars);
+        string cleaned = new string(chars);
+        if (cleaned.Length > 64)
+        {
+            string hash = ((uint)cleaned.GetHashCode()).ToString("X8");
+            cleaned = cleaned.Substring(0, 55) + "_" + hash;
+        }
+        return cleaned;
     }
 
 #if UNITY_EDITOR

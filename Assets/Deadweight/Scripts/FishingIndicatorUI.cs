@@ -349,33 +349,14 @@ public class FishingIndicatorUI : MonoBehaviour
         panelRoot.SetActive(true);
         panelRect.sizeDelta = new Vector2(468f, 98f);
 
-        float pulseSpeed = rarity == FishRarity.Mythic ? 30f : 22f;
-        float pulse = 0.5f + 0.5f * Mathf.Sin(Time.time * pulseSpeed);
-        float shakeMag = rarity == FishRarity.Mythic ? 5.8f : (rarity == FishRarity.Rare ? 4.4f : 3.2f);
-        float shakeX = Mathf.Sin(Time.time * 46f) * shakeMag;
+        // Never reveal fish rarity before the catch is landed — identical bite alert for all rarities
+        float pulse = 0.5f + 0.5f * Mathf.Sin(Time.time * 22f);
+        float shakeX = Mathf.Sin(Time.time * 46f) * 3.4f;
         panelRect.anchoredPosition = baseAnchoredPos + new Vector2(shakeX, 0f);
 
-        Color alertCol;
-        if (rarity == FishRarity.Mythic)
-        {
-            alertCol = Color.Lerp(new Color(1f, 0.72f, 0.14f, 1f), new Color(1f, 0.96f, 0.68f, 1f), pulse);
-            headerText.text = isLeviathan
-                ? "*  SOMETHING COLOSSAL BIT — STRIKE [LMB]  *"
-                : "*  MYTHIC BITE! CLICK [LMB] TO HOOK!  *";
-            primaryLabel.text = "MYTHIC STRIKE";
-        }
-        else if (rarity == FishRarity.Rare)
-        {
-            alertCol = Color.Lerp(new Color(0.29f, 0.72f, 1f, 1f), Color.white, pulse * 0.45f);
-            headerText.text = "!  RARE BITE — CLICK [LMB] TO HOOK  !";
-            primaryLabel.text = "RARE STRIKE";
-        }
-        else
-        {
-            alertCol = Color.Lerp(new Color(1f, 0.78f, 0.16f, 1f), new Color(1f, 0.28f, 0.18f, 1f), pulse);
-            headerText.text = "!  FISH ON — CLICK [LMB] TO HOOK  !";
-            primaryLabel.text = "STRIKE WINDOW";
-        }
+        Color alertCol = Color.Lerp(new Color(1f, 0.78f, 0.16f, 1f), new Color(1f, 0.28f, 0.18f, 1f), pulse);
+        headerText.text = "!  FISH ON — CLICK [LMB] TO HOOK  !";
+        primaryLabel.text = "STRIKE WINDOW";
 
         borderAccent.color = alertCol;
         headerText.color = alertCol;
@@ -385,11 +366,9 @@ public class FishingIndicatorUI : MonoBehaviour
         SetFill(primaryFillImage, remainingNormalized, Color.Lerp(new Color(0.95f, 0.22f, 0.18f, 1f), alertCol, remainingNormalized));
         if (fishMarkerRect != null) fishMarkerRect.gameObject.SetActive(false);
 
-        bool showHint = rarity == FishRarity.Mythic || InsanityManager.Instance == null || InsanityManager.Instance.IsTutorialEnabled;
+        bool showHint = InsanityManager.Instance == null || InsanityManager.Instance.IsTutorialEnabled;
         subHintText.gameObject.SetActive(showHint);
-        subHintText.text = rarity == FishRarity.Mythic
-            ? "HOLD FAST! Brace for a brutal legendary fight — Click [LMB] NOW!"
-            : "Click or Hold [LMB] NOW before it slips away!";
+        subHintText.text = "Click or Hold [LMB] NOW before it slips away!";
     }
 
     public void ShowReeling(
@@ -404,18 +383,14 @@ public class FishingIndicatorUI : MonoBehaviour
         panelRoot.SetActive(true);
         panelRect.sizeDelta = new Vector2(468f, 134f);
 
-        float rarityShakeBoost = rarity == FishRarity.Mythic ? 1.75f : (rarity == FishRarity.Rare ? 1.25f : 1.0f);
+        // Keep reeling UI completely neutral so it never spoils whether the fish is Common, Rare, or Mythic
         float shakeAmp = tension01 > 0.72f
-            ? (tension01 - 0.62f) * 16f * rarityShakeBoost
-            : (isThrashing && isReelingInput ? 3.2f * rarityShakeBoost : (rarity == FishRarity.Mythic && isThrashing ? 2.2f : 0f));
+            ? (tension01 - 0.62f) * 16f
+            : (isThrashing && isReelingInput ? 3.2f : 0f);
         Vector2 shake = shakeAmp > 0.05f
             ? new Vector2(Mathf.Sin(Time.time * 56f) * shakeAmp, Mathf.Cos(Time.time * 49f) * shakeAmp * 0.45f)
             : Vector2.zero;
         panelRect.anchoredPosition = baseAnchoredPos + shake;
-
-        string tierPrefix = rarity == FishRarity.Mythic
-            ? (isLeviathan ? "* LEVIATHAN *" : "* MYTHIC *")
-            : (rarity == FishRarity.Rare ? "[RARE]" : "");
 
         Color stateCol;
         if (tension01 >= 0.78f)
@@ -426,34 +401,13 @@ public class FishingIndicatorUI : MonoBehaviour
         }
         else if (isThrashing)
         {
-            stateCol = rarity == FishRarity.Mythic
-                ? new Color(1f, 0.44f, 0.16f, 1f)
-                : new Color(1f, 0.58f, 0.20f, 1f);
-            headerText.text = string.IsNullOrEmpty(tierPrefix)
-                ? "!  FISH THRASHING — EASE OFF [LMB]  !"
-                : $"{tierPrefix} SURGING — EASE OFF [LMB]!";
+            stateCol = new Color(1f, 0.58f, 0.20f, 1f);
+            headerText.text = "!  FISH THRASHING — EASE OFF [LMB]  !";
         }
         else
         {
-            stateCol = rarity == FishRarity.Mythic
-                ? new Color(1f, 0.76f, 0.20f, 1f)
-                : (rarity == FishRarity.Rare ? new Color(0.32f, 0.76f, 1f, 1f) : new Color(0.28f, 0.88f, 0.68f, 1f));
-            if (rarity == FishRarity.Mythic)
-            {
-                headerText.text = isReelingInput
-                    ? $"{tierPrefix} — HEAVING HEAVY WEIGHT!"
-                    : $"{tierPrefix} TIRED — HOLD OR TAP [LMB]!";
-            }
-            else if (rarity == FishRarity.Rare)
-            {
-                headerText.text = isReelingInput
-                    ? "[RARE] REELING IN HEAVY CATCH..."
-                    : "[RARE] CALM — HOLD [LMB] TO REEL!";
-            }
-            else
-            {
-                headerText.text = isReelingInput ? "REELING IN..." : "FISH TIRED — HOLD [LMB] TO REEL!";
-            }
+            stateCol = new Color(0.28f, 0.88f, 0.68f, 1f);
+            headerText.text = isReelingInput ? "REELING IN..." : "FISH TIRED — HOLD [LMB] TO REEL!";
         }
 
         borderAccent.color = stateCol;
@@ -461,13 +415,8 @@ public class FishingIndicatorUI : MonoBehaviour
 
         // Row 1: Catch Distance Progress
         primaryRow.SetActive(true);
-        primaryLabel.text = rarity == FishRarity.Mythic
-            ? $"HAUL  {Mathf.RoundToInt(catchProgress01 * 100f)}%"
-            : $"REEL  {Mathf.RoundToInt(catchProgress01 * 100f)}%";
-        Color barCol = rarity == FishRarity.Mythic
-            ? new Color(1f, 0.72f, 0.18f, 1f)
-            : (rarity == FishRarity.Rare ? new Color(0.28f, 0.70f, 1f, 1f) : new Color(0.24f, 0.80f, 0.72f, 1f));
-        SetFill(primaryFillImage, catchProgress01, barCol);
+        primaryLabel.text = $"REEL  {Mathf.RoundToInt(catchProgress01 * 100f)}%";
+        SetFill(primaryFillImage, catchProgress01, new Color(0.24f, 0.80f, 0.72f, 1f));
         if (fishMarkerRect != null)
         {
             fishMarkerRect.gameObject.SetActive(true);
@@ -485,20 +434,11 @@ public class FishingIndicatorUI : MonoBehaviour
             : Color.Lerp(new Color(0.95f, 0.78f, 0.20f, 1f), new Color(0.98f, 0.20f, 0.18f, 1f), (tension01 - 0.5f) * 2f);
         SetFill(tensionFillImage, tension01, tensionCol);
 
-        bool showHint = rarity == FishRarity.Mythic || InsanityManager.Instance == null || InsanityManager.Instance.IsTutorialEnabled;
+        bool showHint = InsanityManager.Instance == null || InsanityManager.Instance.IsTutorialEnabled;
         subHintText.gameObject.SetActive(showHint);
-        if (rarity == FishRarity.Mythic)
-        {
-            subHintText.text = isThrashing
-                ? "RELEASE [LMB] NOW! Mythic thrashing snaps lines rapidly!"
-                : "Hold & tap [LMB] during calm windows to drag this monster up!";
-        }
-        else
-        {
-            subHintText.text = isThrashing
-                ? "Release [LMB] while thrashing to prevent line snap"
-                : "Hold [LMB] to haul the fish in   |   Release to cool tension";
-        }
+        subHintText.text = isThrashing
+            ? "Release [LMB] while thrashing to prevent line snap"
+            : "Hold [LMB] to haul the fish in   |   Release to cool tension";
     }
 
     public void ShowBossBiteAlert(float remainingNormalized)

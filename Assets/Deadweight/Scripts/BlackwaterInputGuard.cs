@@ -32,6 +32,7 @@ public static class BlackwaterInputGuard
             if (DeadweightInventoryUI.Instance != null && DeadweightInventoryUI.Instance.IsOpen) return true;
             if (PlayerInventoryUI.Instance != null && PlayerInventoryUI.Instance.IsOpen) return true;
             if (FishBoxUI.Instance != null && FishBoxUI.Instance.IsOpen) return true;
+            if (DeadweightAchievementUI.Instance != null && DeadweightAchievementUI.Instance.IsOpen) return true;
             if (CutsceneDialogueManager.Instance != null && CutsceneDialogueManager.Instance.IsPlayingCutscene) return true;
             if (GraveEpilogueCutscene.Instance != null && GraveEpilogueCutscene.Instance.IsPlaying) return true;
             if (LeviathanAmbushCutscene.Instance != null && LeviathanAmbushCutscene.Instance.IsPlaying) return true;

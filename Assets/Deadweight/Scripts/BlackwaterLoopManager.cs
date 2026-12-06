@@ -275,15 +275,31 @@ public class BlackwaterLoopManager : MonoBehaviour
 
         OnStateChanged?.Invoke();
 
-        if (sanity <= 0f && currentPhase == DayPhase.Phase1_Fishing)
+        if (sanity <= 0f)
         {
-            TriggerZeroSanityJumpscare();
+            int day = InsanityManager.Instance != null ? InsanityManager.Instance.currentDay : currentDay;
+            bool bossAlreadyDefeated = InsanityManager.Instance != null && InsanityManager.Instance.IsBossDefeated;
+            if (day >= totalDays && !bossAlreadyDefeated)
+            {
+                TriggerEnding3_OneOfTheDeep();
+            }
+            else if (currentPhase == DayPhase.Phase1_Fishing)
+            {
+                TriggerZeroSanityJumpscare();
+            }
         }
     }
 
     public void HandleZeroSanityFromManager()
     {
         sanity = 0f;
+        int day = InsanityManager.Instance != null ? InsanityManager.Instance.currentDay : currentDay;
+        bool bossAlreadyDefeated = InsanityManager.Instance != null && InsanityManager.Instance.IsBossDefeated;
+        if (day >= totalDays && !bossAlreadyDefeated)
+        {
+            TriggerEnding3_OneOfTheDeep();
+            return;
+        }
         if (currentPhase == DayPhase.Phase1_Fishing)
         {
             TriggerZeroSanityJumpscare();
@@ -413,6 +429,7 @@ public class BlackwaterLoopManager : MonoBehaviour
         }
         inv.money -= cost;
         boatSpotlightLevel++;
+        DeadweightAchievementManager.GetOrCreate()?.RecordSpotlightUpgraded(boatSpotlightLevel);
         UpdateSanityVisuals();
         DeadweightHUD.Instance?.UpdateBagSummary(inv.CaughtItems.Count, inv.money);
         DeadweightHUD.Instance?.ShowNotification($"Boat Spotlight upgraded to Lv.{boatSpotlightLevel}!", 2.5f);
@@ -428,6 +445,7 @@ public class BlackwaterLoopManager : MonoBehaviour
         }
         blessingUsedToday = true;
         RestoreSanity(20f);
+        DeadweightAchievementManager.GetOrCreate()?.RecordSisterMaraBlessing();
         DeadweightHUD.Instance?.ShowNotification("Sister Mara prays for calm waters (+20% Sanity).", 2.8f);
     }
 
@@ -563,9 +581,18 @@ public class BlackwaterLoopManager : MonoBehaviour
         }
 
         int day = mgr != null ? mgr.currentDay : currentDay;
-        if (day >= totalDays && (mgr == null || mgr.IsBossDefeated))
+        // Standalone fallback only: when InsanityManager is active, Ending 1 finishes at the Basement Door
+        // and Ending 2 triggers immediately on Boss defeat with Sanity < 50%.
+        if (mgr == null && day >= totalDays)
         {
             EvaluateFinalEnding();
+            return;
+        }
+
+        if (mgr != null && (mgr.IsPeaceRestored || mgr.IsBossDefeated))
+        {
+            mgr.UpdateUI();
+            OnStateChanged?.Invoke();
             return;
         }
 
@@ -621,8 +648,12 @@ public class BlackwaterLoopManager : MonoBehaviour
 
     public void EvaluateFinalEnding()
     {
-        float finalSanity = InsanityManager.Instance != null ? InsanityManager.Instance.SanityPercent : sanity;
-        if (finalSanity >= 50f)
+        float finalSanity = InsanityManager.Instance != null ? InsanityManager.Instance.FinalEndingSanityPercent : sanity;
+        if (finalSanity <= 0f)
+        {
+            TriggerEnding3_OneOfTheDeep();
+        }
+        else if (finalSanity >= 50f)
         {
             TriggerEnding1_ClearWaters();
         }

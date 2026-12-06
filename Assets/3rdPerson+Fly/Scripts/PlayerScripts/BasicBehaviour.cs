@@ -265,6 +265,21 @@ public class BasicBehaviour : MonoBehaviour
 
 	// Common functions to any behaviour:
 
+	// Clear stuck movement/sprint/override/lock flags when entering a vehicle (e.g. BoatController)
+	public void ClearMovementAndLocksForVehicle()
+	{
+		h = 0f;
+		v = 0f;
+		sprint = false;
+		behaviourLocked = 0;
+		if (overridingBehaviours != null) overridingBehaviours.Clear();
+		if (changedFOV && camScript != null)
+		{
+			camScript.ResetFOV();
+			changedFOV = false;
+		}
+	}
+
 	// Check if player is sprinting.
 	public virtual bool IsSprinting()
 	{

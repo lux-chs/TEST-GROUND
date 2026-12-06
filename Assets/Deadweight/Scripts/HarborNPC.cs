@@ -77,13 +77,27 @@ public class HarborNPC : MonoBehaviour
     {
         if (mgr == null) return "Foreman Vance (Harbor Master): [E] Talk";
 
+        // Post-boss truth revealed -> never show stale Day 5 quota prompts!
+        if (mgr.IsPeaceRestored || mgr.IsBossDefeated)
+        {
+            return "Foreman Vance: [E] Talk (Return to your cabin basement)";
+        }
+
+        if (mgr.IsLastDay && mgr.IsBossActive)
+        {
+            return "Foreman Vance: [E] Talk (Face what rose from the deep!)";
+        }
+
+        if (mgr.IsLastDay && (mgr.IsBossCatchReady || mgr.CatchesToday >= mgr.TargetCatchesToday))
+        {
+            return "Foreman Vance: [E] Talk (Cast your line into the black water)";
+        }
+
         switch (mgr.CurrentPhase)
         {
             case InsanityManager.DailyPhase.Morning_FreeRoam:
                 return $"Foreman Vance (Quest Giver): [E] Start Day {day} Shift (Quota: {mgr.TargetCatchesToday} Fish — Transitions to Sunset)";
             case InsanityManager.DailyPhase.Sunset_QuestActive:
-                if (mgr.IsLastDay && mgr.IsBossCatchReady)
-                    return "Foreman Vance: [E] Talk (Something massive waits in the deep...)";
                 if (mgr.CanTurnInQuest)
                     return $"Foreman Vance (Quest Giver): [E] Turn In Day {day} Catch & Finish Shift";
                 return $"Foreman Vance: [E] Check Day {day} Quota ({mgr.CatchesToday}/{mgr.TargetCatchesToday} Fish)";
@@ -167,6 +181,23 @@ public class HarborNPC : MonoBehaviour
     {
         if (mgr == null) return;
 
+        // Post-boss revelation: Foreman Vance directs the player home to the Cabin Basement (never asks for fish!)
+        if (mgr.IsPeaceRestored || mgr.IsBossDefeated)
+        {
+            DeadweightHUD.Instance?.ShowNotification(
+                "Foreman Vance: \"The fog finally lifted... Go home to your cabin basement, friend. Face what you locked away.\"",
+                5.5f);
+            return;
+        }
+
+        if (mgr.IsLastDay && mgr.IsBossActive)
+        {
+            DeadweightHUD.Instance?.ShowNotification(
+                "Foreman Vance: \"Don't turn back now—face what rose from the black water!\"",
+                4.2f);
+            return;
+        }
+
         if (mgr.CurrentPhase == InsanityManager.DailyPhase.Morning_FreeRoam)
         {
             // Story check on Day 3+: Remind player to claim Rusty Pete's gun before heading out into monster waters!
@@ -229,14 +260,19 @@ public class HarborNPC : MonoBehaviour
             return;
         }
 
-        if (mgr.IsLastDay && mgr.IsBossCatchReady)
+        if (mgr.IsLastDay && (mgr.IsBossCatchReady || mgr.CatchesToday >= mgr.TargetCatchesToday))
         {
-            DeadweightHUD.Instance?.ShowNotification("Foreman Vance: \"Something huge is thrashing beneath the black water. Cast your line and face it.\"", 4.0f);
+            DeadweightHUD.Instance?.ShowNotification("Foreman Vance: \"Something huge is thrashing beneath the black water. Cast your line and face it.\"", 4.5f);
             return;
         }
 
         int remaining = Mathf.Max(0, mgr.TargetCatchesToday - mgr.CatchesToday);
-        DeadweightHUD.Instance?.ShowNotification($"Foreman Vance: \"Still short by {remaining} fish ({mgr.CatchesToday}/{mgr.TargetCatchesToday}). Bring back the rest before you clock out.\"", 3.5f);
+        if (remaining <= 0)
+        {
+            DeadweightHUD.Instance?.ShowNotification("Foreman Vance: \"You've caught enough for today's shift—head home and rest when you're ready.\"", 4.0f);
+            return;
+        }
+        DeadweightHUD.Instance?.ShowNotification($"Foreman Vance: \"Still short by {remaining} fish ({mgr.CatchesToday}/{mgr.TargetCatchesToday}). Bring back the rest before you clock out.\"", 3.8f);
     }
 
     private static void ShowBarnabyDialogue(int day)

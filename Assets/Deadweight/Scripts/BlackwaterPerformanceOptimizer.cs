@@ -21,16 +21,21 @@ public static class BlackwaterPerformanceOptimizer
         if (!Application.isPlaying || appliedThisPlaySession) return;
         appliedThisPlaySession = true;
 
-        // 1. Built-in Forward Renderer light & shadow budget tuned to Blackwater's coastal fog
-        QualitySettings.pixelLightCount = Mathf.Min(QualitySettings.pixelLightCount, 4);
-        QualitySettings.shadowDistance = Mathf.Min(QualitySettings.shadowDistance, 75f);
-        QualitySettings.shadowCascades = Mathf.Min(QualitySettings.shadowCascades, 2);
+        // 1. Built-in Forward Renderer light & shadow budget tuned to Blackwater's coastal sunset & lanterns
+        QualitySettings.pixelLightCount = Mathf.Clamp(QualitySettings.pixelLightCount, 6, 8);
+        QualitySettings.shadowDistance = Mathf.Clamp(QualitySettings.shadowDistance, 85f, 105f);
+        QualitySettings.shadowCascades = Mathf.Max(QualitySettings.shadowCascades, 2);
 
-        // 2. Keep camera far clip tight enough to show distant mountains without wasting overdraw
+        // 2. Keep camera far clip wide enough to see the lighthouse & distant sea stacks from far out at sea
         Camera mainCam = Camera.main;
-        if (mainCam != null && mainCam.farClipPlane > 280f)
+        if (mainCam != null)
         {
-            mainCam.farClipPlane = 280f;
+            if (mainCam.farClipPlane > 380f || mainCam.farClipPlane < 340f)
+            {
+                mainCam.farClipPlane = 360f;
+            }
+            mainCam.allowHDR = true;
+            mainCam.depthTextureMode |= DepthTextureMode.Depth;
         }
 
         // 3. Ensure only the main Directional light casts realtime shadows (Point/Spot lights cost 6x shadow passes!)

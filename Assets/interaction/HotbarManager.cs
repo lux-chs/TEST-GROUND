@@ -47,7 +47,9 @@ public class HotbarManager : MonoBehaviour
     public ItemData ActiveItem => (slots != null && activeSlotIndex >= 0 && activeSlotIndex < slots.Length) ? slots[activeSlotIndex] : null;
     public GameObject CurrentEquippedInstance => currentEquippedInstance;
     public Transform RodGripSocket => rodGripSocket;
-    public bool IsPlayerSprinting => playerBehaviour != null && playerBehaviour.IsSprinting();
+    public bool IsPlayerSprinting => (BoatController.ActiveBoat == null || !BoatController.ActiveBoat.IsPlayerAboard)
+                                     && playerBehaviour != null
+                                     && playerBehaviour.IsSprinting();
     public bool IsCarryingCooler => FishBoxChest.Instance != null && FishBoxChest.Instance.IsCarriedByPlayer;
     public event System.Action<int, ItemData> OnSlotChanged;
 

@@ -145,7 +145,11 @@ public class DeadweightInventoryUI : MonoBehaviour
             string coolerNote = (!hasCooler && inv.CaughtItems.Count > 0)
                 ? "   |   <color=#FF6B6B>Bring your Fish Cooler to sell fish!</color>"
                 : "";
-            if (mgr.CurrentPhase == InsanityManager.DailyPhase.Morning_FreeRoam)
+            if (mgr.IsPeaceRestored || mgr.IsBossDefeated)
+            {
+                quotaSleepStatusText.text = $"The fog has lifted — return to the cabin basement to face what you locked away.{coolerNote}";
+            }
+            else if (mgr.CurrentPhase == InsanityManager.DailyPhase.Morning_FreeRoam)
             {
                 quotaSleepStatusText.text = $"Day {mgr.currentDay}/{mgr.totalDays} (Morning Free Roam): Talk to Foreman Vance to start shift{coolerNote}";
             }

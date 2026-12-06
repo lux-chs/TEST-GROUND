@@ -100,6 +100,7 @@ public class DeadweightHUD : MonoBehaviour
     {
         if (promptRoot != null) promptRoot.SetActive(false);
         if (pickupPromptRoot != null) pickupPromptRoot.SetActive(false);
+        if (controlsQuickStripRoot != null) controlsQuickStripRoot.SetActive(false);
         if (notificationRoot != null) notificationRoot.SetActive(false);
         if (fishingProgressRoot != null) fishingProgressRoot.SetActive(false);
         if (ammoPanelRoot != null) ammoPanelRoot.SetActive(false);
@@ -109,6 +110,8 @@ public class DeadweightHUD : MonoBehaviour
         if (endScreenRoot != null) endScreenRoot.SetActive(false);
         if (dayBannerRoot != null) dayBannerRoot.SetActive(false);
         if (sleepOverlayRoot != null) sleepOverlayRoot.SetActive(false);
+
+        ConfigureBottomLeftPromptAnchors();
 
         if (dialogueContinueButton != null)
         {
@@ -306,9 +309,11 @@ public class DeadweightHUD : MonoBehaviour
     public void SetTutorialElementsVisible(bool visible)
     {
         tutorialElementsVisible = visible;
+        // Keep the permanent bottom-left quick strip hidden so the screen stays uncluttered;
+        // contextual keybind guides now pop up cleanly in the bottom-left only when interacted.
         if (controlsQuickStripRoot != null)
         {
-            controlsQuickStripRoot.SetActive(visible);
+            controlsQuickStripRoot.SetActive(false);
         }
     }
 
@@ -373,8 +378,9 @@ public class DeadweightHUD : MonoBehaviour
             promptText.text = message;
             if (!wasActive || changed)
             {
-                FitBoxToText(promptRoot != null ? promptRoot.GetComponent<RectTransform>() : null, promptText, 340f, 840f, 42f, 48f, 20f);
-                RefreshTopStackOffsets();
+                ConfigureBottomLeftPromptAnchors();
+                FitBoxToText(promptRoot != null ? promptRoot.GetComponent<RectTransform>() : null, promptText, 280f, 680f, 40f, 44f, 18f);
+                RefreshBottomLeftPromptStack();
             }
         }
     }
@@ -382,7 +388,7 @@ public class DeadweightHUD : MonoBehaviour
     public void HidePrompt()
     {
         if (promptRoot != null) promptRoot.SetActive(false);
-        RefreshTopStackOffsets();
+        RefreshBottomLeftPromptStack();
     }
 
     public void ShowPickupPrompt(string message)
@@ -391,15 +397,16 @@ public class DeadweightHUD : MonoBehaviour
         if (pickupPromptText != null)
         {
             pickupPromptText.text = message;
-            FitBoxToText(pickupPromptRoot != null ? pickupPromptRoot.GetComponent<RectTransform>() : null, pickupPromptText, 260f, 580f, 38f, 42f, 16f);
-            RefreshTopStackOffsets();
+            ConfigureBottomLeftPromptAnchors();
+            FitBoxToText(pickupPromptRoot != null ? pickupPromptRoot.GetComponent<RectTransform>() : null, pickupPromptText, 240f, 540f, 38f, 40f, 16f);
+            RefreshBottomLeftPromptStack();
         }
     }
 
     public void HidePickupPrompt()
     {
         if (pickupPromptRoot != null) pickupPromptRoot.SetActive(false);
-        RefreshTopStackOffsets();
+        RefreshBottomLeftPromptStack();
     }
 
     public void UpdateActiveItemBanner(ItemData item)
@@ -549,23 +556,44 @@ public class DeadweightHUD : MonoBehaviour
         }
     }
 
-    private void RefreshTopStackOffsets()
+    private void ConfigureBottomLeftPromptAnchors()
     {
-        if (objectiveText == null) return;
-        RectTransform objBox = objectiveText.transform.parent as RectTransform;
-        if (objBox == null || objBox.name != "ObjectivePanel") return;
+        if (promptRoot != null)
+        {
+            RectTransform rt = promptRoot.GetComponent<RectTransform>();
+            if (rt != null)
+            {
+                rt.anchorMin = Vector2.zero;
+                rt.anchorMax = Vector2.zero;
+                rt.pivot = Vector2.zero;
+            }
+        }
 
-        float cursorY = objBox.anchoredPosition.y - objBox.sizeDelta.y - 10f;
+        if (pickupPromptRoot != null)
+        {
+            RectTransform rt = pickupPromptRoot.GetComponent<RectTransform>();
+            if (rt != null)
+            {
+                rt.anchorMin = Vector2.zero;
+                rt.anchorMax = Vector2.zero;
+                rt.pivot = Vector2.zero;
+            }
+        }
+    }
+
+    private void RefreshBottomLeftPromptStack()
+    {
+        float cursorY = 20f;
 
         if (promptRoot != null)
         {
             RectTransform promptRt = promptRoot.GetComponent<RectTransform>();
             if (promptRt != null)
             {
-                promptRt.anchoredPosition = new Vector2(promptRt.anchoredPosition.x, cursorY);
+                promptRt.anchoredPosition = new Vector2(20f, cursorY);
                 if (promptRoot.activeSelf)
                 {
-                    cursorY -= promptRt.sizeDelta.y + 8f;
+                    cursorY += promptRt.sizeDelta.y + 8f;
                 }
             }
         }
@@ -575,20 +603,25 @@ public class DeadweightHUD : MonoBehaviour
             RectTransform pickupRt = pickupPromptRoot.GetComponent<RectTransform>();
             if (pickupRt != null)
             {
-                pickupRt.anchoredPosition = new Vector2(pickupRt.anchoredPosition.x, cursorY);
-                if (pickupPromptRoot.activeSelf)
-                {
-                    cursorY -= pickupRt.sizeDelta.y + 8f;
-                }
+                pickupRt.anchoredPosition = new Vector2(20f, cursorY);
             }
         }
+    }
+
+    private void RefreshTopStackOffsets()
+    {
+        if (objectiveText == null) return;
+        RectTransform objBox = objectiveText.transform.parent as RectTransform;
+        if (objBox == null || objBox.name != "ObjectivePanel") return;
+
+        float cursorY = objBox.anchoredPosition.y - objBox.sizeDelta.y - 10f;
 
         if (bossHealthRoot != null)
         {
             RectTransform bossRt = bossHealthRoot.GetComponent<RectTransform>();
             if (bossRt != null)
             {
-                // Leave 34px clearance above bossHealthRoot so bossNameText never overlaps prompts!
+                // Leave 34px clearance above bossHealthRoot so bossNameText never overlaps objective panel
                 bossRt.anchoredPosition = new Vector2(bossRt.anchoredPosition.x, cursorY - 34f);
             }
         }

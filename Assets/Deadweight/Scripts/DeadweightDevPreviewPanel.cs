@@ -471,6 +471,11 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
             case PreviewScenario.CabinBasement:
                 Vector3 basementDest = new Vector3(-14f, -4.3f, -18f);
                 Vector3 basementForward = Vector3.left;
+                BasementDoor devBasementDoor = FindAnyObjectByType<BasementDoor>();
+                if (devBasementDoor != null)
+                {
+                    devBasementDoor.RefreshCutsceneAnchorsForCurrentTransform();
+                }
                 GameObject spawnMarker = GameObject.Find("Basement_SpawnPoint");
                 if (spawnMarker != null)
                 {
@@ -555,9 +560,8 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
                 if (shedDoor != null)
                 {
                     shedDoor.ResetForDevPreview(unlocked: true);
-                    Vector3 approachPos = shedDoor.transform.position + Vector3.forward * 2.1f;
-                    approachPos.y = 0.08f;
-                    TeleportPlayerSafely(player, approachPos, Vector3.back);
+                    shedDoor.GetApproachPointAndFacing(out Vector3 approachPos, out Vector3 approachLook);
+                    TeleportPlayerSafely(player, approachPos, approachLook);
                     DeadweightHUD.Instance?.ShowNotification("[DEV] Basement Shed Door UNLOCKED — walk up and press [E] to watch the descent cutscene!", 3.8f);
                 }
                 else

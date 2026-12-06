@@ -171,6 +171,7 @@ public static class BlackwaterTownBuilder
 
         float playerHeight = MeasurePlayerHeight();
         RepairChurchCollidersAndPews(townRoot, playerHeight);
+        UpgradeLighthouseTowerInPlace(townRoot, playerHeight);
 
         if (refreshScatteredTrees || townRoot.transform.Find("Scattered_LandTrees") == null)
         {
@@ -1405,15 +1406,47 @@ public static class BlackwaterTownBuilder
         BuildBoatRouteBuoys(it, buoyRedMat, beaconGlowMat);
     }
 
+    private const string LighthouseVersionMarker = "Lighthouse_V5_SkyHighBeacon";
+
+    private static void UpgradeLighthouseTowerInPlace(GameObject townRoot, float playerHeight)
+    {
+        if (townRoot == null) return;
+        Transform island = townRoot.transform.Find("Landmark_LighthouseIsland");
+        if (island == null) return;
+
+        Transform existingTower = island.Find("Blackwater_LighthouseTower");
+        if (existingTower != null && existingTower.Find(LighthouseVersionMarker) != null)
+        {
+            return;
+        }
+
+        Vector3 towerPos = existingTower != null ? existingTower.position : LighthouseTowerPos;
+        if (existingTower != null)
+        {
+            DeadweightUIBuilder.SafeDestroyGameObject(existingTower.gameObject);
+        }
+
+        Material lanternBrassMat = GetOrCreateColorMaterial("Lighthouse_Brass_Mat", new Color(0.22f, 0.19f, 0.14f), 0.35f, 0.55f);
+        Material beaconGlowMat = GetOrCreateColorMaterial("Lighthouse_BeaconGlow_Mat", new Color(1.0f, 0.94f, 0.74f), 0.15f, 0f, new Color(1.0f, 0.88f, 0.56f) * 2.4f);
+        BuildStoneLighthouseTower(island, towerPos, playerHeight, lanternBrassMat, beaconGlowMat);
+    }
+
     private static void BuildStoneLighthouseTower(Transform parent, Vector3 basePos, float playerHeight, Material brassMat, Material beaconGlowMat)
     {
         GameObject towerRoot = new GameObject("Blackwater_LighthouseTower");
         towerRoot.transform.SetParent(parent, false);
         towerRoot.transform.position = basePos;
 
-        float lowerSectionHeight = playerHeight * 4.2f;
-        float upperSectionHeight = playerHeight * 3.4f;
-        float lanternBaseY = lowerSectionHeight + upperSectionHeight - 0.6f;
+        GameObject versionMarker = new GameObject(LighthouseVersionMarker);
+        versionMarker.transform.SetParent(towerRoot.transform, false);
+
+        // Towering 4-tier coastal stone lighthouse (~38-40m tall) so the sweeping beacon sails high above
+        // all town houses & trees and serves as a landmark from far out at sea!
+        float lowerSectionHeight = playerHeight * 6.8f;
+        float mid1SectionHeight = playerHeight * 5.8f;
+        float mid2SectionHeight = playerHeight * 5.0f;
+        float upperSectionHeight = playerHeight * 4.4f;
+        float lanternBaseY = lowerSectionHeight + mid1SectionHeight + mid2SectionHeight + upperSectionHeight - 1.5f;
 
         GameObject towerBasePrefab = LoadTownPrefab("Tower_Round_01", "Assets/SyntyStudios/PolygonKnights/Prefabs/Buildings/SM_Bld_Castle_Tower_Round_01.prefab");
         GameObject towerMidPrefab = LoadTownPrefab("Tower_Round_02", "Assets/SyntyStudios/PolygonKnights/Prefabs/Buildings/SM_Bld_Castle_Tower_Round_02.prefab")
@@ -1421,16 +1454,30 @@ public static class BlackwaterTownBuilder
 
         if (towerBasePrefab != null)
         {
-            GameObject lower = PlaceBuildingGrounded(towerBasePrefab, towerRoot.transform, "Tower_LowerStone", basePos, 0f, lowerSectionHeight, maxFootprint: 6.4f, makeMeshCollidersNonConvex: false, addSolidBoxFallback: true);
-            float topY = basePos.y + lowerSectionHeight;
+            GameObject lower = PlaceBuildingGrounded(towerBasePrefab, towerRoot.transform, "Tower_LowerStone", basePos, 0f, lowerSectionHeight, maxFootprint: 8.2f, makeMeshCollidersNonConvex: false, addSolidBoxFallback: true);
+            float mid1BaseY = basePos.y + lowerSectionHeight - 0.40f;
             if (lower != null && TryComputeRendererBounds(lower, out Bounds lb))
             {
-                topY = lb.max.y - 0.35f;
+                mid1BaseY = lb.max.y - 0.45f;
             }
 
             if (towerMidPrefab != null)
             {
-                GameObject upper = PlaceBuildingGrounded(towerMidPrefab, towerRoot.transform, "Tower_UpperStone", new Vector3(basePos.x, topY, basePos.z), 45f, upperSectionHeight, maxFootprint: 5.5f, makeMeshCollidersNonConvex: false, addSolidBoxFallback: false);
+                GameObject mid1 = PlaceBuildingGrounded(towerMidPrefab, towerRoot.transform, "Tower_Mid1Stone", new Vector3(basePos.x, mid1BaseY, basePos.z), 45f, mid1SectionHeight, maxFootprint: 7.2f, makeMeshCollidersNonConvex: false, addSolidBoxFallback: false);
+                float mid2BaseY = mid1BaseY + mid1SectionHeight - 0.40f;
+                if (mid1 != null && TryComputeRendererBounds(mid1, out Bounds m1b))
+                {
+                    mid2BaseY = m1b.max.y - 0.45f;
+                }
+
+                GameObject mid2 = PlaceBuildingGrounded(towerMidPrefab, towerRoot.transform, "Tower_Mid2Stone", new Vector3(basePos.x, mid2BaseY, basePos.z), 90f, mid2SectionHeight, maxFootprint: 6.3f, makeMeshCollidersNonConvex: false, addSolidBoxFallback: false);
+                float upperBaseY = mid2BaseY + mid2SectionHeight - 0.40f;
+                if (mid2 != null && TryComputeRendererBounds(mid2, out Bounds m2b))
+                {
+                    upperBaseY = m2b.max.y - 0.45f;
+                }
+
+                GameObject upper = PlaceBuildingGrounded(towerMidPrefab, towerRoot.transform, "Tower_UpperStone", new Vector3(basePos.x, upperBaseY, basePos.z), 135f, upperSectionHeight, maxFootprint: 5.5f, makeMeshCollidersNonConvex: false, addSolidBoxFallback: false);
                 if (upper != null && TryComputeRendererBounds(upper, out Bounds ub))
                 {
                     lanternBaseY = ub.max.y - basePos.y - 0.15f;
@@ -1438,62 +1485,187 @@ public static class BlackwaterTownBuilder
             }
         }
 
-        // Gallery Catwalk Deck + Glowing Lantern Room + Brass Mullions + Roof Dome
+        // Gallery Catwalk Deck + Railing Ring + Tall Glowing Lantern Room + Brass Mullions + Roof Dome + Spire
         GameObject deck = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
         deck.name = "Lighthouse_GalleryDeck";
         deck.transform.SetParent(towerRoot.transform, false);
         deck.transform.localPosition = new Vector3(0f, lanternBaseY, 0f);
-        deck.transform.localScale = new Vector3(5.6f, 0.22f, 5.6f);
+        deck.transform.localScale = new Vector3(6.2f, 0.28f, 6.2f);
         StripColliders(deck);
         SetMaterial(deck, brassMat, castShadows: false);
 
         GameObject lanternGlass = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
         lanternGlass.name = "Lighthouse_LanternGlass";
         lanternGlass.transform.SetParent(towerRoot.transform, false);
-        lanternGlass.transform.localPosition = new Vector3(0f, lanternBaseY + 1.35f, 0f);
-        lanternGlass.transform.localScale = new Vector3(3.2f, 1.15f, 3.2f);
+        lanternGlass.transform.localPosition = new Vector3(0f, lanternBaseY + 1.65f, 0f);
+        lanternGlass.transform.localScale = new Vector3(3.5f, 1.45f, 3.5f);
         StripColliders(lanternGlass);
         SetMaterial(lanternGlass, beaconGlowMat, castShadows: false);
 
-        for (int i = 0; i < 6; i++)
+        for (int i = 0; i < 8; i++)
         {
-            float rad = (i * 60f) * Mathf.Deg2Rad;
+            float rad = (i * 45f) * Mathf.Deg2Rad;
             GameObject post = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
             post.name = $"LanternMullion_{i}";
             post.transform.SetParent(towerRoot.transform, false);
-            post.transform.localPosition = new Vector3(Mathf.Cos(rad) * 1.7f, lanternBaseY + 1.35f, Mathf.Sin(rad) * 1.7f);
-            post.transform.localScale = new Vector3(0.16f, 1.25f, 0.16f);
+            post.transform.localPosition = new Vector3(Mathf.Cos(rad) * 1.85f, lanternBaseY + 1.65f, Mathf.Sin(rad) * 1.85f);
+            post.transform.localScale = new Vector3(0.15f, 1.55f, 0.15f);
             StripColliders(post);
             SetMaterial(post, brassMat, castShadows: false);
+
+            // Outer catwalk railing stanchions
+            GameObject railPost = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            railPost.name = $"GalleryRailPost_{i}";
+            railPost.transform.SetParent(towerRoot.transform, false);
+            railPost.transform.localPosition = new Vector3(Mathf.Cos(rad) * 2.95f, lanternBaseY + 0.65f, Mathf.Sin(rad) * 2.95f);
+            railPost.transform.localScale = new Vector3(0.10f, 0.55f, 0.10f);
+            StripColliders(railPost);
+            SetMaterial(railPost, brassMat, castShadows: false);
         }
 
         GameObject roofCap = GameObject.CreatePrimitive(PrimitiveType.Sphere);
         roofCap.name = "Lighthouse_RoofDome";
         roofCap.transform.SetParent(towerRoot.transform, false);
-        roofCap.transform.localPosition = new Vector3(0f, lanternBaseY + 2.55f, 0f);
-        roofCap.transform.localScale = new Vector3(3.9f, 1.7f, 3.9f);
+        roofCap.transform.localPosition = new Vector3(0f, lanternBaseY + 3.15f, 0f);
+        roofCap.transform.localScale = new Vector3(4.3f, 2.0f, 4.3f);
         StripColliders(roofCap);
         SetMaterial(roofCap, brassMat, castShadows: false);
 
-        // 1 optimized omni beacon glow + 1 rotating sweeping spotlight (no shadows)
-        AddOptimizedPointLight(towerRoot.transform, "Lighthouse_BeaconOmni", new Vector3(0f, lanternBaseY + 1.4f, 0f), new Color(1.0f, 0.88f, 0.56f), 4.0f, 45f);
+        GameObject spire = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        spire.name = "Lighthouse_Spire";
+        spire.transform.SetParent(towerRoot.transform, false);
+        spire.transform.localPosition = new Vector3(0f, lanternBaseY + 4.75f, 0f);
+        spire.transform.localScale = new Vector3(0.14f, 1.15f, 0.14f);
+        StripColliders(spire);
+        SetMaterial(spire, brassMat, castShadows: false);
 
+        // 1 optimized omni beacon glow illuminating the upper tower & island rocks at night
+        AddOptimizedPointLight(towerRoot.transform, "Lighthouse_BeaconOmni", new Vector3(0f, lanternBaseY + 1.70f, 0f), new Color(1.0f, 0.90f, 0.62f), 5.5f, 55f);
+
+        // Rotating Fresnel Beacon Assembly (Dual opposing volumetric light cones + dual sweeping Spot lights)
         GameObject spinner = new GameObject("Lighthouse_RotatingBeacon");
         spinner.transform.SetParent(towerRoot.transform, false);
-        spinner.transform.localPosition = new Vector3(0f, lanternBaseY + 1.4f, 0f);
-        spinner.AddComponent<LighthouseBeaconSpinner>().degreesPerSecond = 16f;
+        spinner.transform.localPosition = new Vector3(0f, lanternBaseY + 1.70f, 0f);
+        LighthouseBeaconSpinner beaconSpinner = spinner.AddComponent<LighthouseBeaconSpinner>();
+        beaconSpinner.degreesPerSecond = 20f;
+        beaconSpinner.lanternGlassRenderer = lanternGlass.GetComponent<Renderer>();
 
-        GameObject spotObj = new GameObject("BeaconSpot");
-        spotObj.transform.SetParent(spinner.transform, false);
-        spotObj.transform.localPosition = Vector3.zero;
-        spotObj.transform.localRotation = Quaternion.Euler(14f, 0f, 0f);
-        Light spot = spotObj.AddComponent<Light>();
-        spot.type = LightType.Spot;
-        spot.color = new Color(1.0f, 0.90f, 0.62f);
-        spot.intensity = 5.5f;
-        spot.range = 130f;
-        spot.spotAngle = 40f;
-        spot.shadows = LightShadows.None;
+        Material beamMat = CreateOrLoadLighthouseBeamMaterial();
+        Mesh beamMesh = BuildLighthouseBeamConeMesh(length: 185f, startRadius: 1.35f, endRadius: 16.5f, segments: 28);
+
+        var beamRends = new List<Renderer>(2);
+        var spotLights = new List<Light>(2);
+
+        for (int side = 0; side < 2; side++)
+        {
+            float yaw = side * 180f;
+
+            // Horizontal sweeping volumetric beam (~1.5° tilt) so it slices cleanly across the night sky
+            // high above all houses & trees on land without shining down into the town!
+            GameObject beamObj = new GameObject($"Lighthouse_VolumetricBeam_{side}");
+            beamObj.transform.SetParent(spinner.transform, false);
+            beamObj.transform.localPosition = Vector3.zero;
+            beamObj.transform.localRotation = Quaternion.Euler(1.5f, yaw, 0f);
+
+            MeshFilter mf = beamObj.AddComponent<MeshFilter>();
+            mf.sharedMesh = beamMesh;
+            MeshRenderer mr = beamObj.AddComponent<MeshRenderer>();
+            if (beamMat != null) mr.sharedMaterial = beamMat;
+            mr.shadowCastingMode = ShadowCastingMode.Off;
+            mr.receiveShadows = false;
+            beamRends.Add(mr);
+
+            // Narrow horizontal Spot light (0° pitch, 20° cone) kept strictly high above all town roofs
+            GameObject spotObj = new GameObject($"BeaconSpot_{side}");
+            spotObj.transform.SetParent(spinner.transform, false);
+            spotObj.transform.localPosition = Vector3.zero;
+            spotObj.transform.localRotation = Quaternion.Euler(0f, yaw, 0f);
+            Light spot = spotObj.AddComponent<Light>();
+            spot.type = LightType.Spot;
+            spot.color = new Color(1.0f, 0.91f, 0.65f);
+            spot.intensity = 7.5f;
+            spot.range = 140f;
+            spot.spotAngle = 20f;
+            spot.shadows = LightShadows.None;
+            spotLights.Add(spot);
+        }
+
+        beaconSpinner.beamRenderers = beamRends.ToArray();
+        beaconSpinner.sweepingSpotLights = spotLights.ToArray();
+    }
+
+    private static Material CreateOrLoadLighthouseBeamMaterial()
+    {
+        Material res = Resources.Load<Material>(LighthouseBeaconSpinner.BeamMaterialResourcePath);
+        if (res != null && res.shader != null && res.shader.isSupported)
+        {
+            return res;
+        }
+        Shader s = Shader.Find(LighthouseBeaconSpinner.BeamShaderName);
+        if (s != null && s.isSupported)
+        {
+            return new Material(s) { name = "BlackwaterLighthouseBeam_Runtime" };
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Builds an open-ended tapered cone mesh extending along +Z (uv.y = 0 at lantern lens -> 1 at beam tip)
+    /// for silky Fresnel-faded volumetric lighthouse beams.
+    /// </summary>
+    private static Mesh BuildLighthouseBeamConeMesh(float length, float startRadius, float endRadius, int segments)
+    {
+        Mesh mesh = new Mesh { name = "LighthouseBeamCone" };
+        int vertsPerRing = segments + 1;
+        Vector3[] verts = new Vector3[vertsPerRing * 2];
+        Vector3[] norms = new Vector3[vertsPerRing * 2];
+        Vector2[] uvs = new Vector2[vertsPerRing * 2];
+        int[] tris = new int[segments * 6];
+
+        float slope = (endRadius - startRadius) / Mathf.Max(0.1f, length);
+        for (int i = 0; i <= segments; i++)
+        {
+            float u = (float)i / segments;
+            float rad = u * Mathf.PI * 2f;
+            float cx = Mathf.Cos(rad);
+            float cy = Mathf.Sin(rad);
+            Vector3 n = new Vector3(cx, cy, -slope).normalized;
+
+            int i0 = i;
+            int i1 = i + vertsPerRing;
+
+            verts[i0] = new Vector3(cx * startRadius, cy * startRadius, 0.8f);
+            norms[i0] = n;
+            uvs[i0] = new Vector2(u, 0f);
+
+            verts[i1] = new Vector3(cx * endRadius, cy * endRadius, length);
+            norms[i1] = n;
+            uvs[i1] = new Vector2(u, 1f);
+        }
+
+        int ti = 0;
+        for (int i = 0; i < segments; i++)
+        {
+            int a = i;
+            int b = i + 1;
+            int c = i + vertsPerRing;
+            int d = i + 1 + vertsPerRing;
+
+            tris[ti++] = a;
+            tris[ti++] = c;
+            tris[ti++] = b;
+
+            tris[ti++] = b;
+            tris[ti++] = c;
+            tris[ti++] = d;
+        }
+
+        mesh.vertices = verts;
+        mesh.normals = norms;
+        mesh.uv = uvs;
+        mesh.triangles = tris;
+        mesh.RecalculateBounds();
+        return mesh;
     }
 
     private static void BuildLighthouseIslandDock(Transform parent, Material deckMat, Material pilingMat, Material glowMat)

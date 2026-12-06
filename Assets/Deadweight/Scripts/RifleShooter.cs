@@ -47,14 +47,24 @@ public class RifleShooter : MonoBehaviour
         UpdateAmmoHUD();
     }
 
+    void OnDisable()
+    {
+        isReloading = false;
+    }
+
     void Update()
     {
+        if (hotbar == null) hotbar = FindAnyObjectByType<HotbarManager>();
+        if (aimBehaviour == null) aimBehaviour = GetComponent<AimBehaviourBasic>();
+        if (aimCamera == null) aimCamera = Camera.main;
+
         if (BlackwaterInputGuard.IsUiBlockingGameplay
             || PlayerWaterSwimming.IsPlayerSwimming
             || (InsanityManager.Instance != null && InsanityManager.Instance.IsBedSequenceActive)) return;
 
+        bool aboardBoat = BoatController.ActiveBoat != null && BoatController.ActiveBoat.IsPlayerAboard;
         bool gunUnlocked = BlackwaterLoopManager.Instance == null || BlackwaterLoopManager.Instance.gunUnlocked;
-        bool carryingCooler = FishBoxChest.Instance != null && FishBoxChest.Instance.IsCarriedByPlayer;
+        bool carryingCooler = !aboardBoat && FishBoxChest.Instance != null && FishBoxChest.Instance.IsCarriedByPlayer;
         bool hasRifle = gunUnlocked && !carryingCooler && hotbar != null && hotbar.HasItemTypeEquipped(ItemType.Rifle);
         DeadweightHUD.Instance?.SetAmmoVisible(hasRifle && useMagazine);
 

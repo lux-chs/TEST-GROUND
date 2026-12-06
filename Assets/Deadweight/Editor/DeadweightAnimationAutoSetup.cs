@@ -20,7 +20,10 @@ public static class DeadweightAnimationAutoSetup
     private const string TreadingWaterPath = AnimRoot + "Treading_Water.fbx";
     private const string CarryingPath = AnimRoot + "Carrying.fbx";
     private const string PickingUpPath = AnimRoot + "Picking_Up.fbx";
+    private const string RifleAimPath = "Assets/3rdPerson+Fly/Animations/Idle/RifleAimIdle.fbx";
+    private const string UpperBodyMaskPath = AnimRoot + "Fishing_UpperBody.mask";
     private const string CarryMaskPath = AnimRoot + "Carry_UpperBody.mask";
+    public const string UpperBodyLayerName = "UpperBody";
     public const string CarryLayerName = "CarryLayer";
 
     static DeadweightAnimationAutoSetup()
@@ -129,6 +132,7 @@ public static class DeadweightAnimationAutoSetup
         AnimationClip treadClip = LoadFirstClip(TreadingWaterPath);
         AnimationClip carryClip = LoadFirstClip(CarryingPath);
         AnimationClip pickupClip = LoadFirstClip(PickingUpPath);
+        AnimationClip rifleAimClip = LoadFirstClip(RifleAimPath);
 
         if (lyingClip == null || standUpClip == null || swimClip == null || treadClip == null)
         {
@@ -144,6 +148,8 @@ public static class DeadweightAnimationAutoSetup
         bool carryAndPickupReady = (pickupClip == null || (existingPickup != null && existingPickup.speed >= 2.0f && existingPickup.transitions.Length >= 2 && HasParameter(controller, "PickUp")))
                                    && (carryClip == null || (hasCarryLayer && HasParameter(controller, "IsCarrying")));
 
+        bool rifleAimReady = rifleAimClip == null || IsRifleAimWiredOnUpperBody(controller, rifleAimClip);
+
         bool alreadyWired = FindState(baseSm, "StandUp") != null
                             && FindState(baseSm, "LyingDown") != null
                             && FindState(baseSm, "TreadingWater") != null
@@ -155,7 +161,8 @@ public static class DeadweightAnimationAutoSetup
                             && HasParameter(controller, "BedAnimSpeed")
                             && FindState(baseSm, "LyingDown").speedParameterActive
                             && FindState(baseSm, "LyingDown").speedParameter == "BedAnimSpeed"
-                            && carryAndPickupReady;
+                            && carryAndPickupReady
+                            && rifleAimReady;
 
         if (alreadyWired && !forceRewire)
         {
@@ -334,9 +341,107 @@ public static class DeadweightAnimationAutoSetup
             controller.layers = layers;
         }
 
+        // 6. Rifle ADS (Restore RifleAim state & Empty <-> RifleAim transitions on UpperBody layer!)
+        if (rifleAimClip != null)
+        {
+            WireRifleAimOnUpperBody(controller, rifleAimClip);
+        }
+
         EditorUtility.SetDirty(controller);
         AssetDatabase.SaveAssets();
-        Debug.Log("[Deadweight] Wired LyingDown, StandUp, TreadingWater, Swimming, PickingUp, and CarryLayer into CharacterController.controller.");
+        Debug.Log("[Deadweight] Wired LyingDown, StandUp, TreadingWater, Swimming, PickingUp, CarryLayer, and UpperBody RifleAim into CharacterController.controller.");
+    }
+
+    private static bool IsRifleAimWiredOnUpperBody(AnimatorController controller, AnimationClip rifleAimClip)
+    {
+        if (controller == null || !HasParameter(controller, "Aim")) return false;
+        AnimatorControllerLayer upperLayer = controller.layers.FirstOrDefault(l => l != null && l.name == UpperBodyLayerName);
+        if (upperLayer == null || upperLayer.stateMachine == null) return false;
+
+        AnimatorState emptyState = FindState(upperLayer.stateMachine, "Empty");
+        AnimatorState rifleAimState = FindState(upperLayer.stateMachine, "RifleAim");
+        if (emptyState == null || rifleAimState == null || rifleAimState.motion != rifleAimClip) return false;
+
+        bool hasEnter = emptyState.transitions.Any(t =>
+            t.destinationState == rifleAimState &&
+            t.conditions.Any(c => c.parameter == "Aim" && c.mode == AnimatorConditionMode.If));
+        bool hasExit = rifleAimState.transitions.Any(t =>
+            t.destinationState == emptyState &&
+            t.conditions.Any(c => c.parameter == "Aim" && c.mode == AnimatorConditionMode.IfNot));
+        return hasEnter && hasExit;
+    }
+
+    private static void WireRifleAimOnUpperBody(AnimatorController controller, AnimationClip rifleAimClip)
+    {
+        EnsureParameter(controller, "Aim", AnimatorControllerParameterType.Bool);
+
+        AnimatorControllerLayer[] layers = controller.layers;
+        int upperIdx = -1;
+        for (int i = 0; i < layers.Length; i++)
+        {
+            if (layers[i] != null && layers[i].name == UpperBodyLayerName)
+            {
+                upperIdx = i;
+                break;
+            }
+        }
+
+        if (upperIdx < 0)
+        {
+            controller.AddLayer(UpperBodyLayerName);
+            layers = controller.layers;
+            upperIdx = layers.Length - 1;
+        }
+
+        AnimatorControllerLayer upperLayer = layers[upperIdx];
+        AvatarMask mask = AssetDatabase.LoadAssetAtPath<AvatarMask>(UpperBodyMaskPath);
+        if (mask == null)
+        {
+            mask = new AvatarMask();
+            mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.Root, false);
+            mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.LeftLeg, false);
+            mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.RightLeg, false);
+            mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.Body, true);
+            mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.Head, true);
+            mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.LeftArm, true);
+            mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.RightArm, true);
+            mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.LeftFingers, true);
+            mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.RightFingers, true);
+            AssetDatabase.CreateAsset(mask, UpperBodyMaskPath);
+        }
+
+        upperLayer.avatarMask = mask;
+        upperLayer.blendingMode = AnimatorLayerBlendingMode.Override;
+        // AimBehaviourBasic blends UpperBody weight cleanly 0 -> 1 when ADS is active so non-ADS states stay clean
+        upperLayer.defaultWeight = 0f;
+        upperLayer.iKPass = false;
+
+        AnimatorStateMachine sm = upperLayer.stateMachine;
+        AnimatorState emptyState = GetOrCreateState(sm, "Empty", new Vector3(240f, 120f, 0f));
+        AnimatorState rifleAimState = GetOrCreateState(sm, "RifleAim", new Vector3(520f, 120f, 0f));
+        emptyState.motion = null;
+        rifleAimState.motion = rifleAimClip;
+        rifleAimState.speed = 1f;
+        sm.defaultState = emptyState;
+
+        // Clean any old Aim transitions to keep wiring idempotent
+        emptyState.transitions = emptyState.transitions
+            .Where(t => t.destinationState != rifleAimState)
+            .ToArray();
+        rifleAimState.transitions = new AnimatorStateTransition[0];
+
+        AnimatorStateTransition toAim = emptyState.AddTransition(rifleAimState);
+        toAim.hasExitTime = false;
+        toAim.duration = 0.12f;
+        toAim.AddCondition(AnimatorConditionMode.If, 0f, "Aim");
+
+        AnimatorStateTransition exitAim = rifleAimState.AddTransition(emptyState);
+        exitAim.hasExitTime = false;
+        exitAim.duration = 0.14f;
+        exitAim.AddCondition(AnimatorConditionMode.IfNot, 0f, "Aim");
+
+        layers[upperIdx] = upperLayer;
+        controller.layers = layers;
     }
 
     private static AvatarMask GetOrCreateCarryUpperBodyMask()

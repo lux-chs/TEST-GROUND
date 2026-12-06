@@ -104,6 +104,9 @@ public static class DeadweightUIBuilder
             }
         }
 
+        // Ensure cinematic sunset haze, warm bloom & ACES filmic grading are attached to Main Camera
+        BlackwaterAtmosphereFX.EnsureOnMainCamera();
+
         EnemySpawner spawner = Object.FindAnyObjectByType<EnemySpawner>();
         if (spawner == null) spawner = managersRoot.AddComponent<EnemySpawner>();
         insanity.enemySpawner = spawner;
@@ -394,30 +397,31 @@ public static class DeadweightUIBuilder
         hud.activeItemText = CreateLabel(activeItemObj.transform, "ActiveItemText", "", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, 14f, TextAlignmentOptions.Center, 462f, new Color(0.94f, 0.95f, 0.96f), 24f);
         activeItemObj.SetActive(false);
 
-        // 7. TOP-CENTER (below Objective Strip): Primary Interaction Indicator [E]
-        GameObject promptObj = CreatePanel(canvasObj.transform, "InteractionPrompt", new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Color(0.06f, 0.09f, 0.13f, 0.94f));
+        // 7. BOTTOM-LEFT: Contextual Interaction & Keybind Guide Popup (only shows when interacted!)
+        GameObject promptObj = CreatePanel(canvasObj.transform, "InteractionPrompt", Vector2.zero, Vector2.zero, new Color(0.06f, 0.09f, 0.13f, 0.94f));
         RectTransform promptRt = promptObj.GetComponent<RectTransform>();
-        promptRt.pivot = new Vector2(0.5f, 1f);
-        promptRt.anchoredPosition = new Vector2(0f, -72f);
-        promptRt.sizeDelta = new Vector2(720f, 40f);
+        promptRt.pivot = Vector2.zero;
+        promptRt.anchoredPosition = new Vector2(20f, 20f);
+        promptRt.sizeDelta = new Vector2(620f, 40f);
         Image promptBg = promptObj.GetComponent<Image>();
         BlackwaterUITheme.ApplySlicedSprite(promptBg, BlackwaterUITheme.Tooltip ?? BlackwaterUITheme.Panel, new Color(0.60f, 0.66f, 0.72f, 0.95f));
         promptBg.raycastTarget = false;
         hud.promptRoot = promptObj;
-        hud.promptText = CreateLabel(promptObj.transform, "PromptText", "", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, 17, TextAlignmentOptions.Center, 696f, new Color(0.98f, 0.95f, 0.84f), 34f);
+        hud.promptText = CreateLabel(promptObj.transform, "PromptText", "", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, 16, TextAlignmentOptions.Center, 580f, new Color(0.98f, 0.95f, 0.84f), 34f);
         hud.promptText.fontStyle = FontStyles.Bold;
+        promptObj.SetActive(false);
 
-        // 8. TOP-CENTER (stacked below Interaction Indicator): Dedicated Pickup Indicator [F]
-        GameObject pickupObj = CreatePanel(canvasObj.transform, "PickupPromptPanel", new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Color(0.06f, 0.12f, 0.10f, 0.94f));
+        // 8. BOTTOM-LEFT (stacked above Interaction Guide): Dedicated Pickup Indicator [F]
+        GameObject pickupObj = CreatePanel(canvasObj.transform, "PickupPromptPanel", Vector2.zero, Vector2.zero, new Color(0.06f, 0.12f, 0.10f, 0.94f));
         RectTransform pickupRt = pickupObj.GetComponent<RectTransform>();
-        pickupRt.pivot = new Vector2(0.5f, 1f);
-        pickupRt.anchoredPosition = new Vector2(0f, -120f);
-        pickupRt.sizeDelta = new Vector2(380f, 36f);
+        pickupRt.pivot = Vector2.zero;
+        pickupRt.anchoredPosition = new Vector2(20f, 68f);
+        pickupRt.sizeDelta = new Vector2(360f, 36f);
         Image pickupBg = pickupObj.GetComponent<Image>();
         BlackwaterUITheme.ApplySlicedSprite(pickupBg, BlackwaterUITheme.Tooltip ?? BlackwaterUITheme.Panel, new Color(0.55f, 0.76f, 0.66f, 0.95f));
         pickupBg.raycastTarget = false;
         hud.pickupPromptRoot = pickupObj;
-        hud.pickupPromptText = CreateLabel(pickupObj.transform, "PickupPromptText", "[F] Pick up Item", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, 16, TextAlignmentOptions.Center, 360f, new Color(0.86f, 1f, 0.90f), 30f);
+        hud.pickupPromptText = CreateLabel(pickupObj.transform, "PickupPromptText", "[F] Pick up Item", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, 15, TextAlignmentOptions.Center, 340f, new Color(0.86f, 1f, 0.90f), 30f);
         hud.pickupPromptText.fontStyle = FontStyles.Bold;
         pickupObj.SetActive(false);
 
@@ -448,7 +452,7 @@ public static class DeadweightUIBuilder
         hud.ammoText.fontStyle = FontStyles.Bold;
         ammoPanel.SetActive(false);
 
-        // 10. BOTTOM-LEFT: Compact Controls Quick-Strip (auto-disabled after Day 3)
+        // 10. BOTTOM-LEFT: Legacy Controls Quick-Strip (kept hidden so only contextual interaction guides appear)
         GameObject ctrlStrip = CreatePanel(canvasObj.transform, "ControlsQuickStrip", new Vector2(0f, 0f), new Vector2(0f, 0f), new Color(0.05f, 0.08f, 0.11f, 0.86f));
         RectTransform ctrlRt = ctrlStrip.GetComponent<RectTransform>();
         ctrlRt.pivot = new Vector2(0f, 0f);
@@ -462,6 +466,7 @@ public static class DeadweightUIBuilder
         ctrlLbl.fontSizeMin = 10.5f;
         ctrlLbl.fontSizeMax = 13.5f;
         ctrlLbl.textWrappingMode = TextWrappingModes.NoWrap;
+        ctrlStrip.SetActive(false);
         hud.controlsQuickStripRoot = ctrlStrip;
 
         // Legacy Fishing Progress Bar (kept hidden; FishingIndicatorUI handles modern fishing UI)
@@ -525,10 +530,11 @@ public static class DeadweightUIBuilder
         if (flowMgr != null)
         {
             flowMgr.pausePanel = pausePanel;
-            flowMgr.resumeButton = CreateButton(pausePanel.transform, "ResumeBtn", "RESUME GAME [Esc / P]", new Vector2(0.5f, 0.67f), new Vector2(420f, 56f), new Color(0.20f, 0.45f, 0.30f, 1f), 21);
-            flowMgr.pauseSettingsButton = CreateButton(pausePanel.transform, "PauseSettingsBtn", "SETTINGS & CONTROLS", new Vector2(0.5f, 0.50f), new Vector2(420f, 56f), new Color(0.18f, 0.25f, 0.34f, 1f), 20);
-            flowMgr.pauseLobbyButton = CreateButton(pausePanel.transform, "PauseLobbyBtn", "RETURN TO MAIN MENU", new Vector2(0.5f, 0.33f), new Vector2(420f, 56f), new Color(0.45f, 0.25f, 0.16f, 1f), 20);
-            flowMgr.pauseQuitButton = CreateButton(pausePanel.transform, "PauseQuitBtn", "QUIT GAME", new Vector2(0.5f, 0.16f), new Vector2(420f, 56f), new Color(0.22f, 0.14f, 0.16f, 1f), 20);
+            flowMgr.resumeButton = CreateButton(pausePanel.transform, "ResumeBtn", "RESUME GAME [Esc / P]", new Vector2(0.5f, 0.72f), new Vector2(420f, 52f), new Color(0.20f, 0.45f, 0.30f, 1f), 21);
+            flowMgr.pauseAchievementsButton = CreateButton(pausePanel.transform, "PauseAchievementsBtn", "ACHIEVEMENTS", new Vector2(0.5f, 0.57f), new Vector2(420f, 52f), new Color(0.32f, 0.25f, 0.14f, 1f), 20);
+            flowMgr.pauseSettingsButton = CreateButton(pausePanel.transform, "PauseSettingsBtn", "SETTINGS & CONTROLS", new Vector2(0.5f, 0.43f), new Vector2(420f, 52f), new Color(0.18f, 0.25f, 0.34f, 1f), 20);
+            flowMgr.pauseLobbyButton = CreateButton(pausePanel.transform, "PauseLobbyBtn", "RETURN TO MAIN MENU", new Vector2(0.5f, 0.29f), new Vector2(420f, 52f), new Color(0.45f, 0.25f, 0.16f, 1f), 20);
+            flowMgr.pauseQuitButton = CreateButton(pausePanel.transform, "PauseQuitBtn", "QUIT GAME", new Vector2(0.5f, 0.15f), new Vector2(420f, 52f), new Color(0.22f, 0.14f, 0.16f, 1f), 20);
             flowMgr.WirePauseButtons();
         }
         pausePanel.SetActive(false);
@@ -1263,9 +1269,10 @@ public static class DeadweightUIBuilder
         CreateLabel(mainPanel.transform, "TitleText", "DEADWEIGHT", new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -82f), 56, TextAlignmentOptions.Center, 600f, new Color(0.95f, 0.91f, 0.89f));
         CreateLabel(mainPanel.transform, "SubtitleText", "<i>Every cast pulls the truth closer to the surface.</i>", new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -148f), 20, TextAlignmentOptions.Center, 560f, new Color(0.82f, 0.38f, 0.38f));
 
-        menuMgr.enterLobbyButton = CreateButton(mainPanel.transform, "EnterLobbyBtn", "PLAY — ENTER LOBBY", new Vector2(0.5f, 0.56f), new Vector2(460f, 68f), new Color(0.58f, 0.15f, 0.18f, 1f), 24);
-        menuMgr.menuSettingsButton = CreateButton(mainPanel.transform, "MenuSettingsBtn", "SETTINGS & CONTROLS", new Vector2(0.5f, 0.42f), new Vector2(460f, 58f), new Color(0.18f, 0.24f, 0.32f, 1f), 22);
-        menuMgr.menuQuitButton = CreateButton(mainPanel.transform, "MenuQuitBtn", "QUIT GAME", new Vector2(0.5f, 0.29f), new Vector2(460f, 58f), new Color(0.16f, 0.16f, 0.20f, 1f), 22);
+        menuMgr.enterLobbyButton = CreateButton(mainPanel.transform, "EnterLobbyBtn", "PLAY — ENTER LOBBY", new Vector2(0.5f, 0.58f), new Vector2(460f, 64f), new Color(0.58f, 0.15f, 0.18f, 1f), 24);
+        menuMgr.menuAchievementsButton = CreateButton(mainPanel.transform, "MenuAchievementsBtn", "ACHIEVEMENTS", new Vector2(0.5f, 0.45f), new Vector2(460f, 56f), new Color(0.32f, 0.25f, 0.14f, 1f), 21);
+        menuMgr.menuSettingsButton = CreateButton(mainPanel.transform, "MenuSettingsBtn", "SETTINGS & CONTROLS", new Vector2(0.5f, 0.33f), new Vector2(460f, 56f), new Color(0.18f, 0.24f, 0.32f, 1f), 21);
+        menuMgr.menuQuitButton = CreateButton(mainPanel.transform, "MenuQuitBtn", "QUIT GAME", new Vector2(0.5f, 0.21f), new Vector2(460f, 56f), new Color(0.16f, 0.16f, 0.20f, 1f), 21);
 
         CreateLabel(mainPanel.transform, "FooterHint", "Click a button or press [Enter] to continue", new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 42f), 17, TextAlignmentOptions.Center, 540f, new Color(0.60f, 0.64f, 0.68f));
 
@@ -1315,7 +1322,7 @@ public static class DeadweightUIBuilder
             "Interact (Vance / Barnaby / Fish Cooler / Boat / Bed): [E]   |   Pick Up: [F]   |   Boat Deck Walk: [C]   |   Blessing: [B]\n" +
             "Hotbar: [1-4] or Scroll   |   Drop: [G]   |   Fish Cooler Bag: [I / Tab]   |   Sanity Pill: [H]   |   HP Pill: [J]\n" +
             "Fishing: Hold [LMB] Cast & Reel   [RMB] Cancel   |   Rifle: [RMB] Aim   [LMB] Fire   [R] Reload\n" +
-            "Return to Harbor: [V]   |   Pause: [Esc / P]";
+            "Return to Harbor: [V]   |   Achievements: [K]   |   Pause: [Esc / P]";
         CreateLabel(settingsPanel.transform, "ControlsReference", controlsRef, new Vector2(0.5f, 0.30f), new Vector2(0.5f, 0.30f), Vector2.zero, 17, TextAlignmentOptions.Center, 960f, new Color(0.84f, 0.88f, 0.92f), 160f);
 
         menuMgr.closeSettingsButton = CreateButton(settingsPanel.transform, "CloseSettingsBtn", "DONE / BACK", new Vector2(0.5f, 0.10f), new Vector2(280f, 56f), new Color(0.55f, 0.15f, 0.18f, 1f), 22);

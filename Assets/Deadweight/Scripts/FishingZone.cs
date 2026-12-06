@@ -78,7 +78,7 @@ public class FishingZone : MonoBehaviour
 
         if (!IsPlayerInZone && controller != null)
         {
-            controller.SetActiveZone(null);
+            controller.ClearActiveZone(this);
         }
     }
 
@@ -91,7 +91,7 @@ public class FishingZone : MonoBehaviour
                 : null;
             if (controller != null)
             {
-                controller.SetActiveZone(null);
+                controller.ClearActiveZone(this);
             }
         }
 

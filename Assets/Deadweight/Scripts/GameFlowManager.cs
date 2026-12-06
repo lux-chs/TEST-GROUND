@@ -18,6 +18,7 @@ public class GameFlowManager : MonoBehaviour
     [Header("Pause UI References")]
     public GameObject pausePanel;
     public Button resumeButton;
+    public Button pauseAchievementsButton;
     public Button pauseSettingsButton;
     public Button pauseLobbyButton;
     public Button pauseQuitButton;
@@ -59,10 +60,42 @@ public class GameFlowManager : MonoBehaviour
 
     public void WirePauseButtons()
     {
+        EnsurePauseAchievementsButton();
         BindPauseBtn(resumeButton, ResumeFromPause);
+        BindPauseBtn(pauseAchievementsButton, () => DeadweightAchievementUI.GetOrCreate()?.OpenFromMenuPanel(pausePanel));
         BindPauseBtn(pauseSettingsButton, () => DeadweightMenuLobby.Instance?.OpenSettingsFromPause());
         BindPauseBtn(pauseLobbyButton, RestartCurrentScene);
         BindPauseBtn(pauseQuitButton, () => DeadweightMenuLobby.Instance?.QuitGame());
+    }
+
+    private void EnsurePauseAchievementsButton()
+    {
+        if (pausePanel == null || pauseAchievementsButton != null) return;
+        Transform existing = pausePanel.transform.Find("PauseAchievementsBtn");
+        if (existing != null)
+        {
+            pauseAchievementsButton = existing.GetComponent<Button>();
+            return;
+        }
+
+        // Re-space existing pause buttons cleanly to fit Achievements
+        SetButtonAnchorY(resumeButton, 0.72f);
+        pauseAchievementsButton = DeadweightUIBuilder.CreateButton(
+            pausePanel.transform, "PauseAchievementsBtn", "ACHIEVEMENTS",
+            new Vector2(0.5f, 0.57f), new Vector2(420f, 52f), new Color(0.32f, 0.25f, 0.14f, 1f), 20);
+        SetButtonAnchorY(pauseSettingsButton, 0.43f);
+        SetButtonAnchorY(pauseLobbyButton, 0.29f);
+        SetButtonAnchorY(pauseQuitButton, 0.15f);
+    }
+
+    private static void SetButtonAnchorY(Button btn, float anchorY)
+    {
+        if (btn == null) return;
+        RectTransform rt = btn.GetComponent<RectTransform>();
+        if (rt == null) return;
+        rt.anchorMin = new Vector2(rt.anchorMin.x, anchorY);
+        rt.anchorMax = new Vector2(rt.anchorMax.x, anchorY);
+        rt.anchoredPosition = new Vector2(rt.anchoredPosition.x, 0f);
     }
 
     private static void BindPauseBtn(Button btn, UnityEngine.Events.UnityAction action)
@@ -121,6 +154,11 @@ public class GameFlowManager : MonoBehaviour
         }
 
         if (FishBoxUI.Instance != null && FishBoxUI.Instance.IsOpen)
+        {
+            return;
+        }
+
+        if (DeadweightAchievementUI.Instance != null && DeadweightAchievementUI.Instance.IsOpen)
         {
             return;
         }
@@ -261,6 +299,7 @@ public class GameFlowManager : MonoBehaviour
         canLoadCheckpointOnEnd = false;
         currentState = GameState.Ended;
         Time.timeScale = 1f;
+        DeadweightAchievementManager.GetOrCreate()?.RecordEndingCompleted("clear_waters");
 
         if (graveEpilogueRoot == null)
         {
@@ -287,6 +326,7 @@ public class GameFlowManager : MonoBehaviour
         canLoadCheckpointOnEnd = false;
         currentState = GameState.Ended;
         Time.timeScale = 1f;
+        DeadweightAchievementManager.GetOrCreate()?.RecordEndingCompleted("pills_lie");
 
         GraveEpilogueCutscene.GetOrCreate().PlayEnding(
             GraveEpilogueCutscene.EndingCutsceneKind.ThePillsLie,
@@ -300,6 +340,7 @@ public class GameFlowManager : MonoBehaviour
         if (currentState == GameState.Ended) return;
         currentState = GameState.Ended;
         Time.timeScale = 1f;
+        DeadweightAchievementManager.GetOrCreate()?.RecordEndingCompleted("consumed_deep");
 
         int day = InsanityManager.Instance != null ? InsanityManager.Instance.currentDay : 1;
         bool eligibleForDay3Checkpoint = day >= 3;
@@ -360,6 +401,7 @@ public class GameFlowManager : MonoBehaviour
         currentState = GameState.Ended;
         Time.timeScale = 0f;
         UnlockCursor();
+        DeadweightAchievementManager.GetOrCreate()?.RecordLeviathanSecretDeath();
 
         int day = InsanityManager.Instance != null ? InsanityManager.Instance.currentDay : 1;
         bool eligibleForDay3Checkpoint = day >= 3;

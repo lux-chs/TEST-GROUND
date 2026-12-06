@@ -84,8 +84,8 @@ public static class DeepLureFishCatalog
         public void SetJawOpen(float open01)
         {
             float t = Mathf.Clamp01(open01);
-            if (upperJawPivot != null) upperJawPivot.localRotation = Quaternion.Euler(-t * 36f, 0f, 0f);
-            if (lowerJawPivot != null) lowerJawPivot.localRotation = Quaternion.Euler(t * 48f, 0f, 0f);
+            if (upperJawPivot != null) upperJawPivot.localRotation = Quaternion.Euler(-t * 26f, 0f, 0f);
+            if (lowerJawPivot != null) lowerJawPivot.localRotation = Quaternion.Euler(t * 46f, 0f, 0f);
         }
     }
 
@@ -473,10 +473,10 @@ public static class DeepLureFishCatalog
                 flavorText = "LEGENDARY MYTHIC — A colossal abyssal titan. Few who hook it live to tell the tale.",
                 minWeightKg = 480.0f, maxWeightKg = 1150.0f, baseLengthMeters = 6.80f, // BIGGGG!!
                 basePrice = 540, pricePerKg = 0.75f, tierWeight = 0.70f, fightDifficulty = 3.30f,
-                bodyColor = new Color(0.16f, 0.54f, 0.66f), accentColor = new Color(0.08f, 0.26f, 0.38f),
-                emissionColor = new Color(0.16f, 0.92f, 0.88f), emissionIntensity = 1.45f,
-                metallic = 0.32f, smoothness = 0.78f,
-                proportionScale = new Vector3(1.24f, 1.24f, 1.32f), silhouette = SilhouetteKind.Leviathan
+                bodyColor = new Color(0.08f, 0.24f, 0.30f), accentColor = new Color(0.06f, 0.22f, 0.30f),
+                emissionColor = new Color(0.16f, 0.92f, 0.88f), emissionIntensity = 1.15f,
+                metallic = 0.24f, smoothness = 0.72f,
+                proportionScale = new Vector3(1.12f, 1.12f, 1.18f), silhouette = SilhouetteKind.Leviathan
             }
         };
     }
@@ -781,6 +781,15 @@ public static class DeepLureFishCatalog
             ? overrideTargetLengthMeters
             : ComputeTargetLengthMeters(def, weightKg);
 
+        if (def != null && def.silhouette == SilhouetteKind.Leviathan)
+        {
+            GameObject levHolder = new GameObject("FishModelNormalized");
+            levHolder.transform.SetParent(root.transform, false);
+            LeviathanVisualBuilder.BuildLeviathanVisual(levHolder.transform, def, root, isAmbushCutscene: buildArticulatedLeviathanJaws);
+            levHolder.transform.localScale = Vector3.Scale(def.proportionScale, Vector3.one * targetLength);
+            return root;
+        }
+
         GameObject prefab = ResolveBestPrefabForSpecies(def, out bool isExactDeepLureOverride);
 
         if (def != null && def.silhouette == SilhouetteKind.Squid && prefab == null)
@@ -801,7 +810,8 @@ public static class DeepLureFishCatalog
             inst.transform.localScale = Vector3.one;
 
             StripPhysicsAndHideLod1(inst);
-            NormalizeMeshToUnitLengthForwardZ(inst, out Vector3 normalizedSize);
+            bool isPsxPackFish = prefab.name.StartsWith("PSX_", StringComparison.OrdinalIgnoreCase);
+            NormalizeMeshToUnitLengthForwardZ(inst, out Vector3 normalizedSize, isPsxPackFish);
 
             if (def != null)
             {
@@ -874,7 +884,7 @@ public static class DeepLureFishCatalog
         }
     }
 
-    private static void NormalizeMeshToUnitLengthForwardZ(GameObject inst, out Vector3 normalizedExtents)
+    private static void NormalizeMeshToUnitLengthForwardZ(GameObject inst, out Vector3 normalizedExtents, bool rollPsxUpright = false)
     {
         normalizedExtents = new Vector3(0.24f, 0.34f, 1.0f);
         Renderer[] renderers = inst.GetComponentsInChildren<Renderer>(false);
@@ -882,11 +892,19 @@ public static class DeepLureFishCatalog
 
         if (!TryComputeCombinedBounds(renderers, out Bounds b)) return;
 
-        // Align the longest horizontal axis with local +Z (fish nose-to-tail).
-        // Never auto-roll around Z, because sharks & catfish have pectoral fins wider than dorsal height.
+        // 1. Align the longest horizontal axis with local +Z (fish nose-to-tail).
         if (b.size.x > b.size.z * 1.15f)
         {
             inst.transform.localRotation = Quaternion.Euler(0f, 90f, 0f);
+            TryComputeCombinedBounds(renderers, out b);
+        }
+
+        // 2. CursedLake PSXPack FBX models export lying flat on their side from Blender (dorsal height along X).
+        // Roll ONLY PSXPack fish +90 deg around Z so they stand upright, while Quaternius (Shark/MantaRay)
+        // and Pixit3D models keep their native upright orientation without pectoral fins triggering a sideways flip!
+        if (rollPsxUpright && b.size.x > b.size.y * 1.12f)
+        {
+            inst.transform.localRotation = Quaternion.Euler(0f, 0f, 90f) * inst.transform.localRotation;
             TryComputeCombinedBounds(renderers, out b);
         }
 
@@ -1048,7 +1066,8 @@ public static class DeepLureFishCatalog
                 if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", def.smoothness);
                 if (m.HasProperty("_Glossiness")) m.SetFloat("_Glossiness", def.smoothness);
 
-                if (def.emissionIntensity > 0.01f && m.HasProperty("_EmissionColor"))
+                bool isDarkEyeSlot = !hasTex && lum < 0.14f;
+                if (!isDarkEyeSlot && def.emissionIntensity > 0.01f && m.HasProperty("_EmissionColor"))
                 {
                     m.EnableKeyword("_EMISSION");
                     m.SetColor("_EmissionColor", def.emissionColor * def.emissionIntensity);
@@ -1103,95 +1122,9 @@ public static class DeepLureFishCatalog
                 break;
 
             case SilhouetteKind.Leviathan:
-                if (buildArticulatedLeviathanJaws)
-                {
-                    AddLeviathanCutsceneAuraAndJaws(holder, def, normSize, root);
-                }
-                else
-                {
-                    AddSubtleMythicLight(holder, new Color(0.16f, 0.92f, 0.90f), 3.2f, 9.0f);
-                }
+                // Handled directly by LeviathanVisualBuilder with articulated sculpted jaws & controlled aura light.
                 break;
         }
-    }
-
-    private static void AddLeviathanCutsceneAuraAndJaws(Transform holder, FishSpeciesDef def, Vector3 normSize, GameObject root)
-    {
-        float halfLen = normSize.z * 0.5f;
-        float halfH = normSize.y * 0.5f;
-        float halfW = normSize.x * 0.5f;
-
-        Material spineMat = CreateAccentMaterial(new Color(0.10f, 0.34f, 0.46f), 0.75f, 0.35f, new Color(0.14f, 0.96f, 0.90f), 2.2f);
-        Material eyeMat = CreateAccentMaterial(new Color(1.0f, 0.82f, 0.20f), 0.95f, 0.1f, new Color(1.0f, 0.64f, 0.10f), 4.2f);
-        Material toothMat = CreateAccentMaterial(new Color(0.92f, 0.90f, 0.82f), 0.72f, 0.08f);
-        Material mawMat = CreateAccentMaterial(new Color(0.28f, 0.03f, 0.06f), 0.35f, 0f, new Color(0.45f, 0.04f, 0.06f), 0.6f);
-
-        // Glowing dorsal abyssal spine ridge
-        for (int i = 0; i < 6; i++)
-        {
-            float t = i / 5f;
-            float zPos = Mathf.Lerp(halfLen * 0.54f, -halfLen * 0.54f, t);
-            float spineH = Mathf.Lerp(0.18f, 0.09f, t);
-            CreateCleanPrimitive(PrimitiveType.Cube, $"LeviathanSpine_{i}", holder,
-                new Vector3(0f, halfH * 0.85f + spineH * 0.35f, zPos),
-                Quaternion.Euler(-34f, 0f, 0f),
-                new Vector3(0.030f, spineH, 0.082f), spineMat);
-        }
-
-        // Twin curved abyssal horn crests + piercing glowing amber predator eyes
-        for (int side = -1; side <= 1; side += 2)
-        {
-            CreateCleanPrimitive(PrimitiveType.Cylinder, "LeviathanHorn", holder,
-                new Vector3(side * (halfW * 0.50f), halfH * 0.64f, halfLen * 0.44f),
-                Quaternion.Euler(-48f, side * 22f, side * -28f),
-                new Vector3(0.032f, 0.17f, 0.032f), spineMat);
-
-            CreateCleanPrimitive(PrimitiveType.Sphere, "LeviathanEye", holder,
-                new Vector3(side * (halfW * 0.58f), halfH * 0.20f, halfLen * 0.62f),
-                Quaternion.identity,
-                Vector3.one * 0.072f, eyeMat);
-        }
-
-        // Articulated Upper & Lower Jaws with jagged predator fangs (opens wide in the Easter egg!)
-        LeviathanJawRig rig = root.GetComponent<LeviathanJawRig>() ?? root.AddComponent<LeviathanJawRig>();
-
-        GameObject upperPivot = new GameObject("UpperJawPivot");
-        upperPivot.transform.SetParent(holder, false);
-        upperPivot.transform.localPosition = new Vector3(0f, 0.02f, halfLen * 0.72f);
-        rig.upperJawPivot = upperPivot.transform;
-
-        CreateCleanPrimitive(PrimitiveType.Cube, "UpperJawPlate", upperPivot.transform,
-            new Vector3(0f, 0.032f, 0.095f), Quaternion.identity,
-            new Vector3(halfW * 0.95f, 0.055f, 0.19f), spineMat);
-
-        GameObject lowerPivot = new GameObject("LowerJawPivot");
-        lowerPivot.transform.SetParent(holder, false);
-        lowerPivot.transform.localPosition = new Vector3(0f, -0.04f, halfLen * 0.70f);
-        rig.lowerJawPivot = lowerPivot.transform;
-
-        CreateCleanPrimitive(PrimitiveType.Cube, "LowerJawPlate", lowerPivot.transform,
-            new Vector3(0f, -0.032f, 0.095f), Quaternion.identity,
-            new Vector3(halfW * 0.90f, 0.050f, 0.20f), spineMat);
-
-        CreateCleanPrimitive(PrimitiveType.Sphere, "InnerMaw", holder,
-            new Vector3(0f, -0.01f, halfLen * 0.78f), Quaternion.identity,
-            new Vector3(halfW * 0.80f, halfH * 0.58f, 0.15f), mawMat);
-
-        for (int i = 0; i < 6; i++)
-        {
-            float angle = Mathf.Lerp(-70f, 70f, i / 5f) * Mathf.Deg2Rad;
-            float tx = Mathf.Sin(angle) * halfW * 0.42f;
-            float tz = 0.085f + Mathf.Cos(angle) * 0.080f;
-            CreateCleanPrimitive(PrimitiveType.Cylinder, $"UpperFang_{i}", upperPivot.transform,
-                new Vector3(tx, -0.018f, tz), Quaternion.Euler(14f, 0f, 0f),
-                new Vector3(0.015f, 0.046f, 0.015f), toothMat);
-            CreateCleanPrimitive(PrimitiveType.Cylinder, $"LowerFang_{i}", lowerPivot.transform,
-                new Vector3(tx, 0.018f, tz), Quaternion.Euler(-14f, 0f, 0f),
-                new Vector3(0.015f, 0.046f, 0.015f), toothMat);
-        }
-
-        rig.SetJawOpen(0.16f);
-        rig.auraLight = AddSubtleMythicLight(holder, new Color(0.18f, 0.94f, 0.88f), 4.2f, 12.0f);
     }
 
     private static void BuildSquidVisual(Transform root, FishSpeciesDef def, float targetLength)

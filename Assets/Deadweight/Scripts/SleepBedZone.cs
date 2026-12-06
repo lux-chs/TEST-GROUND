@@ -20,7 +20,11 @@ public class SleepBedZone : MonoBehaviour
 
         bool monstersNearby = ShadowEnemy.ActiveEnemies.Count > 0 || BossEnemy.ActiveBosses.Count > 0;
 
-        if (monstersNearby)
+        if (mgr.IsPeaceRestored || mgr.IsBossDefeated)
+        {
+            DeadweightHUD.Instance?.ShowPrompt("Cabin Bed — The fog has lifted. Go to your cabin basement.");
+        }
+        else if (monstersNearby)
         {
             DeadweightHUD.Instance?.ShowPrompt("Cabin Bed — [E] Rest (Danger Nearby!)");
         }
@@ -60,6 +64,12 @@ public class SleepBedZone : MonoBehaviour
 
         if (Input.GetKeyDown(KeyCode.E) && BlackwaterInputGuard.TryConsumeInteract())
         {
+            if (mgr.IsPeaceRestored || mgr.IsBossDefeated)
+            {
+                DeadweightHUD.Instance?.ShowActionError("The fog has lifted — go down to your cabin basement to face what you locked away.", 3.6f);
+                return;
+            }
+
             if (monstersNearby)
             {
                 DeadweightHUD.Instance?.ShowActionError("You may not rest now, there are monsters nearby", 3.6f);

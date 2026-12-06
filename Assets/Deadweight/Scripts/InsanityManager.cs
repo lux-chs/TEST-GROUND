@@ -50,19 +50,23 @@ public class InsanityManager : MonoBehaviour
 
     [Header("Atmosphere Scaling (Fog & Darkness)")]
     public bool controlFogAndLighting = true;
+    [Tooltip("Showcases the Hero Golden Sunset while on the Main Menu / Lobby screens.")]
+    public bool showcaseSunsetInMenu = true;
+    [Tooltip("Optional override: locks the Hero Golden Sunset atmosphere across all daily phases.")]
+    public bool alwaysUseHeroSunset = false;
     public Light sunOrMoonLight;
-    public float calmFogDensity = 0.01f;
-    public float peakFogDensity = 0.085f;
-    public Color calmFogColor = new Color(0.16f, 0.20f, 0.24f);
-    public Color peakFogColor = new Color(0.05f, 0.015f, 0.02f);
-    public Color calmAmbientColor = new Color(0.28f, 0.30f, 0.34f);
-    public Color peakAmbientColor = new Color(0.05f, 0.02f, 0.025f);
-    public Color peacefulDawnFogColor = new Color(0.58f, 0.52f, 0.45f);
-    public Color peacefulDawnAmbient = new Color(0.45f, 0.42f, 0.38f);
-    public float calmLightIntensity = 0.9f;
-    public float peakLightIntensity = 0.12f;
-    public float peacefulLightIntensity = 1.1f;
-    public float atmosphereLerpSpeed = 1.5f;
+    public float calmFogDensity = 0.008f;
+    public float peakFogDensity = 0.065f;
+    public Color calmFogColor = new Color(0.52f, 0.27f, 0.21f);
+    public Color peakFogColor = new Color(0.06f, 0.015f, 0.022f);
+    public Color calmAmbientColor = new Color(0.46f, 0.24f, 0.26f);
+    public Color peakAmbientColor = new Color(0.06f, 0.02f, 0.028f);
+    public Color peacefulDawnFogColor = new Color(0.70f, 0.66f, 0.62f);
+    public Color peacefulDawnAmbient = new Color(0.50f, 0.60f, 0.74f);
+    public float calmLightIntensity = 1.42f;
+    public float peakLightIntensity = 0.18f;
+    public float peacefulLightIntensity = 1.38f;
+    public float atmosphereLerpSpeed = 1.85f;
 
     [Header("Audio Scaling (Optional)")]
     public AudioSource heartbeatSource;
@@ -96,6 +100,7 @@ public class InsanityManager : MonoBehaviour
     private bool bossHooked;
     private bool bossDefeated;
     private bool peaceRestored;
+    private float sanityAtBossDefeat = -1f;
     private bool isBedSequenceActive;
     private Coroutine bedSequenceCoroutine;
     private Coroutine sunsetTransitionCoroutine;
@@ -105,6 +110,11 @@ public class InsanityManager : MonoBehaviour
     private float currentTimeOfDay = 0f;
     private float targetTimeOfDay = 0f;
     private Material runtimeSkyboxMaterial;
+    private BlackwaterAtmosphereFX cachedAtmosphereFX;
+    private BlackwaterAtmospherePresets.AtmosphereState activeAtmosphere;
+    private bool hasInitializedAtmosphere;
+    private float lastGiUpdateTime = -10f;
+    private float lastGiTimeOfDay = -1f;
 
     public bool IsBedSequenceActive => isBedSequenceActive;
     public DailyPhase CurrentPhase => currentPhase;
@@ -128,9 +138,11 @@ public class InsanityManager : MonoBehaviour
     public float NormalizedSanity => maxInsanity > 0f ? Mathf.Clamp01(SanityPercent / maxInsanity) : 1f;
     public bool IsPeakInsanity => peakReached || insanity >= maxInsanity;
     public bool IsPeaceRestored => peaceRestored;
-    public bool IsBossCatchReady => IsLastDay && (IsPeakInsanity || catchesToday >= targetCatchesToday) && !bossHooked && !bossDefeated;
+    public bool IsBossCatchReady => IsLastDay && catchesToday >= targetCatchesToday && !bossHooked && !bossDefeated && !IsPeakInsanity;
     public bool IsBossActive => bossHooked && !bossDefeated;
     public bool IsBossDefeated => bossDefeated;
+    /// <summary>Exact Sanity % snapshotted at the moment the Day 5 Boss was defeated (before Ending 1 clears fog/insanity).</summary>
+    public float FinalEndingSanityPercent => sanityAtBossDefeat >= 0f ? sanityAtBossDefeat : SanityPercent;
     public int TotalCatches => totalCatches;
     public int LastShiftBaseWage { get; private set; }
     public int LastShiftBonus { get; private set; }
@@ -194,19 +206,24 @@ public class InsanityManager : MonoBehaviour
             RenderSettings.sun = sunOrMoonLight;
         }
 
-        Shader procSky = Shader.Find("Skybox/Procedural");
-        if (procSky != null)
+        if (runtimeSkyboxMaterial == null || runtimeSkyboxMaterial.shader == null ||
+            runtimeSkyboxMaterial.shader.name != BlackwaterAtmospherePresets.SkyboxShaderName)
         {
-            if (RenderSettings.skybox == null || RenderSettings.skybox.shader != procSky)
+            Material createdSky = BlackwaterAtmospherePresets.CreateOrLoadRuntimeSkyboxMaterial();
+            if (createdSky != null)
             {
-                runtimeSkyboxMaterial = new Material(procSky) { name = "Blackwater_ProceduralSky" };
+                runtimeSkyboxMaterial = createdSky;
                 RenderSettings.skybox = runtimeSkyboxMaterial;
             }
-            else
-            {
-                runtimeSkyboxMaterial = new Material(RenderSettings.skybox) { name = "Blackwater_ProceduralSky_Instance" };
-                RenderSettings.skybox = runtimeSkyboxMaterial;
-            }
+        }
+        else if (RenderSettings.skybox != runtimeSkyboxMaterial)
+        {
+            RenderSettings.skybox = runtimeSkyboxMaterial;
+        }
+
+        if (cachedAtmosphereFX == null)
+        {
+            cachedAtmosphereFX = BlackwaterAtmosphereFX.EnsureOnMainCamera();
         }
     }
 
@@ -324,9 +341,13 @@ public class InsanityManager : MonoBehaviour
                     targetTimeOfDay = 2f; // Dusk deepens to Night
                     DeadweightHUD.Instance?.ShowNotification($"Day {currentDay} quota complete ({catchesToday}/{targetCatchesToday})! Return to Foreman Vance by the pier to collect your shift pay.", 4.5f);
                 }
-                else if (IsLastDay && !peakReached)
+                else if (IsLastDay && !bossHooked && !bossDefeated && !IsPeakInsanity)
                 {
-                    AddInsanity(maxInsanity - insanity);
+                    // Day 5 quota complete: calm before the storm — keep the player's REAL Sanity intact
+                    // (do NOT force-drain to 0%, because 0% Sanity on Day 5 triggers Ending 3 and >=50% vs <50% decides Ending 1 vs Ending 2!)
+                    if (enemySpawner != null) enemySpawner.ClearAllEnemies();
+                    DeadweightHUD.Instance?.SetObjective("THE DEEP BITE: The water falls dead silent... Cast your line into the black water!");
+                    DeadweightHUD.Instance?.ShowNotification("The shadows vanish... Something massive is stirring beneath the water. Cast your line!", 4.5f);
                 }
             }
         }
@@ -524,9 +545,9 @@ public class InsanityManager : MonoBehaviour
 
         DeadweightHUD.Instance?.ShowTimeTransitionBanner($"DAY {currentDay}  —  SUNSET", 2.5f);
 
-        // 2. Sweep sun down onto the sea horizon (+Z) while the sky turns brooding horror crimson-amber
+        // 2. Sweep sun down onto the sea horizon (+Z) while the sky turns dramatic golden-crimson sunset
         float sweepDuration = 2.3f;
-        Quaternion skyEndRot = Quaternion.Euler(-9f, 0f, 0f);
+        Quaternion skyEndRot = Quaternion.Euler(-4.5f, 0f, 0f);
         t = 0f;
         while (t < sweepDuration)
         {
@@ -534,7 +555,7 @@ public class InsanityManager : MonoBehaviour
             float s = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t / sweepDuration));
             currentTimeOfDay = s;
             targetTimeOfDay = 1f;
-            ApplyAtmosphereImmediate();
+            ApplyAtmosphereImmediate(updateGI: false);
             if (cam != null)
             {
                 cam.transform.rotation = Quaternion.Slerp(skyRot, skyEndRot, s);
@@ -544,7 +565,7 @@ public class InsanityManager : MonoBehaviour
 
         currentTimeOfDay = 1f;
         targetTimeOfDay = 1f;
-        ApplyAtmosphereImmediate();
+        ApplyAtmosphereImmediate(updateGI: true);
         yield return new WaitForSecondsRealtime(0.35f);
 
         // 3. Pan camera smoothly back down to player's gameplay view
@@ -1165,7 +1186,7 @@ public class InsanityManager : MonoBehaviour
             }
         }
 
-        GameObject house = GameObject.Find("Cabin_House");
+        GameObject house = GameObject.Find("Cabin_House") ?? GameObject.Find(CabinHouseBuilder.CabinMarkerName);
         if (house != null)
         {
             foreach (Transform t in house.GetComponentsInChildren<Transform>(true))
@@ -1199,11 +1220,13 @@ public class InsanityManager : MonoBehaviour
             cur = cur.parent;
         }
 
-        GameObject house = GameObject.Find("Cabin_House");
+        GameObject house = GameObject.Find("Cabin_House") ?? GameObject.Find(CabinHouseBuilder.CabinMarkerName);
         if (house != null)
         {
+            if (house.name == CabinHouseBuilder.CabinMarkerName) return house.transform;
             Transform cabin = house.transform.Find(CabinHouseBuilder.CabinMarkerName);
             if (cabin != null) return cabin;
+            return house.transform;
         }
         return null;
     }
@@ -1283,14 +1306,20 @@ public class InsanityManager : MonoBehaviour
         {
             peakReached = true;
             OnPeakInsanityReached?.Invoke();
-            if (IsLastDay)
+            if (IsLastDay && !bossDefeated)
             {
-                // Calm before the storm: clear all lingering shadows so the deep water falls eerily silent for the Boss
+                // Ending 3 Condition: Letting Sanity hit 0% on Day 5 immediately triggers "Consumed by the Deep"
                 if (enemySpawner != null) enemySpawner.ClearAllEnemies();
-                DeadweightHUD.Instance?.SetObjective("THE DEEP BITE: The water falls dead silent... Cast your line into the black water!");
-                DeadweightHUD.Instance?.ShowNotification("The shadows vanish... Something massive is stirring beneath the water. Cast your line!", 4.5f);
+                if (BlackwaterLoopManager.Instance != null)
+                {
+                    BlackwaterLoopManager.Instance.TriggerEnding3_OneOfTheDeep();
+                }
+                else
+                {
+                    GameFlowManager.Instance?.TriggerConsumedByTheDeepEnding("ENDING 3: CONSUMED BY THE DEEP", null);
+                }
             }
-            else
+            else if (!IsLastDay)
             {
                 BlackwaterLoopManager.Instance?.HandleZeroSanityFromManager();
             }
@@ -1321,6 +1350,7 @@ public class InsanityManager : MonoBehaviour
         bossHooked = false;
         bossDefeated = false;
         peaceRestored = false;
+        sanityAtBossDefeat = -1f;
         catchesToday = 0;
         quotaMetToday = false;
         questTurnedInToday = false;
@@ -1415,10 +1445,34 @@ public class InsanityManager : MonoBehaviour
     {
         if (bossDefeated) return;
         bossDefeated = true;
+        DeadweightAchievementManager.GetOrCreate()?.RecordBossDefeated();
+
+        // Snapshot true Sanity % BEFORE any ending cutscene or fog-clearing resets insanity!
+        sanityAtBossDefeat = SanityPercent;
 
         if (enemySpawner != null)
         {
             enemySpawner.ClearAllEnemies();
+        }
+
+        // Ending 1 ("Clear Waters"): Defeat Day 5 Boss with Sanity >= 50%
+        // Ending 2 ("The Pill's Lie"): Defeat Day 5 Boss with Sanity < 50%
+        if (sanityAtBossDefeat < 50f)
+        {
+            if (boss != null)
+            {
+                boss.VanishAfterCutscene();
+            }
+            peaceRestored = true;
+            if (BlackwaterLoopManager.Instance != null)
+            {
+                BlackwaterLoopManager.Instance.TriggerEnding2_ThePillsLie();
+            }
+            else
+            {
+                GameFlowManager.Instance?.TriggerPillsLieEnding("ENDING 2: THE PILL'S LIE", null);
+            }
+            return;
         }
 
         if (CutsceneDialogueManager.Instance != null)
@@ -1582,191 +1636,136 @@ public class InsanityManager : MonoBehaviour
         return root;
     }
 
-    private void ComputeTargetAtmosphere(
-        out float fogDensity,
-        out Color fogColor,
-        out Color ambientColor,
-        out float lightIntensity,
-        out Color lightColor,
-        out Quaternion sunRotation,
-        out Color skyTint,
-        out Color groundTint,
-        out float atmosphereThickness,
-        out float sunSize,
-        out float skyExposure)
+    /// <summary>
+    /// Preview helper: jumps immediately to Morning (0), Hero Sunset (1), or Moonlit Night (2).
+    /// </summary>
+    public void ForcePreviewTimeOfDay(float tod)
+    {
+        currentTimeOfDay = Mathf.Clamp(tod, 0f, 2f);
+        targetTimeOfDay = currentTimeOfDay;
+        ApplyAtmosphereImmediate();
+    }
+
+    private BlackwaterAtmospherePresets.AtmosphereState ComputeTargetAtmosphereState()
     {
         if (peaceRestored)
         {
-            fogDensity = 0.008f;
-            fogColor = peacefulDawnFogColor;
-            ambientColor = peacefulDawnAmbient;
-            lightIntensity = peacefulLightIntensity;
-            lightColor = new Color(1.0f, 0.92f, 0.80f);
-            sunRotation = Quaternion.Euler(22f, 180f, 0f); // peaceful dawn over the sea horizon
-            skyTint = new Color(0.46f, 0.56f, 0.68f);
-            groundTint = new Color(0.24f, 0.22f, 0.21f);
-            atmosphereThickness = 0.95f;
-            sunSize = 0.045f;
-            skyExposure = 0.95f;
-            return;
+            return BlackwaterAtmospherePresets.CreatePeacefulDawn();
         }
 
-        // Morning (0) -> Sunset on Sea Horizon (1) -> Dark Horror Night (2)
-        // Note: In Unity's Skybox/Procedural, the visible sun sits at -sunLight.forward.
-        // Yaw = 180° puts -forward straight along +Z (out over the open sea horizon!).
-        float tod = Mathf.Clamp(currentTimeOfDay, 0f, 2f);
-        bool bloodMorning = currentDay >= totalDays;
+        bool inMenuShowcase = showcaseSunsetInMenu
+            && DeadweightMenuLobby.Instance != null
+            && DeadweightMenuLobby.Instance.IsMenuOrLobbyOpen;
 
-        // Overcast coastal horror Morning (desaturated cold mist, sun rising over eastern sea)
-        Color mFog = bloodMorning ? new Color(0.26f, 0.09f, 0.09f) : new Color(0.28f, 0.31f, 0.34f);
-        Color mAmb = bloodMorning ? new Color(0.30f, 0.14f, 0.14f) : new Color(0.28f, 0.30f, 0.33f);
-        float mFogDen = bloodMorning ? 0.020f : 0.013f;
-        float mLightInt = bloodMorning ? 0.78f : 0.92f;
-        Color mLightCol = bloodMorning ? new Color(0.95f, 0.42f, 0.34f) : new Color(0.84f, 0.87f, 0.90f);
-        Quaternion mSunRot = Quaternion.Euler(32f, 212f, 0f);
-        Color mSky = bloodMorning ? new Color(0.42f, 0.14f, 0.12f) : new Color(0.30f, 0.34f, 0.38f);
-        Color mGround = bloodMorning ? new Color(0.14f, 0.06f, 0.06f) : new Color(0.14f, 0.15f, 0.17f);
-        float mAtmo = bloodMorning ? 1.35f : 0.85f;
-        float mSunSize = 0.042f;
-        float mExp = bloodMorning ? 0.78f : 0.82f;
-
-        // Brooding Horror Sunset directly on the Sea Horizon (+Z, low 5.5° elevation)
-        Color sFog = bloodMorning ? new Color(0.14f, 0.03f, 0.04f) : new Color(0.24f, 0.12f, 0.10f);
-        Color sAmb = bloodMorning ? new Color(0.16f, 0.05f, 0.06f) : new Color(0.22f, 0.14f, 0.13f);
-        float sFogDen = bloodMorning ? 0.028f : 0.019f;
-        float sLightInt = bloodMorning ? 0.52f : 0.82f;
-        Color sLightCol = bloodMorning ? new Color(0.95f, 0.22f, 0.14f) : new Color(1.0f, 0.42f, 0.18f);
-        Quaternion sSunRot = Quaternion.Euler(5.5f, 180f, 0f);
-        Color sSky = bloodMorning ? new Color(0.30f, 0.07f, 0.07f) : new Color(0.42f, 0.19f, 0.14f);
-        Color sGround = new Color(0.08f, 0.05f, 0.06f);
-        float sAtmo = 1.42f;
-        float sSunSize = 0.068f;
-        float sExp = bloodMorning ? 0.68f : 0.88f;
-
-        // Pitch-dark Horror Night over the harbor
-        Color nFog = new Color(0.035f, 0.045f, 0.065f);
-        Color nAmb = new Color(0.08f, 0.10f, 0.14f);
-        float nFogDen = 0.030f;
-        float nLightInt = 0.22f;
-        Color nLightCol = new Color(0.45f, 0.56f, 0.76f);
-        Quaternion nSunRot = Quaternion.Euler(18f, 162f, 0f);
-        Color nSky = new Color(0.05f, 0.06f, 0.10f);
-        Color nGround = new Color(0.02f, 0.025f, 0.04f);
-        float nAtmo = 0.35f;
-        float nSunSize = 0.03f;
-        float nExp = 0.38f;
-
-        if (tod <= 1f)
+        if (inMenuShowcase)
         {
-            fogDensity = Mathf.Lerp(mFogDen, sFogDen, tod);
-            fogColor = Color.Lerp(mFog, sFog, tod);
-            ambientColor = Color.Lerp(mAmb, sAmb, tod);
-            lightIntensity = Mathf.Lerp(mLightInt, sLightInt, tod);
-            lightColor = Color.Lerp(mLightCol, sLightCol, tod);
-            sunRotation = Quaternion.Slerp(mSunRot, sSunRot, tod);
-            skyTint = Color.Lerp(mSky, sSky, tod);
-            groundTint = Color.Lerp(mGround, sGround, tod);
-            atmosphereThickness = Mathf.Lerp(mAtmo, sAtmo, tod);
-            sunSize = Mathf.Lerp(mSunSize, sSunSize, tod);
-            skyExposure = Mathf.Lerp(mExp, sExp, tod);
+            return BlackwaterAtmospherePresets.CreateHeroSunset();
+        }
+
+        bool bloodDay = currentDay >= totalDays;
+        BlackwaterAtmospherePresets.AtmosphereState target;
+
+        if (alwaysUseHeroSunset)
+        {
+            target = bloodDay
+                ? BlackwaterAtmospherePresets.CreateBloodSunset()
+                : BlackwaterAtmospherePresets.CreateHeroSunset();
         }
         else
         {
-            float nt = tod - 1f;
-            fogDensity = Mathf.Lerp(sFogDen, nFogDen, nt);
-            fogColor = Color.Lerp(sFog, nFog, nt);
-            ambientColor = Color.Lerp(sAmb, nAmb, nt);
-            lightIntensity = Mathf.Lerp(sLightInt, nLightInt, nt);
-            lightColor = Color.Lerp(sLightCol, nLightCol, nt);
-            sunRotation = Quaternion.Slerp(sSunRot, nSunRot, nt);
-            skyTint = Color.Lerp(sSky, nSky, nt);
-            groundTint = Color.Lerp(sGround, nGround, nt);
-            atmosphereThickness = Mathf.Lerp(sAtmo, nAtmo, nt);
-            sunSize = Mathf.Lerp(sSunSize, nSunSize, nt);
-            skyExposure = Mathf.Lerp(sExp, nExp, nt);
+            // Morning Golden Dawn (0) -> Hero Golden-Crimson Sunset on Sea Horizon (1) -> Moonlit Harbor Night (2)
+            float tod = Mathf.Clamp(currentTimeOfDay, 0f, 2f);
+            BlackwaterAtmospherePresets.AtmosphereState morning = bloodDay
+                ? BlackwaterAtmospherePresets.CreateBloodDawn()
+                : BlackwaterAtmospherePresets.CreateCoastalGoldenDawn();
+            BlackwaterAtmospherePresets.AtmosphereState sunset = bloodDay
+                ? BlackwaterAtmospherePresets.CreateBloodSunset()
+                : BlackwaterAtmospherePresets.CreateHeroSunset();
+            BlackwaterAtmospherePresets.AtmosphereState night = BlackwaterAtmospherePresets.CreateMoonlitNight();
+
+            target = tod <= 1f
+                ? BlackwaterAtmospherePresets.Lerp(morning, sunset, tod)
+                : BlackwaterAtmospherePresets.Lerp(sunset, night, tod - 1f);
         }
 
-        // Apply low-Sanity darkening only when Sanity is depleted (mitigated by Boat Spotlight)
+        // Apply low-Sanity horror darkening only when Sanity is depleted (mitigated by Boat Spotlight)
         int spotLv = BlackwaterLoopManager.Instance != null ? BlackwaterLoopManager.Instance.boatSpotlightLevel : 0;
         float effectiveSanityLoss = Mathf.Max(0f, NormalizedInsanity - spotLv * 0.22f);
         if (effectiveSanityLoss > 0.001f)
         {
-            fogDensity = Mathf.Lerp(fogDensity, peakFogDensity, effectiveSanityLoss);
-            fogColor = Color.Lerp(fogColor, peakFogColor, effectiveSanityLoss * 0.85f);
-            ambientColor = Color.Lerp(ambientColor, peakAmbientColor, effectiveSanityLoss * 0.85f);
-            lightIntensity = Mathf.Lerp(lightIntensity, peakLightIntensity, effectiveSanityLoss * 0.85f);
-            skyTint = Color.Lerp(skyTint, new Color(0.05f, 0.015f, 0.02f), effectiveSanityLoss * 0.78f);
-            skyExposure = Mathf.Lerp(skyExposure, 0.30f, effectiveSanityLoss * 0.7f);
+            target = BlackwaterAtmospherePresets.ApplySanityLossOverlay(
+                target,
+                effectiveSanityLoss,
+                peakFogDensity,
+                peakFogColor,
+                peakAmbientColor,
+                peakLightIntensity);
         }
+
+        return target;
     }
 
     private void ApplyAtmosphereBlended(float lerpFactor)
     {
         if (!controlFogAndLighting) return;
-        float t = Mathf.Clamp01(lerpFactor);
-        ComputeTargetAtmosphere(
-            out float fogDen, out Color fogCol, out Color ambCol,
-            out float lightInt, out Color lightCol, out Quaternion sunRot,
-            out Color skyTint, out Color groundTint, out float atmo,
-            out float sunSize, out float skyExp);
 
-        RenderSettings.fogDensity = Mathf.Lerp(RenderSettings.fogDensity, fogDen, t);
-        RenderSettings.fogColor = Color.Lerp(RenderSettings.fogColor, fogCol, t);
-        RenderSettings.ambientLight = Color.Lerp(RenderSettings.ambientLight, ambCol, t);
-
-        if (sunOrMoonLight != null)
+        if (runtimeSkyboxMaterial == null || cachedAtmosphereFX == null)
         {
-            sunOrMoonLight.intensity = Mathf.Lerp(sunOrMoonLight.intensity, lightInt, t);
-            sunOrMoonLight.color = Color.Lerp(sunOrMoonLight.color, lightCol, t);
-            sunOrMoonLight.transform.rotation = Quaternion.Slerp(sunOrMoonLight.transform.rotation, sunRot, t);
+            EnsureDirectionalLightAndSkybox();
         }
 
-        if (runtimeSkyboxMaterial != null)
+        BlackwaterAtmospherePresets.AtmosphereState target = ComputeTargetAtmosphereState();
+        if (!hasInitializedAtmosphere)
         {
-            if (runtimeSkyboxMaterial.HasProperty("_SkyTint"))
-                runtimeSkyboxMaterial.SetColor("_SkyTint", Color.Lerp(runtimeSkyboxMaterial.GetColor("_SkyTint"), skyTint, t));
-            if (runtimeSkyboxMaterial.HasProperty("_GroundColor"))
-                runtimeSkyboxMaterial.SetColor("_GroundColor", Color.Lerp(runtimeSkyboxMaterial.GetColor("_GroundColor"), groundTint, t));
-            if (runtimeSkyboxMaterial.HasProperty("_AtmosphereThickness"))
-                runtimeSkyboxMaterial.SetFloat("_AtmosphereThickness", Mathf.Lerp(runtimeSkyboxMaterial.GetFloat("_AtmosphereThickness"), atmo, t));
-            if (runtimeSkyboxMaterial.HasProperty("_SunSize"))
-                runtimeSkyboxMaterial.SetFloat("_SunSize", Mathf.Lerp(runtimeSkyboxMaterial.GetFloat("_SunSize"), sunSize, t));
-            if (runtimeSkyboxMaterial.HasProperty("_SunSizeConvergence"))
-                runtimeSkyboxMaterial.SetFloat("_SunSizeConvergence", 4.2f);
-            if (runtimeSkyboxMaterial.HasProperty("_Exposure"))
-                runtimeSkyboxMaterial.SetFloat("_Exposure", Mathf.Lerp(runtimeSkyboxMaterial.GetFloat("_Exposure"), skyExp, t));
+            activeAtmosphere = target;
+            hasInitializedAtmosphere = true;
         }
+        else
+        {
+            activeAtmosphere = BlackwaterAtmospherePresets.Lerp(activeAtmosphere, target, Mathf.Clamp01(lerpFactor));
+        }
+
+        bool shouldRefreshGI = Time.unscaledTime - lastGiUpdateTime >= 2.4f
+            && Mathf.Abs(currentTimeOfDay - lastGiTimeOfDay) >= 0.08f;
+        if (shouldRefreshGI)
+        {
+            lastGiUpdateTime = Time.unscaledTime;
+            lastGiTimeOfDay = currentTimeOfDay;
+        }
+
+        BlackwaterAtmospherePresets.ApplyToScene(
+            activeAtmosphere,
+            sunOrMoonLight,
+            runtimeSkyboxMaterial,
+            cachedAtmosphereFX,
+            enableFog: true,
+            updateEnvironmentGI: shouldRefreshGI);
     }
 
-    private void ApplyAtmosphereImmediate()
+    private void ApplyAtmosphereImmediate(bool updateGI = true)
     {
         if (!controlFogAndLighting) return;
-        ComputeTargetAtmosphere(
-            out float fogDen, out Color fogCol, out Color ambCol,
-            out float lightInt, out Color lightCol, out Quaternion sunRot,
-            out Color skyTint, out Color groundTint, out float atmo,
-            out float sunSize, out float skyExp);
 
-        RenderSettings.fogDensity = fogDen;
-        RenderSettings.fogColor = fogCol;
-        RenderSettings.ambientLight = ambCol;
-
-        if (sunOrMoonLight != null)
+        if (runtimeSkyboxMaterial == null || cachedAtmosphereFX == null)
         {
-            sunOrMoonLight.intensity = lightInt;
-            sunOrMoonLight.color = lightCol;
-            sunOrMoonLight.transform.rotation = sunRot;
+            EnsureDirectionalLightAndSkybox();
         }
 
-        if (runtimeSkyboxMaterial != null)
+        activeAtmosphere = ComputeTargetAtmosphereState();
+        hasInitializedAtmosphere = true;
+        if (updateGI)
         {
-            if (runtimeSkyboxMaterial.HasProperty("_SkyTint")) runtimeSkyboxMaterial.SetColor("_SkyTint", skyTint);
-            if (runtimeSkyboxMaterial.HasProperty("_GroundColor")) runtimeSkyboxMaterial.SetColor("_GroundColor", groundTint);
-            if (runtimeSkyboxMaterial.HasProperty("_AtmosphereThickness")) runtimeSkyboxMaterial.SetFloat("_AtmosphereThickness", atmo);
-            if (runtimeSkyboxMaterial.HasProperty("_SunSize")) runtimeSkyboxMaterial.SetFloat("_SunSize", sunSize);
-            if (runtimeSkyboxMaterial.HasProperty("_SunSizeConvergence")) runtimeSkyboxMaterial.SetFloat("_SunSizeConvergence", 4.2f);
-            if (runtimeSkyboxMaterial.HasProperty("_Exposure")) runtimeSkyboxMaterial.SetFloat("_Exposure", skyExp);
+            lastGiUpdateTime = Time.unscaledTime;
+            lastGiTimeOfDay = currentTimeOfDay;
         }
+
+        BlackwaterAtmospherePresets.ApplyToScene(
+            activeAtmosphere,
+            sunOrMoonLight,
+            runtimeSkyboxMaterial,
+            cachedAtmosphereFX,
+            enableFog: true,
+            updateEnvironmentGI: updateGI);
     }
 
     public void UpdateUI()
@@ -1781,7 +1780,19 @@ public class InsanityManager : MonoBehaviour
         DeadweightHUD.Instance?.UpdateSanity(SanityPercent, maxInsanity, effectiveLoss);
         ApplyTutorialStateForDay();
 
-        if (!peakReached && !peaceRestored)
+        if (peaceRestored || bossDefeated)
+        {
+            DeadweightHUD.Instance?.SetObjective("Return to the Cabin Basement — Face what you locked away");
+        }
+        else if (IsLastDay && IsBossActive)
+        {
+            DeadweightHUD.Instance?.SetObjective("SURVIVE & FIGHT: Defeat the Manifestation on the water!");
+        }
+        else if (IsLastDay && IsBossCatchReady)
+        {
+            DeadweightHUD.Instance?.SetObjective("THE DEEP BITE: The water falls dead silent... Cast your line into the black water!");
+        }
+        else if (!peakReached)
         {
             string sanityTag = HasSanityLoss ? $" — {Mathf.RoundToInt(SanityPercent)}% Sanity" : "";
             switch (currentPhase)

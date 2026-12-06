@@ -68,7 +68,14 @@ public static class DeadweightSceneSyncTool
         BlackwaterTownBuilder.RepairExistingTownInPlace(refreshScatteredTrees: true);
         HarborPathwayBuilder.BuildOrRefreshPathways(forceRebuild: true);
 
-        // Ensure directional sun light is pointed cleanly for Edit Mode preview
+        // Ensure directional sun light, sunset skybox, ocean shader & camera FX are synced for Edit Mode
+        BlackwaterLightingSetupTool.EnsureLightingResourceMaterials();
+        BlackwaterLightingSetupTool.ApplyPresetToOpenScene(
+            BlackwaterAtmospherePresets.CreateHeroSunset(),
+            "Golden Sunset (Hero Look)",
+            enableFogInEditMode: true,
+            markSceneDirty: false);
+
         InsanityManager mgr = Object.FindAnyObjectByType<InsanityManager>();
         if (mgr != null && mgr.sunOrMoonLight != null)
         {

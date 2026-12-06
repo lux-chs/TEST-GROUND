@@ -179,7 +179,9 @@ public class LeviathanAmbushCutscene : MonoBehaviour
         if (seaDir.sqrMagnitude < 0.01f) seaDir = Vector3.forward;
         seaDir.Normalize();
 
-        float breachDist = isLev ? 9.5f : 6.4f;
+        // Identical open-water breach framing & atmosphere for ALL 4 Mythics + Leviathan ambush
+        // so the player never knows what is about to rise or whether it is the secret Easter egg!
+        float breachDist = 8.4f;
         Vector3 breachPos = playerPos + seaDir * breachDist;
         if (breachPos.z < BlackwaterWaterPhysics.ShorelineZ + 3.5f)
         {
@@ -191,24 +193,22 @@ public class LeviathanAmbushCutscene : MonoBehaviour
         breachPos.y = waveY;
 
         Vector3 sideAxis = Vector3.Cross(Vector3.up, seaDir).normalized;
-        Vector3 cinCamPos = playerPos - seaDir * 2.15f + sideAxis * 1.15f + Vector3.up * 1.55f;
-        Vector3 waterFocus = breachPos + Vector3.up * 0.4f;
+        bool onBoat = BoatController.ActiveBoat != null && BoatController.ActiveBoat.IsPlayerAboard;
+        // Elevated over-the-bow framing clears the boat cabin roof cleanly when fishing from the boat
+        Vector3 cinCamPos = playerPos - seaDir * (onBoat ? 1.65f : 2.15f) + sideAxis * (onBoat ? 2.15f : 1.35f) + Vector3.up * (onBoat ? 2.35f : 1.65f);
+        Vector3 waterFocus = breachPos + Vector3.up * 0.55f;
         Quaternion cinCamRot = Quaternion.LookRotation((waterFocus - cinCamPos).normalized, Vector3.up);
 
-        // Species aura color for water rings & atmosphere
-        Color ringAccent = species != null && species.emissionIntensity > 0.05f
-            ? new Color(species.emissionColor.r, species.emissionColor.g, species.emissionColor.b, 0.94f)
-            : new Color(1.0f, 0.78f, 0.25f, 0.94f);
-        Color targetFogColor = isLev
-            ? new Color(0.015f, 0.045f, 0.055f)
-            : Color.Lerp(savedFogColor, new Color(ringAccent.r * 0.10f, ringAccent.g * 0.12f, ringAccent.b * 0.14f), 0.72f);
+        // Identical neutral deep-sea teal opening ring & fog so nothing spoils the reveal before the breach
+        Color ringAccent = new Color(0.58f, 0.88f, 0.96f, 0.94f);
+        Color targetFogColor = new Color(0.020f, 0.045f, 0.060f);
 
         canvasRoot.SetActive(true);
         SetLetterbox(0f);
         SetFlash(Color.clear);
 
         // IDENTICAL OPENING LINE for all 4 Mythics AND the Leviathan ambush so the player cannot tell which one is coming!
-        SetCaption("<i>The water falls eerily still... Something legendary is breaking the surface.</i>", 0f);
+        SetCaption("<i>The water falls eerily still... Something massive is breaking the surface.</i>", 0f);
 
         if (audioSource != null && rumbleClip != null)
         {
@@ -242,33 +242,33 @@ public class LeviathanAmbushCutscene : MonoBehaviour
             RenderSettings.fogDensity = Mathf.Lerp(savedFogDensity, Mathf.Max(savedFogDensity, 0.028f), s);
             RenderSettings.ambientLight = Color.Lerp(savedAmbient, new Color(0.06f, 0.12f, 0.15f), s * 0.65f);
 
-            UpdateSplashRing(warningRing, breachPos, Mathf.Lerp(0.6f, isLev ? 5.2f : 3.4f, s), 1f - s * 0.35f);
+            UpdateSplashRing(warningRing, breachPos, Mathf.Lerp(0.6f, 4.4f, s), 1f - s * 0.35f);
             yield return null;
         }
 
         // ── BEAT 2: DRAMATIC BREACH OUT OF THE WAVES ────────────────────────
         float targetLen = DeepLureFishCatalog.ComputeTargetLengthMeters(species, weightKg);
         float showcaseLen = isLeviathanAmbush
-            ? Mathf.Clamp(targetLen * 1.45f, 9.5f, 12.5f)
-            : (isLev ? Mathf.Clamp(targetLen * 1.15f, 7.0f, 9.8f) : Mathf.Clamp(targetLen * 1.18f, 2.2f, 4.0f));
+            ? Mathf.Clamp(targetLen * 1.35f, 8.8f, 11.5f)
+            : (isLev ? Mathf.Clamp(targetLen * 1.05f, 6.4f, 8.8f) : Mathf.Clamp(targetLen * 1.25f, 2.8f, 4.4f));
 
         GameObject fishObj = DeepLureFishCatalog.BuildFishVisual(
             species,
             weightKg,
             isHallucination: false,
             overrideTargetLengthMeters: showcaseLen,
-            buildArticulatedLeviathanJaws: isLev,
+            buildArticulatedLeviathanJaws: isLeviathanAmbush,
             addLiveWiggle: !isLeviathanAmbush);
         tempVisuals.Add(fishObj);
 
         DeepLureFishCatalog.LeviathanJawRig jawRig = fishObj.GetComponent<DeepLureFishCatalog.LeviathanJawRig>();
         Vector3 startUnderwater = breachPos + Vector3.down * (isLev ? 6.2f : 3.2f);
-        Vector3 breachApex = breachPos + Vector3.up * (isLev ? 4.3f : 2.35f) - seaDir * (isLev ? 1.6f : 0.75f);
+        Vector3 breachApex = breachPos + Vector3.up * (isLev ? 4.1f : 2.35f) - seaDir * (isLeviathanAmbush ? 0.55f : (isLev ? 1.35f : 0.75f));
 
         Vector3 toCamFromApex = (cinCamPos - breachApex).normalized;
         Quaternion broadsideRot = Quaternion.LookRotation(sideAxis, Vector3.up) * Quaternion.Euler(0f, 0f, -12f);
         Quaternion riseRot = isLeviathanAmbush
-            ? Quaternion.LookRotation((toCamFromApex + Vector3.up * 0.65f).normalized, Vector3.up)
+            ? Quaternion.LookRotation((toCamFromApex * 0.72f + sideAxis * 0.45f + Vector3.up * 0.58f).normalized, Vector3.up)
             : Quaternion.LookRotation((sideAxis + Vector3.up * 0.55f).normalized, Vector3.up);
         Quaternion stareRot = Quaternion.LookRotation(toCamFromApex, Vector3.up);
 
@@ -327,9 +327,9 @@ public class LeviathanAmbushCutscene : MonoBehaviour
                         Mathf.Cos(Time.unscaledTime * 47f) * shake * 0.7f,
                         0f);
                     cam.transform.position = cinCamPos + shakeVec;
-                    Vector3 lookTarget = posNow + Vector3.up * 0.45f;
-                    cam.transform.rotation = Quaternion.LookRotation((lookTarget - cam.transform.position).normalized, Vector3.up);
-                    cam.fieldOfView = Mathf.Lerp(54f, 64f, riseCurve);
+                    Vector3 headFocus = posNow + fishObj.transform.forward * (showcaseLen * 0.24f) + Vector3.up * 0.12f;
+                    cam.transform.rotation = Quaternion.LookRotation((headFocus - cam.transform.position).normalized, Vector3.up);
+                    cam.fieldOfView = Mathf.Lerp(54f, 62f, riseCurve);
                 }
 
                 UpdateSplashRing(breachRing, breachPos, Mathf.Lerp(1.2f, 11.5f, p), 1f - p);
