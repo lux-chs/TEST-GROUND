@@ -11,7 +11,7 @@ using UnityEngine.SceneManagement;
 [InitializeOnLoad]
 public static class DeadweightSceneSyncTool
 {
-    private const string SessionKey = "Deadweight_EditModeSync_V5";
+    private const string SessionKey = "Deadweight_EditModeSync_V9_BoundsAnchoredNpcAndPaths";
 
     static DeadweightSceneSyncTool()
     {
@@ -53,8 +53,10 @@ public static class DeadweightSceneSyncTool
         Selection.activeObject = null;
         ActiveEditorTracker.sharedTracker.ForceRebuild();
 
-        // Ensure Basement3D textures & house-matched annex materials are up to date before syncing Cabin_House
+        // Ensure Basement3D & Blackwater Town assets are up to date before syncing the scene
         Basement3DAssetImporter.EnsureAssetsPrepared(forceRebuild: false);
+        LowPolyEnvironmentAssetImporter.EnsureAssetsPrepared(forceRebuild: false);
+        BlackwaterTownAssetImporter.EnsureAssetsPrepared(forceRebuild: false);
 
         // Update NPC prefabs (adds Foreman Vance & updated Barnaby nameplate)
         DeadweightPlaceholderPrefabs.CreateDistinctNpcPrefabs();
@@ -62,6 +64,9 @@ public static class DeadweightSceneSyncTool
         // Rebuild/update world props, scattered NPCs, Port Fish Box, pathways, horror materials, and UI
         DeadweightUIBuilder.EnsureEventSystemReady();
         DeadweightUIBuilder.EnsureGameplaySystemsAndUI();
+        // Force-refresh pathways & scattered trees to match any manual user building adjustments in the scene
+        BlackwaterTownBuilder.RepairExistingTownInPlace(refreshScatteredTrees: true);
+        HarborPathwayBuilder.BuildOrRefreshPathways(forceRebuild: true);
 
         // Ensure directional sun light is pointed cleanly for Edit Mode preview
         InsanityManager mgr = Object.FindAnyObjectByType<InsanityManager>();

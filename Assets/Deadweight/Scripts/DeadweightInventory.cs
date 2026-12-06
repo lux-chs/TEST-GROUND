@@ -18,6 +18,7 @@ public class DeadweightInventory : MonoBehaviour
         public string itemName;
         public string flavorText;
         public float weightKg;
+        public FishRarity rarity = FishRarity.Common;
         public bool isHallucination;
         public int sellValue;
         public int caughtOnDay;
@@ -94,15 +95,30 @@ public class DeadweightInventory : MonoBehaviour
         }
     }
 
-    public void AddCatch(string itemName, string flavorText, float weightKg, bool isHallucination, int day, FishItemData hotbarItem = null)
+    public void AddCatch(
+        string itemName,
+        string flavorText,
+        float weightKg,
+        bool isHallucination,
+        int day,
+        FishItemData hotbarItem = null,
+        FishRarity rarityOverride = FishRarity.Common,
+        int sellValueOverride = -1)
     {
-        int value = Mathf.Max(5, Mathf.RoundToInt(weightKg * (isHallucination ? 18f : 12f)));
+        FishRarity resolvedRarity = isHallucination
+            ? FishRarity.Anomaly
+            : (rarityOverride != FishRarity.Common ? rarityOverride : DeepLureFishCatalog.ResolveRarity(itemName, false));
+        int value = sellValueOverride > 0
+            ? sellValueOverride
+            : DeepLureFishCatalog.CalculateSellValueByName(itemName, weightKg, isHallucination);
         if (hotbarItem != null)
         {
             hotbarItem.itemName = itemName;
+            hotbarItem.fishName = itemName;
             hotbarItem.itemType = ItemType.Fish;
             hotbarItem.flavorText = flavorText;
             hotbarItem.weightKg = weightKg;
+            hotbarItem.rarity = resolvedRarity;
             hotbarItem.isHallucination = isHallucination;
             hotbarItem.sellValue = value;
             hotbarItem.caughtOnDay = day;
@@ -113,6 +129,7 @@ public class DeadweightInventory : MonoBehaviour
             itemName = itemName,
             flavorText = flavorText,
             weightKg = weightKg,
+            rarity = resolvedRarity,
             isHallucination = isHallucination,
             sellValue = value,
             caughtOnDay = day,
@@ -125,9 +142,14 @@ public class DeadweightInventory : MonoBehaviour
 
     public bool SellItem(int index)
     {
-        if (!CanSellAtFishmonger())
+        if (!IsAtFishmongerSellScreen())
         {
-            DeadweightHUD.Instance?.ShowNotification("Visit the fish seller to sell your catches.", 2.2f);
+            DeadweightHUD.Instance?.ShowActionError("Visit Barnaby to sell your catches.", 2.6f);
+            return false;
+        }
+        if (!HasCoolerForSellingNow())
+        {
+            DeadweightHUD.Instance?.ShowActionError("You must carry or bring your Fish Cooler to Barnaby to sell fish!", 3.6f);
             return false;
         }
         if (index < 0 || index >= caughtItems.Count) return false;
@@ -141,15 +163,21 @@ public class DeadweightInventory : MonoBehaviour
         caughtItems.RemoveAt(index);
         OnInventoryChanged?.Invoke();
         DeadweightHUD.Instance?.UpdateBagSummary(caughtItems.Count, money);
-        DeadweightHUD.Instance?.ShowNotification($"Sold {item.itemName} for ${item.sellValue}!", 2.2f);
+        string richName = DeepLureFishCatalog.FormatFishRichLabel(item.itemName, item.rarity);
+        DeadweightHUD.Instance?.ShowNotification($"Sold {richName} for <color=#8BE0A2>${item.sellValue}</color>!", 2.4f);
         return true;
     }
 
     public int SellAll()
     {
-        if (!CanSellAtFishmonger())
+        if (!IsAtFishmongerSellScreen())
         {
-            DeadweightHUD.Instance?.ShowNotification("Visit the fish seller to sell your catches.", 2.2f);
+            DeadweightHUD.Instance?.ShowActionError("Visit Barnaby to sell your catches.", 2.6f);
+            return 0;
+        }
+        if (!HasCoolerForSellingNow())
+        {
+            DeadweightHUD.Instance?.ShowActionError("You must carry or bring your Fish Cooler to Barnaby to sell fish!", 3.6f);
             return 0;
         }
         if (caughtItems.Count == 0) return 0;
@@ -169,11 +197,17 @@ public class DeadweightInventory : MonoBehaviour
         return totalEarned;
     }
 
-    private static bool CanSellAtFishmonger()
+    private static bool IsAtFishmongerSellScreen()
     {
         return (FishmongerNPC.IsPlayerNearSeller || HarborNPC.IsPlayerNearShopNpc)
                && DeadweightInventoryUI.Instance != null
                && DeadweightInventoryUI.Instance.IsOpen;
+    }
+
+    public static bool HasCoolerForSellingNow()
+    {
+        BasicBehaviour player = FindAnyObjectByType<BasicBehaviour>();
+        return FishBoxChest.HasCoolerForSelling(player != null ? player.transform : null);
     }
 
     public bool UpgradeRod(int tierIndex)
@@ -340,6 +374,7 @@ public class DeadweightInventory : MonoBehaviour
                 itemName = src.itemName,
                 flavorText = src.flavorText,
                 weightKg = src.weightKg,
+                rarity = src.rarity,
                 isHallucination = src.isHallucination,
                 sellValue = src.sellValue,
                 caughtOnDay = src.caughtOnDay

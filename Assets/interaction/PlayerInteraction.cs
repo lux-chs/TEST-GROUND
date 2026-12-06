@@ -31,18 +31,12 @@ public class PlayerInteraction : MonoBehaviour
             return;
         }
 
-        // While aboard the boat, [F] toggles Helm / Deck Walk; only pick up items when walking on deck or on foot
-        if (BoatController.ActiveBoat != null && BoatController.ActiveBoat.IsPlayerAboard)
-        {
-            ClearCurrentTarget();
-            return;
-        }
-
         if (isPickingUpItem || PlayerCarryPickupAnimator.IsPlayerPickingUp)
         {
             return;
         }
 
+        // Boat controls use [C] for Helm / Deck Walk, so [F] works everywhere including aboard the boat!
         FindClosestItem();
 
         if (currentTarget != null && Input.GetKeyDown(KeyCode.F) && BlackwaterInputGuard.TryConsumePickup())
@@ -63,7 +57,9 @@ public class PlayerInteraction : MonoBehaviour
 
     private void FindClosestItem()
     {
-        Collider[] hits = Physics.OverlapSphere(transform.position, interactionRadius, itemLayer, QueryTriggerInteraction.Collide);
+        bool aboardBoat = BoatController.ActiveBoat != null && BoatController.ActiveBoat.IsPlayerAboard;
+        float searchRadius = aboardBoat ? Mathf.Max(interactionRadius, 4.25f) : interactionRadius;
+        Collider[] hits = Physics.OverlapSphere(transform.position, searchRadius, itemLayer, QueryTriggerInteraction.Collide);
         InteractableItem bestItem = null;
         float bestDistance = Mathf.Infinity;
 
@@ -73,6 +69,13 @@ public class PlayerInteraction : MonoBehaviour
             InteractableItem item = hit.GetComponentInParent<InteractableItem>();
             if (item != null)
             {
+                // When aboard the boat, prefer items resting on/bound to the boat or within direct reach
+                if (aboardBoat && !item.transform.IsChildOf(BoatController.ActiveBoat.transform)
+                    && Vector3.Distance(transform.position, item.transform.position) > interactionRadius)
+                {
+                    continue;
+                }
+
                 float dist = Vector3.Distance(transform.position, item.transform.position);
                 if (dist < bestDistance)
                 {
@@ -133,7 +136,8 @@ public class PlayerInteraction : MonoBehaviour
         targetItem.SetHighlight(false);
         SetUI(false, "");
 
-        PlayerCarryPickupAnimator animDriver = PlayerCarryPickupAnimator.GetOrAdd(transform);
+        bool aboardBoat = BoatController.ActiveBoat != null && BoatController.ActiveBoat.IsPlayerAboard;
+        PlayerCarryPickupAnimator animDriver = aboardBoat ? null : PlayerCarryPickupAnimator.GetOrAdd(transform);
         if (animDriver != null)
         {
             isPickingUpItem = true;

@@ -67,6 +67,131 @@ public class FishBoxChest : MonoBehaviour
         CacheSolidColliders();
     }
 
+    void Start()
+    {
+        if (state == BoxState.PlacedOnGround)
+        {
+            PlaceOnDefaultTable();
+        }
+    }
+
+    /// <summary>
+    /// Places the Fish Cooler cleanly on top of the cabin table by default at the start of the shift/day.
+    /// Falls back to creating a weathered wooden table beside the pier if no cabin dining/coffee table exists.
+    /// </summary>
+    public void PlaceOnDefaultTable()
+    {
+        if (carrierPlayer != null)
+        {
+            PlayerCarryPickupAnimator.GetOrAdd(carrierPlayer)?.SetCarrying(false);
+        }
+
+        HotbarManager hotbar = FindAnyObjectByType<HotbarManager>();
+        hotbar?.SetCoolerCarriedInHotbar(false);
+
+        carrierPlayer = null;
+        leftHandBone = null;
+        rightHandBone = null;
+        isPickingUpPending = false;
+        playerColliders.Clear();
+
+        transform.SetParent(null, true);
+        transform.localScale = originalScale;
+        state = BoxState.PlacedOnGround;
+        SetSolidCollidersEnabled(true);
+        if (nameplateTransform != null) nameplateTransform.gameObject.SetActive(true);
+
+        if (TryFindCabinTableTop(out Vector3 tableTopPos, out float tableYaw))
+        {
+            transform.SetPositionAndRotation(tableTopPos, Quaternion.Euler(0f, tableYaw, 0f));
+        }
+        else
+        {
+            Vector3 fallbackTop = EnsureFallbackCoolerTable();
+            transform.SetPositionAndRotation(fallbackTop, Quaternion.Euler(0f, -15f, 0f));
+        }
+    }
+
+    private static bool TryFindCabinTableTop(out Vector3 topPos, out float yaw)
+    {
+        topPos = Vector3.zero;
+        yaw = 0f;
+
+        GameObject house = GameObject.Find("Cabin_House");
+        if (house == null) return false;
+
+        Transform cabinRoot = house.transform.Find(CabinHouseBuilder.CabinMarkerName) ?? house.transform;
+        Transform bestTable = null;
+        int bestPriority = -1;
+
+        foreach (Transform t in cabinRoot.GetComponentsInChildren<Transform>(true))
+        {
+            if (t == null || !t.gameObject.activeInHierarchy) continue;
+            string n = t.name;
+            if (n.IndexOf("Table", System.StringComparison.OrdinalIgnoreCase) < 0) continue;
+            if (n.IndexOf("Keepsake", System.StringComparison.OrdinalIgnoreCase) >= 0) continue;
+            if (n.IndexOf("Leg", System.StringComparison.OrdinalIgnoreCase) >= 0) continue;
+            if (n.IndexOf("Top", System.StringComparison.OrdinalIgnoreCase) >= 0 && n.IndexOf("PFB_", System.StringComparison.OrdinalIgnoreCase) < 0) continue;
+
+            // Skip anything underground (basement)
+            if (t.position.y < -0.5f) continue;
+
+            int priority = 0;
+            if (n.IndexOf("DiningTable", System.StringComparison.OrdinalIgnoreCase) >= 0) priority = 30;
+            else if (n.IndexOf("CoffeeTable", System.StringComparison.OrdinalIgnoreCase) >= 0) priority = 20;
+            else if (n.IndexOf("BedsideTable", System.StringComparison.OrdinalIgnoreCase) >= 0) priority = 10;
+            else priority = 5;
+
+            if (n.IndexOf("PFB_", System.StringComparison.OrdinalIgnoreCase) >= 0) priority += 5;
+
+            if (priority > bestPriority)
+            {
+                bestPriority = priority;
+                bestTable = t;
+            }
+        }
+
+        if (bestTable == null) return false;
+
+        Renderer[] rends = bestTable.GetComponentsInChildren<Renderer>(true);
+        if (rends == null || rends.Length == 0) return false;
+
+        Bounds b = default;
+        bool hasAny = false;
+        foreach (Renderer r in rends)
+        {
+            if (r == null || !r.enabled) continue;
+            if (!hasAny) { b = r.bounds; hasAny = true; }
+            else b.Encapsulate(r.bounds);
+        }
+        if (!hasAny) return false;
+
+        topPos = new Vector3(b.center.x, b.max.y + 0.005f, b.center.z);
+        yaw = bestTable.eulerAngles.y;
+        return true;
+    }
+
+    private static Vector3 EnsureFallbackCoolerTable()
+    {
+        GameObject existing = GameObject.Find("FishCooler_Table");
+        if (existing != null)
+        {
+            return existing.transform.position + Vector3.up * 0.805f;
+        }
+
+        GameObject table = new GameObject("FishCooler_Table");
+        table.transform.SetPositionAndRotation(new Vector3(2.8f, 0f, 6.2f), Quaternion.Euler(0f, -15f, 0f));
+        Material woodMat = CreateCoolerMaterial("CoolerTable_WoodMat", new Color(0.32f, 0.22f, 0.14f, 1f), 0.25f, 0.02f);
+
+        CreatePart(table.transform, "TableTop", PrimitiveType.Cube, new Vector3(0f, 0.76f, 0f), new Vector3(1.25f, 0.08f, 0.78f), woodMat, withCollider: true);
+        CreatePart(table.transform, "Leg_FL", PrimitiveType.Cube, new Vector3(-0.54f, 0.36f, 0.30f), new Vector3(0.08f, 0.72f, 0.08f), woodMat, withCollider: false);
+        CreatePart(table.transform, "Leg_FR", PrimitiveType.Cube, new Vector3(0.54f, 0.36f, 0.30f), new Vector3(0.08f, 0.72f, 0.08f), woodMat, withCollider: false);
+        CreatePart(table.transform, "Leg_BL", PrimitiveType.Cube, new Vector3(-0.54f, 0.36f, -0.30f), new Vector3(0.08f, 0.72f, 0.08f), woodMat, withCollider: false);
+        CreatePart(table.transform, "Leg_BR", PrimitiveType.Cube, new Vector3(0.54f, 0.36f, -0.30f), new Vector3(0.08f, 0.72f, 0.08f), woodMat, withCollider: false);
+
+        return table.transform.position + Vector3.up * 0.805f;
+    }
+
     void OnDestroy()
     {
         if (Instance == this) Instance = null;
@@ -237,6 +362,18 @@ public class FishBoxChest : MonoBehaviour
         }
     }
 
+    public static bool HasCoolerForSelling(Transform playerTransform)
+    {
+        FishBoxChest box = Instance ?? FindAnyObjectByType<FishBoxChest>();
+        if (box == null) return true; // graceful fallback if scene has no FishBox
+
+        if (box.state == BoxState.CarriedByPlayer) return true;
+        if (box.state == BoxState.PlacedOnBoat) return false;
+        if (playerTransform == null) return false;
+
+        return Vector3.Distance(playerTransform.position, box.transform.position) <= 4.5f;
+    }
+
     public static bool HasFishBoxForFishing(Transform playerTransform)
     {
         FishBoxChest box = Instance ?? FindAnyObjectByType<FishBoxChest>();
@@ -384,6 +521,13 @@ public class FishBoxChest : MonoBehaviour
 
     public void PlaceOnGroundInFrontOfPlayer()
     {
+        // If aboard the boat, stow cleanly onto the boat deck instead of detaching into the water
+        if (BoatController.ActiveBoat != null && BoatController.ActiveBoat.IsPlayerAboard)
+        {
+            OnPlayerBoardBoat(BoatController.ActiveBoat);
+            return;
+        }
+
         if (carrierPlayer == null)
         {
             BasicBehaviour p = FindAnyObjectByType<BasicBehaviour>();

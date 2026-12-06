@@ -15,9 +15,9 @@ using UnityEditor;
 public static class PSXGraveyardBuilder
 {
     public const string GraveRootName = "Grave_Epilogue_Placeholder";
-    public const string VersionMarkerName = "PSXGraveyard_V3";
-    public static readonly Vector3 DefaultWorldPosition = new Vector3(78f, 0f, -92f);
-    public const float PlotHalfSize = 8.0f; // 16m x 16m graveyard (world x in [70..86], z in [-100..-84])
+    public const string VersionMarkerName = "PSXGraveyard_V4_ExchangedWithChurch";
+    public static readonly Vector3 DefaultWorldPosition = new Vector3(118f, 0f, -92f);
+    public const float PlotHalfSize = 8.0f; // 16m x 16m graveyard (world x in [110..126], z in [-100..-84])
 
     private const string ResourcesPrefix = "Deadweight/Graveyard/";
     private const string EditorFbxPrefix = "Assets/Deadweight/Models/PSXHorrorGraveyard/fbx/";
@@ -219,11 +219,10 @@ public static class PSXGraveyardBuilder
         // Wrought-Iron Overhead Archway + Cross Finial (high enough at y=2.65m for player + 3rd-person camera)
         BuildEntranceArchway(gateRoot.transform, -h, gateHalfWidth, pillarHeight);
 
-        // Standing Grave Lanterns flanking the outer approach to the gate
+        // Standing Grave Lanterns flanking the outer approach to the gate (1 shared warm point light for FPS)
         GameObject gateLanternN = PlaceByHeight(lanternPrefab, gateRoot.transform, "GateLantern_North", new Vector3(-h - 0.75f, 0f, gateHalfWidth + 0.45f), -75f, 0.95f, addCollider: false);
-        GameObject gateLanternS = PlaceByHeight(lanternPrefab, gateRoot.transform, "GateLantern_South", new Vector3(-h - 0.75f, 0f, -gateHalfWidth - 0.45f), -105f, 0.95f, addCollider: false);
-        AddWarmPointLight(gateLanternN, new Vector3(0f, 0.75f, 0f), 1.6f, 8.5f);
-        AddWarmPointLight(gateLanternS, new Vector3(0f, 0.75f, 0f), 1.6f, 8.5f);
+        PlaceByHeight(lanternPrefab, gateRoot.transform, "GateLantern_South", new Vector3(-h - 0.75f, 0f, -gateHalfWidth - 0.45f), -105f, 0.95f, addCollider: false);
+        AddWarmPointLight(gateLanternN, new Vector3(0f, 0.75f, -gateHalfWidth), 1.8f, 10.5f);
     }
 
     private static void BuildEntranceArchway(Transform parent, float gateX, float halfWidth, float pillarHeight)
@@ -287,13 +286,12 @@ public static class PSXGraveyardBuilder
         PlaceByHeight(crossStone, heroGroup.transform, "FamilyMarker_North", new Vector3(5.0f, 0f, 1.55f), -96f, 1.25f, addCollider: true);
         PlaceByHeight(crossStone, heroGroup.transform, "FamilyMarker_South", new Vector3(5.0f, 0f, -1.55f), -84f, 1.22f, addCollider: true);
 
-        // Candle clusters + warm grave lantern lighting the family shrine
+        // Candle clusters + warm grave lantern lighting the family shrine (1 shared warm light for FPS)
         GameObject candleN = PlaceByHeight(candles, heroGroup.transform, "FamilyGrave_CandlesN", new Vector3(4.15f, 0f, 0.72f), 25f, 0.36f, addCollider: false);
         PlaceByHeight(candles, heroGroup.transform, "FamilyGrave_CandlesS", new Vector3(4.25f, 0f, -0.68f), -35f, 0.32f, addCollider: false);
-        AddWarmPointLight(candleN, new Vector3(0f, 0.45f, 0f), 1.8f, 7.0f);
+        AddWarmPointLight(candleN, new Vector3(0f, 0.65f, -0.5f), 2.0f, 9.0f);
 
-        GameObject lanternInst = PlaceByHeight(lantern, heroGroup.transform, "FamilyGrave_Lantern", new Vector3(4.45f, 0f, -1.05f), -65f, 0.88f, addCollider: false);
-        AddWarmPointLight(lanternInst, new Vector3(0f, 0.72f, 0f), 1.4f, 8.0f);
+        PlaceByHeight(lantern, heroGroup.transform, "FamilyGrave_Lantern", new Vector3(4.45f, 0f, -1.05f), -65f, 0.88f, addCollider: false);
 
         // Epilogue camera point looking cleanly at the candlelit Family Headstone
         GameObject camObj = new GameObject("GraveCameraView");

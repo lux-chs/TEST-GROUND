@@ -34,6 +34,7 @@ public static class BlackwaterInputGuard
             if (FishBoxUI.Instance != null && FishBoxUI.Instance.IsOpen) return true;
             if (CutsceneDialogueManager.Instance != null && CutsceneDialogueManager.Instance.IsPlayingCutscene) return true;
             if (GraveEpilogueCutscene.Instance != null && GraveEpilogueCutscene.Instance.IsPlaying) return true;
+            if (LeviathanAmbushCutscene.Instance != null && LeviathanAmbushCutscene.Instance.IsPlaying) return true;
             if (GameFlowManager.Instance != null && !GameFlowManager.Instance.IsGameplayActive) return true;
             return false;
         }

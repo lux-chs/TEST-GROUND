@@ -95,6 +95,11 @@ public class GameFlowManager : MonoBehaviour
             return;
         }
 
+        if (LeviathanAmbushCutscene.Instance != null && LeviathanAmbushCutscene.Instance.IsPlaying)
+        {
+            return;
+        }
+
         if (CutsceneDialogueManager.Instance != null && CutsceneDialogueManager.Instance.IsPlayingCutscene)
         {
             return;
@@ -217,6 +222,10 @@ public class GameFlowManager : MonoBehaviour
         if (GraveEpilogueCutscene.Instance != null)
         {
             GraveEpilogueCutscene.Instance.ForceStopForDevPreview();
+        }
+        if (LeviathanAmbushCutscene.Instance != null)
+        {
+            LeviathanAmbushCutscene.Instance.ForceStopForDevPreview();
         }
     }
 
@@ -342,10 +351,31 @@ public class GameFlowManager : MonoBehaviour
         }
         canLoadCheckpointOnEnd = eligibleForDay3Checkpoint && DeadweightCheckpoint.HasDay3Checkpoint;
 
-        string hint = canLoadCheckpointOnEnd
-            ? "[Press Enter / Click LOAD DAY 3 CHECKPOINT to retry from Day 3, or Return to Menu]"
-            : "[Click Return to Menu or press Enter]";
-        DeadweightHUD.Instance?.ShowEndScreen("YOU DID NOT SURVIVE", $"{reason}\n\n{hint}", showCheckpointButton: canLoadCheckpointOnEnd);
+        DeadweightHUD.Instance?.ShowEndScreen("YOU DID NOT SURVIVE", reason, showCheckpointButton: canLoadCheckpointOnEnd);
+    }
+
+    public void TriggerLeviathanEasterEggDeath(float leviathanWeightKg)
+    {
+        if (currentState == GameState.Ended) return;
+        currentState = GameState.Ended;
+        Time.timeScale = 0f;
+        UnlockCursor();
+
+        int day = InsanityManager.Instance != null ? InsanityManager.Instance.currentDay : 1;
+        bool eligibleForDay3Checkpoint = day >= 3;
+        if (eligibleForDay3Checkpoint && !DeadweightCheckpoint.HasDay3Checkpoint)
+        {
+            DeadweightCheckpoint.SaveDay3Checkpoint();
+        }
+        canLoadCheckpointOnEnd = eligibleForDay3Checkpoint && DeadweightCheckpoint.HasDay3Checkpoint;
+
+        string title = "<color=#FFB830>* SECRET DEATH: DEVOURED BY THE LEVIATHAN *</color>";
+        string body =
+            $"A colossal {leviathanWeightKg:0.0} kg <color=#FFB830><b>Mythic Leviathan</b></color> rose from the abyss and swallowed you whole.\n" +
+            $"<i>You thought you were reeling it in — it was reeling in you.</i>\n\n" +
+            $"<color=#8BE0D8>Secret Easter Egg Discovered</color>";
+
+        DeadweightHUD.Instance?.ShowEndScreen(title, body, showCheckpointButton: canLoadCheckpointOnEnd);
     }
 
     public void LoadDay3Checkpoint()

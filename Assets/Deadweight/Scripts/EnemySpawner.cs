@@ -8,22 +8,36 @@ public class EnemySpawner : MonoBehaviour
     public Transform playerTransform;
     public List<Transform> shorelineSpawnPoints = new List<Transform>();
 
-    [Header("Spawning Rules")]
-    public float minInsanityToSpawn = 30f;
-    public float baseSpawnInterval = 24f;
-    public float minSpawnInterval = 13f;
-    public float catchSpawnCooldown = 18f;
+    [Header("Combat Spawning Rules (Day 3+)")]
+    public float minInsanityToSpawn = 35f;
+    public float baseSpawnInterval = 30f;
+    public float minSpawnInterval = 15f;
+    public float catchSpawnCooldown = 22f;
+    public float postKillBreathingSeconds = 10f;
+    public float shiftStartGraceSeconds = 18f;
     public int maxActiveAtPeak = 2;
     public float minPlayerSpawnDistance = 22f;
     public float fallbackMinRadius = 24f;
     public float fallbackMaxRadius = 36f;
+    public float waterSpawnMinRadius = 19f;
+    public float waterSpawnMaxRadius = 30f;
     public float cabinSafePadding = 5.5f;
     public LayerMask groundMask = ~0;
+
+    [Header("Day 2 Harmless Jumpscare Rules")]
+    [Tooltip("If enabled, Day 2 spawns harmless jumpscare apparitions that pop out and vanish with ZERO HP damage.")]
+    public bool enableDay2JumpscareApparitions = true;
+    public float day2JumpscareMinInsanity = 20f;
+    public float day2JumpscareIntervalMin = 28f;
+    public float day2JumpscareIntervalMax = 42f;
+    public float day2JumpscareCatchCooldown = 26f;
 
     private readonly List<ShadowEnemy> activeEnemies = new List<ShadowEnemy>();
     private float nextSpawnTime;
     private float nextCatchSpawnTime;
+    private float nextDay2JumpscareTime;
     private bool spawnedInvisibleDay4ThisShift;
+    private float day4InvisibleReadyTime;
     private FishingController playerFishing;
 
     private static bool cachedCabinBoundsValid;
@@ -101,26 +115,36 @@ public class EnemySpawner : MonoBehaviour
         {
             playerFishing = playerTransform.GetComponent<FishingController>();
         }
-        // Enforce balanced minimum spawn distance even if scene had old 14m serialized values
+
+        // Enforce balanced minimum spawn parameters even if scene serialized older values
         fallbackMinRadius = Mathf.Max(fallbackMinRadius, 24f);
         fallbackMaxRadius = Mathf.Max(fallbackMaxRadius, 36f);
         minPlayerSpawnDistance = Mathf.Max(minPlayerSpawnDistance, 22f);
-        baseSpawnInterval = Mathf.Max(baseSpawnInterval, 22f);
-        minSpawnInterval = Mathf.Max(minSpawnInterval, 12f);
-        nextSpawnTime = Time.time + 12f;
+        baseSpawnInterval = Mathf.Max(baseSpawnInterval, 26f);
+        minSpawnInterval = Mathf.Max(minSpawnInterval, 14f);
+        catchSpawnCooldown = Mathf.Max(catchSpawnCooldown, 18f);
+
+        nextSpawnTime = Time.time + shiftStartGraceSeconds;
+        nextDay2JumpscareTime = Time.time + 22f;
     }
 
     void Update()
     {
         if (Time.timeScale == 0f || playerTransform == null) return;
         if (GameFlowManager.Instance != null && !GameFlowManager.Instance.IsGameplayActive) return;
+        if (BlackwaterInputGuard.IsUiBlockingGameplay) return;
 
         InsanityManager insanityMgr = InsanityManager.Instance;
         if (insanityMgr == null) return;
 
-        // Never spawn enemies during peaceful Morning Free Roam or sky transitions
+        // Never spawn during Morning Free Roam, sky transitions, after turn-in (Night_ReadyToSleep), bed sequences, or Boss fight
         if (insanityMgr.CurrentPhase == InsanityManager.DailyPhase.Morning_FreeRoam
-            || insanityMgr.CurrentPhase == InsanityManager.DailyPhase.TransitioningToSunset)
+            || insanityMgr.CurrentPhase == InsanityManager.DailyPhase.TransitioningToSunset
+            || insanityMgr.CurrentPhase == InsanityManager.DailyPhase.Night_ReadyToSleep
+            || insanityMgr.IsBedSequenceActive
+            || insanityMgr.IsBossActive
+            || insanityMgr.IsBossDefeated
+            || insanityMgr.IsBossCatchReady)
         {
             return;
         }
@@ -128,47 +152,63 @@ public class EnemySpawner : MonoBehaviour
         // Never spawn enemies while player is safely inside/at the Cabin House
         if (IsPositionInCabinSafeZone(playerTransform.position, cabinSafePadding)) return;
 
-        // Pause timed spawns while player is mid-bite or reeling in a fish so fishing feels fair
+        // Pause timed spawns while player is mid-bite, reeling a fish, or reeling the Boss (calm before the storm)
         if (playerFishing != null && (playerFishing.CurrentState == FishingController.FishingState.Hooked
-                                      || playerFishing.CurrentState == FishingController.FishingState.Reeling))
+                                      || playerFishing.CurrentState == FishingController.FishingState.Reeling
+                                      || playerFishing.IsReelingBoss))
         {
             return;
         }
 
-        if (insanityMgr.insanity < minInsanityToSpawn) return;
+        int day = insanityMgr.currentDay;
+
+        // Day 1 is strictly calm waters — ZERO enemies or apparitions
+        if (day <= 1) return;
 
         CleanupDeadReferences();
 
-        int allowed = GetMaxAllowedEnemies(insanityMgr.insanity);
+        // Day 2 (or any time before the player has obtained the gun on Day 3):
+        // NEVER spawn lethal combat enemies — only optional harmless jumpscare apparitions (zero HP damage)
+        if (!CanSpawnCombatEnemies(day))
+        {
+            if (day == 2 && enableDay2JumpscareApparitions
+                && insanityMgr.insanity >= day2JumpscareMinInsanity
+                && activeEnemies.Count == 0
+                && Time.time >= nextDay2JumpscareTime)
+            {
+                SpawnJumpscareApparition();
+                nextDay2JumpscareTime = Time.time + Random.Range(day2JumpscareIntervalMin, day2JumpscareIntervalMax);
+            }
+            return;
+        }
+
+        // Invisible enemies removed — normal visible combat enemies spawn across all combat days (Day 3+)
+        float requiredInsanity = GetMinInsanityForDay(day);
+        if (insanityMgr.insanity < requiredInsanity) return;
+
+        int allowed = GetMaxAllowedEnemies(day, insanityMgr.insanity);
         if (activeEnemies.Count < allowed && Time.time >= nextSpawnTime)
         {
             SpawnEnemy();
-            float interval = Mathf.Lerp(baseSpawnInterval, minSpawnInterval, insanityMgr.NormalizedInsanity);
-            nextSpawnTime = Time.time + interval;
+            nextSpawnTime = Time.time + GetSpawnInterval(day, insanityMgr.NormalizedInsanity);
         }
     }
 
     public void OnQuestShiftStarted(int day)
     {
         spawnedInvisibleDay4ThisShift = false;
-        nextSpawnTime = Time.time + 16f;
-        nextCatchSpawnTime = Time.time + 12f;
-        if (day == 4 && DeadweightMenuLobby.ActiveDifficulty == DeadweightMenuLobby.DifficultyTier.Standard)
-        {
-            SpawnInvisibleDay4Shadow();
-        }
+        ClearAllEnemies();
+
+        nextSpawnTime = Time.time + shiftStartGraceSeconds;
+        nextCatchSpawnTime = Time.time + 14f;
+        nextDay2JumpscareTime = Time.time + 22f;
+        day4InvisibleReadyTime = Time.time + 26f;
     }
 
     public void SpawnInvisibleDay4Shadow()
     {
-        if (spawnedInvisibleDay4ThisShift || playerTransform == null) return;
-        if (IsPositionInCabinSafeZone(playerTransform.position, cabinSafePadding)) return;
+        // Invisible enemies have been removed; intentionally does not spawn invisible variants.
         spawnedInvisibleDay4ThisShift = true;
-        ShadowEnemy stalker = SpawnEnemy(isInvisibleVariant: true);
-        if (stalker != null)
-        {
-            DeadweightHUD.Instance?.ShowNotification("A cold draft cuts across the pier... Something unseen stalks you in the dark.", 4.2f);
-        }
     }
 
     public void OnCatchTriggered(float currentInsanity)
@@ -177,35 +217,159 @@ public class EnemySpawner : MonoBehaviour
         if (IsPositionInCabinSafeZone(playerTransform.position, cabinSafePadding)) return;
 
         InsanityManager mgr = InsanityManager.Instance;
-        if (mgr != null && mgr.currentDay == 4 && DeadweightMenuLobby.ActiveDifficulty == DeadweightMenuLobby.DifficultyTier.Standard && !spawnedInvisibleDay4ThisShift)
+        if (mgr == null || mgr.IsBossActive || mgr.IsBossDefeated || mgr.IsBossCatchReady) return;
+
+        int day = mgr.currentDay;
+
+        // Day 1: completely safe
+        if (day <= 1) return;
+
+        CleanupDeadReferences();
+
+        // Day 2 (no gun yet): NEVER spawn combat enemies — small chance of a harmless jumpscare apparition (0 HP loss)
+        if (!CanSpawnCombatEnemies(day))
         {
-            SpawnInvisibleDay4Shadow();
-            nextCatchSpawnTime = Time.time + catchSpawnCooldown;
+            if (day == 2 && enableDay2JumpscareApparitions
+                && currentInsanity >= day2JumpscareMinInsanity
+                && activeEnemies.Count == 0
+                && Time.time >= nextCatchSpawnTime
+                && Random.value < 0.35f)
+            {
+                SpawnJumpscareApparition();
+                nextCatchSpawnTime = Time.time + day2JumpscareCatchCooldown;
+                nextDay2JumpscareTime = Mathf.Max(nextDay2JumpscareTime, Time.time + day2JumpscareIntervalMin);
+            }
             return;
         }
 
-        if (currentInsanity < minInsanityToSpawn || Time.time < nextCatchSpawnTime) return;
+        float requiredInsanity = GetMinInsanityForDay(day);
+        if (currentInsanity < requiredInsanity || Time.time < nextCatchSpawnTime) return;
 
-        CleanupDeadReferences();
-        int allowed = GetMaxAllowedEnemies(currentInsanity);
-        if (activeEnemies.Count < allowed)
+        int allowed = GetMaxAllowedEnemies(day, currentInsanity);
+        if (activeEnemies.Count >= allowed) return;
+
+        float catchChance = GetCatchSpawnChance(day);
+        if (Random.value <= catchChance)
         {
             SpawnEnemy();
-            nextCatchSpawnTime = Time.time + catchSpawnCooldown;
-            nextSpawnTime = Mathf.Max(nextSpawnTime, Time.time + minSpawnInterval);
+            nextCatchSpawnTime = Time.time + GetCatchCooldownForDay(day);
+            nextSpawnTime = Mathf.Max(nextSpawnTime, Time.time + GetSpawnInterval(day, mgr.NormalizedInsanity) * 0.75f);
         }
     }
 
-    private int GetMaxAllowedEnemies(float insanity)
+    public bool CanSpawnCombatEnemies(int day)
     {
-        if (insanity < minInsanityToSpawn) return 0;
-        if (insanity < 60f) return Mathf.Min(1, maxActiveAtPeak);
-        return Mathf.Max(1, maxActiveAtPeak);
+        if (day < 3) return false;
+        if (BlackwaterLoopManager.Instance != null && !BlackwaterLoopManager.Instance.gunUnlocked) return false;
+        return true;
     }
 
-    public ShadowEnemy SpawnEnemy(bool isInvisibleVariant = false)
+    private float GetMinInsanityForDay(int day)
     {
-        Vector3 spawnPos = ChooseSpawnPosition();
+        float baseThreshold = day switch
+        {
+            3 => 35f,
+            4 => 25f,
+            _ => 20f
+        };
+        return Mathf.Max(baseThreshold, minInsanityToSpawn * (day >= 4 ? 0.72f : 1.0f));
+    }
+
+    private float GetCatchSpawnChance(int day)
+    {
+        float baseChance = day switch
+        {
+            3 => 0.40f,
+            4 => 0.55f,
+            _ => 0.60f
+        };
+
+        return DeadweightMenuLobby.ActiveDifficulty switch
+        {
+            DeadweightMenuLobby.DifficultyTier.Story => baseChance * 0.72f,
+            DeadweightMenuLobby.DifficultyTier.Nightmare => Mathf.Min(0.85f, baseChance * 1.25f),
+            _ => baseChance
+        };
+    }
+
+    private float GetCatchCooldownForDay(int day)
+    {
+        float baseCd = day switch
+        {
+            3 => 24f,
+            4 => 20f,
+            _ => 18f
+        };
+        float mult = DeadweightMenuLobby.ActiveDifficulty == DeadweightMenuLobby.DifficultyTier.Story ? 1.3f
+                   : DeadweightMenuLobby.ActiveDifficulty == DeadweightMenuLobby.DifficultyTier.Nightmare ? 0.82f : 1.0f;
+        return Mathf.Max(14f, baseCd * mult);
+    }
+
+    private float GetSpawnInterval(int day, float normalizedInsanity)
+    {
+        float dayBase = day switch
+        {
+            3 => 32f,
+            4 => 26f,
+            _ => 24f
+        };
+        float dayMin = day switch
+        {
+            3 => 20f,
+            4 => 15f,
+            _ => 14f
+        };
+
+        float interval = Mathf.Lerp(dayBase, dayMin, Mathf.Clamp01(normalizedInsanity));
+        float diffMult = DeadweightMenuLobby.ActiveDifficulty switch
+        {
+            DeadweightMenuLobby.DifficultyTier.Story => 1.35f,
+            DeadweightMenuLobby.DifficultyTier.Nightmare => 0.80f,
+            _ => 1.0f
+        };
+        return Mathf.Max(12f, interval * diffMult);
+    }
+
+    private int GetMaxAllowedEnemies(int day, float insanity)
+    {
+        if (day < 3) return 0;
+
+        float required = GetMinInsanityForDay(day);
+        if (insanity < required) return 0;
+
+        DeadweightMenuLobby.DifficultyTier diff = DeadweightMenuLobby.ActiveDifficulty;
+        if (diff == DeadweightMenuLobby.DifficultyTier.Story)
+        {
+            return 1;
+        }
+
+        int standardCap;
+        if (day == 3)
+        {
+            standardCap = insanity >= 65f ? 2 : 1;
+        }
+        else
+        {
+            // Day 4 & Day 5: escalates from 2 to 3 at low sanity (<=30% sanity)
+            standardCap = insanity >= 70f ? 3 : 2;
+        }
+
+        if (diff == DeadweightMenuLobby.DifficultyTier.Nightmare)
+        {
+            standardCap = Mathf.Min(4, standardCap + 1);
+        }
+
+        int peakCap = Mathf.Max(1, maxActiveAtPeak + (day >= 4 && diff != DeadweightMenuLobby.DifficultyTier.Story ? 1 : 0));
+        return Mathf.Min(standardCap, peakCap);
+    }
+
+    /// <summary>
+    /// Spawns a harmless Day 2 apparition that emerges near the player/boat, pops out to jumpscare,
+    /// and vanishes immediately with ZERO decrease in player health.
+    /// </summary>
+    public ShadowEnemy SpawnJumpscareApparition(float maxLifetime = 4.6f)
+    {
+        Vector3 spawnPos = ChooseJumpscareSpawnPosition(out bool spawnedInWater);
         GameObject enemyObj = enemyPrefab != null
             ? Instantiate(enemyPrefab, spawnPos, Quaternion.identity)
             : CreatePlaceholderShadowEnemy(spawnPos);
@@ -213,10 +377,43 @@ public class EnemySpawner : MonoBehaviour
         ShadowEnemy enemy = enemyObj.GetComponent<ShadowEnemy>();
         if (enemy == null) enemy = enemyObj.AddComponent<ShadowEnemy>();
 
-        if (isInvisibleVariant)
+        enemy.ConfigureAsJumpscareApparition(maxLifetime);
+        if (spawnedInWater)
         {
-            enemyObj.name = "InvisibleShadowEnemy_Day4";
-            enemy.SetInvisibleVariant(true);
+            enemy.InitializeInWater(emergeFromBeneath: true);
+        }
+
+        enemy.OnDied += HandleEnemyDied;
+        activeEnemies.Add(enemy);
+        return enemy;
+    }
+
+    public ShadowEnemy SpawnEnemy(bool isInvisibleVariant = false)
+    {
+        // Safety guard: never spawn lethal combat enemies during Day 1/2 if gun is locked
+        int currentDay = InsanityManager.Instance != null ? InsanityManager.Instance.currentDay : 3;
+        bool gunUnlocked = BlackwaterLoopManager.Instance == null || BlackwaterLoopManager.Instance.gunUnlocked;
+        if (currentDay <= 2 && !gunUnlocked)
+        {
+            return currentDay == 2 && enableDay2JumpscareApparitions
+                ? SpawnJumpscareApparition()
+                : null;
+        }
+
+        Vector3 spawnPos = ChooseSpawnPosition(out bool spawnedInWater);
+        GameObject enemyObj = enemyPrefab != null
+            ? Instantiate(enemyPrefab, spawnPos, Quaternion.identity)
+            : CreatePlaceholderShadowEnemy(spawnPos);
+
+        ShadowEnemy enemy = enemyObj.GetComponent<ShadowEnemy>();
+        if (enemy == null) enemy = enemyObj.AddComponent<ShadowEnemy>();
+
+        enemy.ApplyDayAndDifficultyScaling(currentDay, DeadweightMenuLobby.ActiveDifficulty);
+        enemy.SetInvisibleVariant(false);
+
+        if (spawnedInWater)
+        {
+            enemy.InitializeInWater(emergeFromBeneath: true);
         }
 
         enemy.OnDied += HandleEnemyDied;
@@ -227,11 +424,16 @@ public class EnemySpawner : MonoBehaviour
     private void HandleEnemyDied(ShadowEnemy enemy)
     {
         activeEnemies.Remove(enemy);
+        // Give the player breathing room after killing an enemy so replacements never insta-spawn
+        if (enemy != null && !enemy.IsJumpscareApparition)
+        {
+            nextSpawnTime = Mathf.Max(nextSpawnTime, Time.time + postKillBreathingSeconds);
+        }
     }
 
     private void CleanupDeadReferences()
     {
-        activeEnemies.RemoveAll(e => e == null);
+        activeEnemies.RemoveAll(e => e == null || e.IsDead);
     }
 
     public void ClearAllEnemies()
@@ -246,10 +448,61 @@ public class EnemySpawner : MonoBehaviour
         activeEnemies.Clear();
     }
 
-    private Vector3 ChooseSpawnPosition()
+    private bool IsPlayerOutOnWater()
     {
-        float minDist = Mathf.Max(20f, minPlayerSpawnDistance);
+        if (BoatController.ActiveBoat != null && BoatController.ActiveBoat.IsPlayerAboard) return true;
+        if (PlayerWaterSwimming.IsPlayerSwimming) return true;
+        return playerTransform != null && playerTransform.position.z > BlackwaterWaterPhysics.ShorelineZ + 1.5f;
+    }
 
+    private Vector3 ChooseSpawnPosition(out bool spawnedInWater)
+    {
+        spawnedInWater = false;
+        Vector3 origin = playerTransform != null ? playerTransform.position : Vector3.zero;
+
+        // 1. If the player is aboard the boat or out in the sea, spawn directly in the surrounding water
+        //    so enemies emerge cleanly from the dark waves and swim to climb onto the boat!
+        if (IsPlayerOutOnWater())
+        {
+            Vector3 forwardRef = BoatController.ActiveBoat != null && BoatController.ActiveBoat.IsPlayerAboard
+                ? BoatController.ActiveBoat.VisualBowForward
+                : (playerTransform != null ? playerTransform.forward : Vector3.forward);
+            forwardRef.y = 0f;
+            if (forwardRef.sqrMagnitude < 0.001f) forwardRef = Vector3.forward;
+            forwardRef.Normalize();
+
+            float minR = Mathf.Max(16f, waterSpawnMinRadius);
+            float maxR = Mathf.Max(minR + 6f, waterSpawnMaxRadius);
+
+            for (int attempt = 0; attempt < 16; attempt++)
+            {
+                // Bias toward front/flanking 220° arc so approaching shadows are visible in spotlight/fog
+                float yawOffset = Random.Range(-115f, 115f);
+                Vector3 dir = Quaternion.Euler(0f, yawOffset, 0f) * forwardRef;
+                float dist = Random.Range(minR, maxR);
+                Vector3 candidate = origin + dir * dist;
+
+                candidate.x = Mathf.Clamp(candidate.x, -96f, 96f);
+                candidate.z = Mathf.Clamp(candidate.z, BlackwaterWaterPhysics.ShorelineZ + 3.0f, 196f);
+
+                if (Vector2.Distance(new Vector2(candidate.x, candidate.z), new Vector2(origin.x, origin.z)) < 14f) continue;
+
+                float waveY = BlackwaterWaterPhysics.SampleWaveHeight(candidate);
+                candidate.y = waveY - 1.25f;
+                spawnedInWater = true;
+                return candidate;
+            }
+
+            Vector3 fallbackWaterPos = new Vector3(
+                Mathf.Clamp(origin.x + (Random.value < 0.5f ? -20f : 20f), -94f, 94f),
+                BlackwaterWaterPhysics.SampleWaveHeight(origin) - 1.25f,
+                Mathf.Clamp(origin.z + 18f, BlackwaterWaterPhysics.ShorelineZ + 5f, 194f));
+            spawnedInWater = true;
+            return fallbackWaterPos;
+        }
+
+        // 2. Player is on dry land / harbor / pier -> prefer valid shoreline spawn points or verified flat dry ground
+        float minDist = Mathf.Max(20f, minPlayerSpawnDistance);
         if (shorelineSpawnPoints != null && shorelineSpawnPoints.Count > 0)
         {
             for (int attempt = 0; attempt < shorelineSpawnPoints.Count; attempt++)
@@ -258,42 +511,177 @@ public class EnemySpawner : MonoBehaviour
                 if (best == null) continue;
                 if (IsPositionInCabinSafeZone(best.position, cabinSafePadding)) continue;
                 if (playerTransform != null && Vector3.Distance(best.position, playerTransform.position) < minDist) continue;
-                return best.position;
+
+                if (TryResolveGroundedSpawnPoint(best.position, out Vector3 grounded, out bool inWater))
+                {
+                    spawnedInWater = inWater;
+                    return grounded;
+                }
             }
         }
 
-        float minR = Mathf.Max(minDist, fallbackMinRadius);
-        float maxR = Mathf.Max(minR + 6f, fallbackMaxRadius);
-        Vector3 origin = playerTransform != null ? playerTransform.position : Vector3.zero;
+        float minLandR = Mathf.Max(minDist, fallbackMinRadius);
+        float maxLandR = Mathf.Max(minLandR + 6f, fallbackMaxRadius);
 
-        // Try up to 20 candidates outside the Cabin House safe zone and at safe distance from the player
-        for (int attempt = 0; attempt < 20; attempt++)
+        for (int attempt = 0; attempt < 30; attempt++)
         {
             float angle = Random.Range(0f, Mathf.PI * 2f);
-            float dist = Random.Range(minR, maxR);
-            Vector3 candidate = origin + new Vector3(Mathf.Cos(angle) * dist, 5f, Mathf.Sin(angle) * dist);
+            float dist = Random.Range(minLandR, maxLandR);
+            Vector3 candidate = origin + new Vector3(Mathf.Cos(angle) * dist, 0f, Mathf.Sin(angle) * dist);
+            candidate.x = Mathf.Clamp(candidate.x, -112f, 112f);
+            candidate.z = Mathf.Clamp(candidate.z, -112f, 140f);
             if (IsPositionInCabinSafeZone(candidate, cabinSafePadding)) continue;
 
-            if (Physics.Raycast(candidate, Vector3.down, out RaycastHit hit, 25f, groundMask, QueryTriggerInteraction.Ignore))
+            if (TryResolveGroundedSpawnPoint(candidate, out Vector3 resolved, out bool inWater))
             {
-                Vector3 pos = hit.point + Vector3.up * 0.05f;
-                if (!IsPositionInCabinSafeZone(pos, cabinSafePadding) && Vector3.Distance(pos, origin) >= minDist)
+                if (!IsPositionInCabinSafeZone(resolved, cabinSafePadding)
+                    && Vector2.Distance(new Vector2(resolved.x, resolved.z), new Vector2(origin.x, origin.z)) >= minDist)
                 {
-                    return pos;
-                }
-            }
-            else
-            {
-                Vector3 flat = new Vector3(candidate.x, 0.05f, candidate.z);
-                if (!IsPositionInCabinSafeZone(flat, cabinSafePadding))
-                {
-                    return flat;
+                    spawnedInWater = inWater;
+                    return resolved;
                 }
             }
         }
 
-        // Safe fallback far down the east shoreline away from the Cabin House
-        return new Vector3(Mathf.Max(24f, origin.x + minR), 0.05f, Mathf.Min(5.5f, origin.z));
+        // Safe dry fallback down the east shoreline away from the Cabin House
+        Vector3 safeShore = new Vector3(Mathf.Max(24f, origin.x + minLandR), 0.04f, Mathf.Min(5.2f, origin.z));
+        if (TryResolveGroundedSpawnPoint(safeShore, out Vector3 resolvedFallback, out bool fallbackWater))
+        {
+            spawnedInWater = fallbackWater;
+            return resolvedFallback;
+        }
+        return safeShore;
+    }
+
+    private Vector3 ChooseJumpscareSpawnPosition(out bool spawnedInWater)
+    {
+        spawnedInWater = false;
+        Vector3 origin = playerTransform != null ? playerTransform.position : Vector3.zero;
+        Camera cam = Camera.main;
+
+        Vector3 forwardRef = cam != null ? cam.transform.forward : (playerTransform != null ? playerTransform.forward : Vector3.forward);
+        forwardRef.y = 0f;
+        if (forwardRef.sqrMagnitude < 0.001f) forwardRef = Vector3.forward;
+        forwardRef.Normalize();
+
+        if (IsPlayerOutOnWater())
+        {
+            for (int attempt = 0; attempt < 12; attempt++)
+            {
+                float yaw = Random.Range(-55f, 55f);
+                float dist = Random.Range(9.5f, 13.5f);
+                Vector3 candidate = origin + (Quaternion.Euler(0f, yaw, 0f) * forwardRef) * dist;
+                candidate.x = Mathf.Clamp(candidate.x, -96f, 96f);
+                candidate.z = Mathf.Clamp(candidate.z, BlackwaterWaterPhysics.ShorelineZ + 2.5f, 196f);
+
+                if (Vector2.Distance(new Vector2(candidate.x, candidate.z), new Vector2(origin.x, origin.z)) < 7.5f) continue;
+
+                float waveY = BlackwaterWaterPhysics.SampleWaveHeight(candidate);
+                candidate.y = waveY - 1.25f;
+                spawnedInWater = true;
+                return candidate;
+            }
+
+            Vector3 frontWater = origin + forwardRef * 10.5f;
+            frontWater.z = Mathf.Max(frontWater.z, BlackwaterWaterPhysics.ShorelineZ + 3.0f);
+            frontWater.y = BlackwaterWaterPhysics.SampleWaveHeight(frontWater) - 1.25f;
+            spawnedInWater = true;
+            return frontWater;
+        }
+
+        for (int attempt = 0; attempt < 16; attempt++)
+        {
+            float yaw = Random.Range(-65f, 65f);
+            float dist = Random.Range(9.5f, 14.5f);
+            Vector3 candidate = origin + (Quaternion.Euler(0f, yaw, 0f) * forwardRef) * dist;
+            if (IsPositionInCabinSafeZone(candidate, cabinSafePadding)) continue;
+
+            if (TryResolveGroundedSpawnPoint(candidate, out Vector3 resolved, out bool inWater))
+            {
+                spawnedInWater = inWater;
+                return resolved;
+            }
+        }
+
+        Vector3 fallback = origin + forwardRef * 11f;
+        fallback.y = 0.04f;
+        if (fallback.z >= BlackwaterWaterPhysics.ShorelineZ)
+        {
+            fallback.y = BlackwaterWaterPhysics.SampleWaveHeight(fallback) - 1.25f;
+            spawnedInWater = true;
+        }
+        return fallback;
+    }
+
+    private bool TryResolveGroundedSpawnPoint(Vector3 xzCandidate, out Vector3 resolvedPos, out bool inWater)
+    {
+        resolvedPos = xzCandidate;
+        inWater = false;
+
+        int waterLayer = LayerMask.NameToLayer("Water");
+        float waveY = BlackwaterWaterPhysics.SampleWaveHeight(xzCandidate);
+
+        // If past shoreline, check if there is solid pier/dock; otherwise treat as open water swim spawn
+        Ray ray = new Ray(new Vector3(xzCandidate.x, 8.0f, xzCandidate.z), Vector3.down);
+        RaycastHit[] hits = Physics.RaycastAll(ray, 16.0f, groundMask, QueryTriggerInteraction.Ignore);
+        if (hits != null && hits.Length > 0)
+        {
+            System.Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
+            for (int i = 0; i < hits.Length; i++)
+            {
+                RaycastHit hit = hits[i];
+                if (hit.collider == null) continue;
+                if (waterLayer >= 0 && hit.collider.gameObject.layer == waterLayer) continue;
+                if (hit.collider.gameObject.name.IndexOf("Water", System.StringComparison.OrdinalIgnoreCase) >= 0) continue;
+                if (hit.collider.GetComponentInParent<BasicBehaviour>() != null) continue;
+                if (hit.collider.GetComponentInParent<BoatController>() != null) continue;
+                if (hit.collider.GetComponentInParent<ShadowEnemy>() != null) continue;
+                if (hit.normal.y < 0.55f) continue;
+                // Skip roofs/tree canopies high above normal harbor ground
+                if (hit.point.y > 3.2f) continue;
+
+                if (hit.point.y > waveY + 0.05f)
+                {
+                    Vector3 candidatePos = hit.point + Vector3.up * 0.04f;
+                    // Reject spawn points inside tree trunks, building walls, fences, or rocks so enemies never spawn stuck!
+                    if (!HasClearEnemySpawnSpace(candidatePos, hit.collider)) continue;
+
+                    resolvedPos = candidatePos;
+                    inWater = false;
+                    return true;
+                }
+            }
+        }
+
+        if (xzCandidate.z >= BlackwaterWaterPhysics.ShorelineZ - 0.25f)
+        {
+            resolvedPos = new Vector3(xzCandidate.x, waveY - 1.25f, xzCandidate.z);
+            inWater = true;
+            return true;
+        }
+
+        return false;
+    }
+
+    private bool HasClearEnemySpawnSpace(Vector3 footPos, Collider groundCollider)
+    {
+        int waterLayer = LayerMask.NameToLayer("Water");
+        Vector3 p1 = footPos + Vector3.up * 0.58f;
+        Vector3 p2 = footPos + Vector3.up * 1.85f;
+        Collider[] overlaps = Physics.OverlapCapsule(p1, p2, 0.72f, ~0, QueryTriggerInteraction.Ignore);
+        if (overlaps == null || overlaps.Length == 0) return true;
+
+        for (int i = 0; i < overlaps.Length; i++)
+        {
+            Collider c = overlaps[i];
+            if (c == null || c == groundCollider) continue;
+            if (waterLayer >= 0 && c.gameObject.layer == waterLayer) continue;
+            if (c.gameObject.name.IndexOf("Plane", System.StringComparison.OrdinalIgnoreCase) >= 0) continue;
+            if (c.gameObject.name.IndexOf("GroundCollider", System.StringComparison.OrdinalIgnoreCase) >= 0) continue;
+            if (c.GetComponentInParent<BasicBehaviour>() != null) continue;
+            return false;
+        }
+        return true;
     }
 
     private GameObject CreatePlaceholderShadowEnemy(Vector3 position)

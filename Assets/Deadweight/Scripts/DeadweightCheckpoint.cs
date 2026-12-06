@@ -64,6 +64,7 @@ public static class DeadweightCheckpoint
                     itemName = item.itemName,
                     flavorText = item.flavorText,
                     weightKg = item.weightKg,
+                    rarity = item.rarity,
                     isHallucination = item.isHallucination,
                     sellValue = item.sellValue,
                     caughtOnDay = item.caughtOnDay

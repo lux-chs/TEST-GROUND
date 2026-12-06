@@ -13,6 +13,9 @@ public class DeadweightHUD : MonoBehaviour
     public Image healthFillImage;
     public Image healthEcgImage;
     public TextMeshProUGUI healthText;
+    public Slider staminaSlider;
+    public Image staminaFillImage;
+    public TextMeshProUGUI staminaText;
     public Slider insanitySlider;
     public TextMeshProUGUI insanityText;
     public TextMeshProUGUI sanityPillsText;
@@ -69,8 +72,13 @@ public class DeadweightHUD : MonoBehaviour
     private Coroutine notificationCoroutine;
     private Coroutine hitmarkerCoroutine;
     private Coroutine dayBannerCoroutine;
+    private Coroutine endScreenRevealCoroutine;
+    private Color notificationDefaultColor = new Color(0.56f, 0.62f, 0.68f, 0.94f);
+    private bool cachedNotificationDefaultColor;
     private float targetVignetteAlpha;
     private float damageFlashAlpha;
+    private float jumpscareFlashAlpha;
+    private Color baseVignetteColor = new Color(0.45f, 0f, 0f, 0f);
     private bool tutorialElementsVisible = true;
 
     void Awake()
@@ -138,6 +146,11 @@ public class DeadweightHUD : MonoBehaviour
             checkpointButton.onClick.AddListener(() => GameFlowManager.Instance?.LoadDay3Checkpoint());
         }
 
+        if (vignetteOverlay != null)
+        {
+            baseVignetteColor = vignetteOverlay.color;
+            baseVignetteColor.a = 0f;
+        }
         RefreshObjectiveBoxSize();
         RefreshBagBoxSize();
     }
@@ -150,13 +163,21 @@ public class DeadweightHUD : MonoBehaviour
             if (pickupPromptRoot != null && pickupPromptRoot.activeSelf) pickupPromptRoot.SetActive(false);
         }
 
+        // Keep bottom NotificationBanner cleanly above FishingIndicatorUI & CutsceneDialoguePanel so they NEVER overlap!
+        if (notificationRoot != null && notificationRoot.activeSelf)
+        {
+            UpdateNotificationVerticalPosition();
+        }
+
         if (vignetteOverlay != null)
         {
             damageFlashAlpha = Mathf.MoveTowards(damageFlashAlpha, 0f, Time.unscaledDeltaTime * 2.2f);
-            float alpha = Mathf.Clamp01(Mathf.Max(targetVignetteAlpha, damageFlashAlpha));
-            Color c = vignetteOverlay.color;
-            c.a = alpha;
-            vignetteOverlay.color = c;
+            jumpscareFlashAlpha = Mathf.MoveTowards(jumpscareFlashAlpha, 0f, Time.unscaledDeltaTime * 1.9f);
+            float alpha = Mathf.Clamp01(Mathf.Max(targetVignetteAlpha, Mathf.Max(damageFlashAlpha, jumpscareFlashAlpha)));
+            Color tint = jumpscareFlashAlpha > damageFlashAlpha + 0.02f
+                ? new Color(0.06f, 0.08f, 0.14f, alpha)
+                : new Color(baseVignetteColor.r, baseVignetteColor.g, baseVignetteColor.b, alpha);
+            vignetteOverlay.color = tint;
         }
     }
 
@@ -201,11 +222,40 @@ public class DeadweightHUD : MonoBehaviour
         }
     }
 
+    public void UpdateStamina(float current, float max, bool exhausted = false)
+    {
+        float safeMax = Mathf.Max(1f, max);
+        float clamped = Mathf.Clamp(current, 0f, safeMax);
+        if (staminaSlider != null)
+        {
+            staminaSlider.maxValue = safeMax;
+            staminaSlider.value = clamped;
+        }
+        if (staminaFillImage != null)
+        {
+            float pct = clamped / safeMax;
+            staminaFillImage.color = exhausted
+                ? new Color(0.88f, 0.30f, 0.24f, 1f)
+                : (pct <= 0.28f
+                    ? new Color(0.95f, 0.68f, 0.24f, 1f)
+                    : new Color(0.32f, 0.78f, 0.88f, 1f));
+        }
+        if (staminaText != null)
+        {
+            staminaText.text = exhausted
+                ? $"STAMINA {Mathf.RoundToInt(clamped)}%"
+                : $"STAMINA {Mathf.RoundToInt(clamped)}%";
+            staminaText.color = exhausted
+                ? new Color(1.0f, 0.56f, 0.50f, 1f)
+                : new Color(0.76f, 0.94f, 0.98f, 1f);
+        }
+    }
+
     public void UpdateSanityPills(int pillCount)
     {
         if (sanityPillsText != null)
         {
-            sanityPillsText.text = $"SANITY: {pillCount} [H]";
+            sanityPillsText.text = $"PILLS: {pillCount} [H]";
         }
     }
 
@@ -298,6 +348,12 @@ public class DeadweightHUD : MonoBehaviour
         damageFlashAlpha = 0.65f;
     }
 
+    /// <summary>Harmless eerie vignette flash used by Day 2 jumpscare apparitions (zero HP damage).</summary>
+    public void TriggerJumpscareFlash(float intensity = 0.78f)
+    {
+        jumpscareFlashAlpha = Mathf.Max(jumpscareFlashAlpha, Mathf.Clamp01(intensity));
+    }
+
     public void SetObjective(string text)
     {
         if (objectiveText != null)
@@ -317,7 +373,7 @@ public class DeadweightHUD : MonoBehaviour
             promptText.text = message;
             if (!wasActive || changed)
             {
-                FitBoxToText(promptRoot != null ? promptRoot.GetComponent<RectTransform>() : null, promptText, 340f, 1040f, 42f, 48f, 20f);
+                FitBoxToText(promptRoot != null ? promptRoot.GetComponent<RectTransform>() : null, promptText, 340f, 840f, 42f, 48f, 20f);
                 RefreshTopStackOffsets();
             }
         }
@@ -379,17 +435,65 @@ public class DeadweightHUD : MonoBehaviour
     {
         if (notificationRoot == null || notificationText == null) return;
         if (notificationCoroutine != null) StopCoroutine(notificationCoroutine);
-        notificationCoroutine = StartCoroutine(NotificationRoutine(message, duration));
+        notificationCoroutine = StartCoroutine(NotificationRoutine(message, duration, isError: false));
     }
 
-    private IEnumerator NotificationRoutine(string message, float duration)
+    /// <summary>
+    /// Displays an unmistakable crimson action error indicator when a player attempts a blocked action
+    /// (e.g. sleeping before talking to Foreman Vance, monsters nearby, fishing before shift start, selling without Fish Cooler).
+    /// </summary>
+    public void ShowActionError(string message, float duration = 3.2f)
+    {
+        if (notificationRoot == null || notificationText == null) return;
+        if (notificationCoroutine != null) StopCoroutine(notificationCoroutine);
+        damageFlashAlpha = Mathf.Max(damageFlashAlpha, 0.24f);
+        string formatted = $"<color=#FF7A7A><b>[!]</b></color>  <color=#FFD8D8>{message}</color>";
+        notificationCoroutine = StartCoroutine(NotificationRoutine(formatted, duration, isError: true));
+    }
+
+    private IEnumerator NotificationRoutine(string message, float duration, bool isError)
     {
         notificationRoot.SetActive(true);
+        Image bg = notificationRoot.GetComponent<Image>();
+        if (bg != null)
+        {
+            if (!cachedNotificationDefaultColor)
+            {
+                notificationDefaultColor = bg.color;
+                cachedNotificationDefaultColor = true;
+            }
+            bg.color = isError
+                ? new Color(0.42f, 0.10f, 0.12f, 0.97f)
+                : notificationDefaultColor;
+        }
         notificationText.text = message;
-        // Large, easy-to-read bottom dialogue box
-        FitBoxToText(notificationRoot.GetComponent<RectTransform>(), notificationText, 780f, 1280f, 96f, 68f, 36f);
-        yield return new WaitForSeconds(duration);
+        // Large, easy-to-read bottom dialogue box that shifts cleanly above active fishing/dialogue UI
+        FitBoxToText(notificationRoot.GetComponent<RectTransform>(), notificationText, 680f, 1180f, 84f, 64f, 32f);
+        UpdateNotificationVerticalPosition();
+        yield return new WaitForSecondsRealtime(duration);
         notificationRoot.SetActive(false);
+    }
+
+    private void UpdateNotificationVerticalPosition()
+    {
+        if (notificationRoot == null) return;
+        RectTransform notifRt = notificationRoot.GetComponent<RectTransform>();
+        if (notifRt == null) return;
+
+        float targetY = 142f;
+        if (FishingIndicatorUI.Instance != null && FishingIndicatorUI.Instance.IsVisible)
+        {
+            targetY = Mathf.Max(targetY, FishingIndicatorUI.Instance.CurrentTopEdgeY + 14f);
+        }
+        if (dialogueRoot != null && dialogueRoot.activeSelf)
+        {
+            targetY = Mathf.Max(targetY, 352f);
+        }
+
+        if (Mathf.Abs(notifRt.anchoredPosition.y - targetY) > 0.5f)
+        {
+            notifRt.anchoredPosition = new Vector2(notifRt.anchoredPosition.x, targetY);
+        }
     }
 
     public void SetFishingProgress(float normalized)
@@ -429,7 +533,8 @@ public class DeadweightHUD : MonoBehaviour
         RectTransform objBox = objectiveText.transform.parent as RectTransform;
         if (objBox != null && objBox.name == "ObjectivePanel")
         {
-            FitBoxToText(objBox, objectiveText, 420f, 960f, 46f, 48f, 20f);
+            // Keep maxWidth <= 840 so ObjectivePanel NEVER collides with StatusPanel (left) or BagPanel (right)
+            FitBoxToText(objBox, objectiveText, 420f, 840f, 46f, 48f, 20f);
             RefreshTopStackOffsets();
         }
     }
@@ -483,7 +588,8 @@ public class DeadweightHUD : MonoBehaviour
             RectTransform bossRt = bossHealthRoot.GetComponent<RectTransform>();
             if (bossRt != null)
             {
-                bossRt.anchoredPosition = new Vector2(bossRt.anchoredPosition.x, cursorY - 14f);
+                // Leave 34px clearance above bossHealthRoot so bossNameText never overlaps prompts!
+                bossRt.anchoredPosition = new Vector2(bossRt.anchoredPosition.x, cursorY - 34f);
             }
         }
     }
@@ -500,6 +606,7 @@ public class DeadweightHUD : MonoBehaviour
         if (box == null || label == null) return;
 
         label.textWrappingMode = TextWrappingModes.Normal;
+        label.ForceMeshUpdate();
         Vector2 singleLine = label.GetPreferredValues(label.text);
         float targetWidth = Mathf.Clamp(singleLine.x + padX, minWidth, maxWidth);
         float innerWidth = Mathf.Max(60f, targetWidth - padX);
@@ -554,12 +661,25 @@ public class DeadweightHUD : MonoBehaviour
         if (bossHealthRoot != null) bossHealthRoot.SetActive(false);
     }
 
-    public void ShowDialogue(string speaker, string body, int index, int total)
+    public void ShowDialogue(string speaker, string body, int index, int total, bool continueReady = true)
     {
         if (dialogueRoot != null) dialogueRoot.SetActive(true);
         if (dialogueSpeakerText != null) dialogueSpeakerText.text = speaker;
         if (dialogueBodyText != null) dialogueBodyText.text = body;
-        if (dialogueProgressText != null) dialogueProgressText.text = $"[{index}/{total}] Click Continue or press [Space] / [E]";
+        SetDialogueContinueReady(continueReady, index, total);
+    }
+
+    public void SetDialogueContinueReady(bool ready, int index, int total)
+    {
+        if (dialogueContinueButton != null)
+        {
+            dialogueContinueButton.interactable = ready;
+            dialogueContinueButton.gameObject.SetActive(ready);
+        }
+        if (dialogueProgressText != null)
+        {
+            dialogueProgressText.text = ready ? $"{index} / {total}" : "";
+        }
     }
 
     public void HideDialogue()
@@ -571,8 +691,78 @@ public class DeadweightHUD : MonoBehaviour
     {
         if (endScreenRoot != null) endScreenRoot.SetActive(true);
         if (endTitleText != null) endTitleText.text = title;
-        if (endBodyText != null) endBodyText.text = body;
-        if (checkpointButton != null) checkpointButton.gameObject.SetActive(showCheckpointButton);
+
+        if (endScreenRevealCoroutine != null)
+        {
+            StopCoroutine(endScreenRevealCoroutine);
+            endScreenRevealCoroutine = null;
+        }
+
+        if (endBodyText != null && !string.IsNullOrEmpty(body))
+        {
+            endScreenRevealCoroutine = StartCoroutine(RevealEndScreenTextRoutine(body, showCheckpointButton));
+        }
+        else
+        {
+            if (endBodyText != null) endBodyText.text = body ?? "";
+            if (restartButton != null)
+            {
+                restartButton.interactable = true;
+                restartButton.gameObject.SetActive(true);
+            }
+            if (checkpointButton != null)
+            {
+                checkpointButton.interactable = showCheckpointButton;
+                checkpointButton.gameObject.SetActive(showCheckpointButton);
+            }
+        }
+    }
+
+    private IEnumerator RevealEndScreenTextRoutine(string fullBody, bool showCheckpointButton)
+    {
+        // Hide/disable Continue / Restart / Checkpoint buttons until the ending text block has finished displaying
+        if (restartButton != null)
+        {
+            restartButton.interactable = false;
+            restartButton.gameObject.SetActive(false);
+        }
+        if (checkpointButton != null)
+        {
+            checkpointButton.interactable = false;
+            checkpointButton.gameObject.SetActive(false);
+        }
+
+        endBodyText.text = fullBody;
+        endBodyText.ForceMeshUpdate();
+        int totalVisible = endBodyText.textInfo.characterCount;
+        if (totalVisible <= 0) totalVisible = fullBody.Length;
+
+        endBodyText.maxVisibleCharacters = 0;
+
+        // Deliberate, comfortable reading pace (~24 characters per second)
+        const float charsPerSecond = 24f;
+        float visibleFloat = 0f;
+        while (endBodyText.maxVisibleCharacters < totalVisible)
+        {
+            visibleFloat += Time.unscaledDeltaTime * charsPerSecond;
+            endBodyText.maxVisibleCharacters = Mathf.Min(totalVisible, Mathf.FloorToInt(visibleFloat));
+            yield return null;
+        }
+        endBodyText.maxVisibleCharacters = int.MaxValue;
+
+        yield return new WaitForSecondsRealtime(0.45f);
+
+        if (restartButton != null)
+        {
+            restartButton.gameObject.SetActive(true);
+            restartButton.interactable = true;
+        }
+        if (checkpointButton != null && showCheckpointButton)
+        {
+            checkpointButton.gameObject.SetActive(true);
+            checkpointButton.interactable = true;
+        }
+        endScreenRevealCoroutine = null;
     }
 
     public void ShowDayBanner(int day, float holdDuration = 1.6f)

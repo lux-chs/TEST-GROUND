@@ -58,6 +58,11 @@ public class BasicBehaviour : MonoBehaviour
 		// Grounded verification variables.
 		groundedBool = Animator.StringToHash("Grounded");
 		colExtents = GetComponent<Collider>().bounds.extents;
+
+		if (GetComponent<PlayerStamina>() == null)
+		{
+			gameObject.AddComponent<PlayerStamina>();
+		}
 	}
 
 	void Update()
@@ -266,9 +271,13 @@ public class BasicBehaviour : MonoBehaviour
 		return sprint && IsMoving() && CanSprint();
 	}
 
-	// Check if player can sprint (all behaviours must allow).
+	// Check if player can sprint (all behaviours & stamina must allow).
 	public bool CanSprint()
 	{
+		PlayerStamina stamina = GetComponent<PlayerStamina>();
+		if (stamina != null && !stamina.CanSprintNow)
+			return false;
+
 		foreach (GenericBehaviour behaviour in behaviours)
 		{
 			if (!behaviour.AllowSprint ())

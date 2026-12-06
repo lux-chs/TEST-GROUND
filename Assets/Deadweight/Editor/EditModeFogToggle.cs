@@ -40,6 +40,63 @@ public static class EditModeFogToggle
         return true;
     }
 
+    [MenuItem("Tools/Deadweight/Set Bright Daylight in Edit Mode")]
+    public static void ApplyBrightDaylightInEditMode()
+    {
+        if (EditorApplication.isPlayingOrWillChangePlaymode)
+        {
+            Debug.LogWarning("[Deadweight] Stop Play Mode before changing Edit Mode daylight.");
+            return;
+        }
+
+        // Disable fog in Edit Mode
+        HideFogEnabled = true;
+        ApplyEditModeFogState();
+
+        // Brighten the scene's Directional Light to crisp daytime
+        Light sun = RenderSettings.sun;
+        if (sun == null || sun.type != LightType.Directional)
+        {
+            foreach (Light l in Object.FindObjectsByType<Light>(FindObjectsInactive.Include))
+            {
+                if (l != null && l.type == LightType.Directional)
+                {
+                    sun = l;
+                    break;
+                }
+            }
+        }
+
+        if (sun != null)
+        {
+            Undo.RecordObject(sun.transform, "Set Daylight Sun Rotation");
+            Undo.RecordObject(sun, "Set Daylight Sun Settings");
+            sun.transform.rotation = Quaternion.Euler(48f, -35f, 0f);
+            sun.intensity = 1.25f;
+            sun.color = new Color(1.0f, 0.96f, 0.86f);
+            EditorUtility.SetDirty(sun);
+        }
+
+        // Brighten ambient lighting for clear visibility (InsanityManager overrides on Play)
+        RenderSettings.ambientLight = new Color(0.55f, 0.58f, 0.62f);
+        RenderSettings.ambientIntensity = 1.0f;
+
+        if (RenderSettings.skybox != null)
+        {
+            if (RenderSettings.skybox.HasProperty("_Exposure"))
+                RenderSettings.skybox.SetFloat("_Exposure", 1.15f);
+            if (RenderSettings.skybox.HasProperty("_AtmosphereThickness"))
+                RenderSettings.skybox.SetFloat("_AtmosphereThickness", 0.85f);
+        }
+
+        foreach (SceneView sv in SceneView.sceneViews)
+        {
+            if (sv != null) sv.Repaint();
+        }
+
+        Debug.Log("[Deadweight] Applied Bright Daylight in Edit Mode (Play Mode atmosphere is unaffected).");
+    }
+
     private static void OnPlayModeChanged(PlayModeStateChange state)
     {
         if (state == PlayModeStateChange.EnteredEditMode)

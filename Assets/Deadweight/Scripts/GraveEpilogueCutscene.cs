@@ -124,6 +124,11 @@ public class GraveEpilogueCutscene : MonoBehaviour
     private bool skipRequested;
     private bool activeCanLoadCheckpoint;
     private float endingCardVisibleTime;
+    private bool endingTextRevealComplete;
+    private float captionRevealChars;
+    private int captionTargetChars;
+    private const float EpilogueCaptionCharsPerSec = 24f;
+    private const float EndingBodyCharsPerSec = 22f;
 
     public static GraveEpilogueCutscene GetOrCreate()
     {
@@ -190,12 +195,19 @@ public class GraveEpilogueCutscene : MonoBehaviour
             activeDriftingBoat.transform.rotation *= Quaternion.Euler(0f, 0f, roll);
         }
 
+        // Smooth typewriter reveal on active epilogue captions so ending pacing feels calm and readable
+        if (captionLabel != null && captionTargetChars > 0 && captionLabel.maxVisibleCharacters < captionTargetChars)
+        {
+            captionRevealChars += Time.unscaledDeltaTime * EpilogueCaptionCharsPerSec;
+            captionLabel.maxVisibleCharacters = Mathf.Min(captionTargetChars, Mathf.FloorToInt(captionRevealChars));
+        }
+
         if (IsEndingCardVisible)
         {
             Cursor.lockState = CursorLockMode.None;
             Cursor.visible = true;
 
-            if (Time.unscaledTime - endingCardVisibleTime > 0.35f && Input.GetKeyDown(KeyCode.Return))
+            if (endingTextRevealComplete && Time.unscaledTime - endingCardVisibleTime > 0.35f && Input.GetKeyDown(KeyCode.Return))
             {
                 if (activeCanLoadCheckpoint)
                 {
@@ -408,7 +420,7 @@ public class GraveEpilogueCutscene : MonoBehaviour
             Vector3 cEnd = W(-5.5f, 1.62f, -0.52f);
             if (cam != null) cam.fieldOfView = 52f;
 
-            const float dur = 3.8f;
+            const float dur = 6.2f;
             float t = 0f;
             while (t < dur && !skipRequested)
             {
@@ -445,7 +457,7 @@ public class GraveEpilogueCutscene : MonoBehaviour
             Vector3 cStart = W(-1.75f, 1.10f, -2.55f);
             Vector3 cEnd = W(1.55f, 1.28f, -2.18f);
 
-            const float dur = 3.8f;
+            const float dur = 5.8f;
             float t = 0f;
             while (t < dur && !skipRequested)
             {
@@ -491,7 +503,7 @@ public class GraveEpilogueCutscene : MonoBehaviour
             Vector3 lookStart = W(3.35f, 0.80f, 0.25f);
             Vector3 lookEnd = W(3.95f, 0.52f, 0.02f);
 
-            const float dur = 3.6f;
+            const float dur = 5.2f;
             float t = 0f;
             while (t < dur && !skipRequested)
             {
@@ -533,7 +545,7 @@ public class GraveEpilogueCutscene : MonoBehaviour
         {
             SetCaption("...you finally forgive yourself and smile at them.");
 
-            const float dur = 3.8f;
+            const float dur = 5.4f;
             float t = 0f;
             while (t < dur && !skipRequested)
             {
@@ -595,7 +607,7 @@ public class GraveEpilogueCutscene : MonoBehaviour
         Vector3 startPos = basePos - forward * 2.2f - right * 1.1f + Vector3.up * 0.55f;
         Vector3 endPos = basePos + right * 0.55f + Vector3.up * 0.25f;
 
-        const float dur = 5.5f;
+        const float dur = 7.5f;
         float t = 0f;
         while (t < dur && !skipRequested)
         {
@@ -657,7 +669,7 @@ public class GraveEpilogueCutscene : MonoBehaviour
             Vector3 cEnd = new Vector3(1.85f, 1.54f, 11.1f);
             if (cam != null) cam.fieldOfView = 50f;
 
-            const float dur = 3.6f;
+            const float dur = 6.2f;
             float t = 0f;
             while (t < dur && !skipRequested)
             {
@@ -704,7 +716,7 @@ public class GraveEpilogueCutscene : MonoBehaviour
             Vector3 cEnd = new Vector3(0.92f, 1.62f, 13.22f);
             Vector3 lookTarget = pierPause + new Vector3(0.06f, 1.48f, 0.12f);
 
-            const float dur = 3.0f;
+            const float dur = 4.8f;
             float t = 0f;
             while (t < dur && !skipRequested)
             {
@@ -758,11 +770,11 @@ public class GraveEpilogueCutscene : MonoBehaviour
             hl.range = 12f;
             spawnedObjects.Add(horrorLightObj);
 
-            // Sub-shot 3A: Rotting pier & pitch-black water with unsettling Dutch angle (1.5s)
+            // Sub-shot 3A: Rotting pier & pitch-black water with unsettling Dutch angle
             {
                 Vector3 cStart = new Vector3(-2.25f, 0.96f, 14.95f);
                 Vector3 cEnd = new Vector3(1.35f, 1.18f, 11.45f);
-                const float dur = 1.50f;
+                const float dur = 2.8f;
                 float t = 0f;
                 while (t < dur && !skipRequested)
                 {
@@ -810,7 +822,7 @@ public class GraveEpilogueCutscene : MonoBehaviour
                 Vector3 cStart = doorPos + outwardDir * 5.2f + Vector3.up * 0.18f;
                 Vector3 cEnd = doorPos + outwardDir * 1.95f + Vector3.up * 0.08f;
 
-                const float dur = 1.55f;
+                const float dur = 2.8f;
                 float t = 0f;
                 while (t < dur && !skipRequested)
                 {
@@ -863,7 +875,7 @@ public class GraveEpilogueCutscene : MonoBehaviour
             Vector3 cStart = new Vector3(-1.85f, 1.65f, 11.0f);
             Vector3 cEnd = new Vector3(0.75f, 1.78f, 14.25f);
 
-            const float dur = 3.6f;
+            const float dur = 6.0f;
             float t = 0f;
             while (t < dur && !skipRequested)
             {
@@ -948,7 +960,7 @@ public class GraveEpilogueCutscene : MonoBehaviour
             Vector3 cEnd = new Vector3(0.85f, 1.65f, 17.0f);
             if (cam != null) cam.fieldOfView = 50f;
 
-            const float dur = 4.0f;
+            const float dur = 5.8f;
             float t = 0f;
             while (t < dur && !skipRequested)
             {
@@ -987,7 +999,7 @@ public class GraveEpilogueCutscene : MonoBehaviour
         {
             SetCaption("The tackle box is empty, and your gun lies rusted on the floorboards. There is no sign of you.");
 
-            const float dur = 3.8f;
+            const float dur = 5.8f;
             float t = 0f;
             while (t < dur && !skipRequested)
             {
@@ -1043,7 +1055,7 @@ public class GraveEpilogueCutscene : MonoBehaviour
             Vector3 lookWater = boyPos + new Vector3(0.55f, -0.35f, 1.45f);
             Vector3 lookBoy = boyPos + new Vector3(0.0f, 1.12f, 0.0f);
 
-            const float dur = 3.8f;
+            const float dur = 6.0f;
             float t = 0f;
             while (t < dur && !skipRequested)
             {
@@ -1076,7 +1088,7 @@ public class GraveEpilogueCutscene : MonoBehaviour
             Vector3 lookStart = boyPos + new Vector3(0.0f, 1.12f, 0.0f);
             Vector3 lookEnd = boyPos + new Vector3(1.65f, 0.72f, -0.25f);
 
-            const float dur = 3.4f;
+            const float dur = 5.4f;
             float t = 0f;
             while (t < dur && !skipRequested)
             {
@@ -1177,8 +1189,39 @@ public class GraveEpilogueCutscene : MonoBehaviour
 
         IsEndingCardVisible = true;
         endingCardVisibleTime = Time.unscaledTime;
+        endingTextRevealComplete = false;
         Cursor.lockState = CursorLockMode.None;
         Cursor.visible = true;
+
+        // Hide & disable Continue/Return/Checkpoint buttons until the ending text block has finished displaying
+        if (returnMenuButton != null)
+        {
+            returnMenuButton.interactable = false;
+            returnMenuButton.gameObject.SetActive(false);
+        }
+        if (checkpointButton != null)
+        {
+            checkpointButton.interactable = false;
+            checkpointButton.gameObject.SetActive(false);
+        }
+        if (endingHintLabel != null)
+        {
+            endingHintLabel.gameObject.SetActive(false);
+        }
+
+        int totalBodyChars = 0;
+        if (endingBodyLabel != null)
+        {
+            endingBodyLabel.ForceMeshUpdate();
+            totalBodyChars = endingBodyLabel.textInfo.characterCount;
+            if (totalBodyChars <= 0 && !string.IsNullOrEmpty(endingBodyLabel.text))
+            {
+                totalBodyChars = endingBodyLabel.text.Length;
+            }
+            endingBodyLabel.maxVisibleCharacters = 0;
+        }
+        float bodyRevealChars = 0f;
+        float postRevealDelay = 0f;
 
         if (endingCardGroup != null)
         {
@@ -1188,7 +1231,7 @@ public class GraveEpilogueCutscene : MonoBehaviour
 
         float driftTime = 0f;
         float nextFlickerAt = 6.5f;
-        const float cardFadeDur = 1.35f;
+        const float cardFadeDur = 1.65f;
 
         while (IsPlaying)
         {
@@ -1197,6 +1240,36 @@ public class GraveEpilogueCutscene : MonoBehaviour
             if (endingCardGroup != null && endingCardGroup.alpha < 1f)
             {
                 endingCardGroup.alpha = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(driftTime / cardFadeDur));
+            }
+
+            // Reveal the ending body text gradually after the card begins fading in, then unlock the Continue/Menu buttons
+            if (!endingTextRevealComplete && driftTime >= 0.45f)
+            {
+                if (endingBodyLabel != null && endingBodyLabel.maxVisibleCharacters < totalBodyChars)
+                {
+                    bodyRevealChars += Time.unscaledDeltaTime * EndingBodyCharsPerSec;
+                    endingBodyLabel.maxVisibleCharacters = Mathf.Min(totalBodyChars, Mathf.FloorToInt(bodyRevealChars));
+                }
+                else
+                {
+                    if (endingBodyLabel != null) endingBodyLabel.maxVisibleCharacters = int.MaxValue;
+                    postRevealDelay += Time.unscaledDeltaTime;
+                    if (postRevealDelay >= 0.45f)
+                    {
+                        endingTextRevealComplete = true;
+                        endingCardVisibleTime = Time.unscaledTime;
+                        if (returnMenuButton != null)
+                        {
+                            returnMenuButton.gameObject.SetActive(true);
+                            returnMenuButton.interactable = true;
+                        }
+                        if (checkpointButton != null && activeCanLoadCheckpoint)
+                        {
+                            checkpointButton.gameObject.SetActive(true);
+                            checkpointButton.interactable = true;
+                        }
+                    }
+                }
             }
 
             // Subtle periodic split-second horror dip on Ending 2's sunny dock
@@ -2142,9 +2215,8 @@ public class GraveEpilogueCutscene : MonoBehaviour
 
         if (endingHintLabel != null)
         {
-            endingHintLabel.text = activeCanLoadCheckpoint
-                ? "[Click Load Day 3 Checkpoint / press Enter to retry, or Return to Menu]"
-                : "[Click Return to Menu or press Enter]";
+            endingHintLabel.text = "";
+            endingHintLabel.gameObject.SetActive(false);
         }
 
         if (checkpointButton != null)
@@ -2263,9 +2335,10 @@ public class GraveEpilogueCutscene : MonoBehaviour
         endingBodyLabel.textWrappingMode = TextWrappingModes.Normal;
 
         endingHintLabel = DeadweightUIBuilder.CreateLabel(
-            cardObj.transform, "EndingHint", "[Click Return to Menu or press Enter]",
+            cardObj.transform, "EndingHint", "",
             new Vector2(0.5f, 0.37f), new Vector2(0.5f, 0.37f), Vector2.zero,
             20f, TextAlignmentOptions.Center, 920f, new Color(0.84f, 0.87f, 0.90f, 0.92f), 36f);
+        endingHintLabel.gameObject.SetActive(false);
 
         checkpointButton = DeadweightUIBuilder.CreateButton(
             cardObj.transform, "LoadCheckpointButton", "LOAD DAY 3 CHECKPOINT",
@@ -2328,7 +2401,18 @@ public class GraveEpilogueCutscene : MonoBehaviour
 
     private void SetCaption(string text)
     {
-        if (captionLabel != null) captionLabel.text = text;
+        if (captionLabel != null)
+        {
+            captionLabel.text = text ?? "";
+            captionLabel.ForceMeshUpdate();
+            captionTargetChars = captionLabel.textInfo.characterCount;
+            if (captionTargetChars <= 0 && !string.IsNullOrEmpty(captionLabel.text))
+            {
+                captionTargetChars = captionLabel.text.Length;
+            }
+            captionRevealChars = 0f;
+            captionLabel.maxVisibleCharacters = 0;
+        }
     }
 
     private void SetCaptionAlpha(float a)

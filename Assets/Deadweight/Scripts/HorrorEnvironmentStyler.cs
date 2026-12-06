@@ -160,7 +160,7 @@ public static class HorrorEnvironmentStyler
         {
             const float minZ = -290f;
             float depth = maxAllowedZ - minZ;
-            underlay.position = new Vector3(0f, -0.06f, (minZ + maxAllowedZ) * 0.5f);
+            underlay.position = new Vector3(0f, -0.02f, (minZ + maxAllowedZ) * 0.5f);
             underlay.localScale = new Vector3(52f, 1f, depth / 10f);
         }
 

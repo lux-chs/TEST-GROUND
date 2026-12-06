@@ -984,20 +984,36 @@ public class HotbarManager : MonoBehaviour
             BoatController activeBoat = BoatController.ActiveBoat;
             bool aboardBoat = activeBoat != null && activeBoat.IsPlayerAboard;
 
-            // Find solid landing spot in front of player; fall back to player's feet if facing over open water
-            Vector3 preferredXZ = playerPos + forward * 0.78f;
-            bool foundSurface = TryFindDropSurface(preferredXZ, playerPos.y, playerTf, out RaycastHit surfaceHit);
-            if (!foundSurface)
+            Vector3 restPos;
+            Vector3 surfaceNormal;
+            if (aboardBoat)
             {
-                foundSurface = TryFindDropSurface(playerPos + forward * 0.25f, playerPos.y, playerTf, out surfaceHit);
+                // Clamp dropped items squarely onto the boat's walkable deck in boat-local space
+                // so items placed on the boat NEVER fall into the ocean or slide off while sailing.
+                Vector3 localCandidate = activeBoat.transform.InverseTransformPoint(playerPos + forward * 0.55f);
+                localCandidate.x = Mathf.Clamp(localCandidate.x, activeBoat.DeckBoundsX.x + 0.12f, activeBoat.DeckBoundsX.y - 0.12f);
+                localCandidate.z = Mathf.Clamp(localCandidate.z, activeBoat.DeckBoundsZ.x + 0.12f, activeBoat.DeckBoundsZ.y - 0.12f);
+                localCandidate.y = activeBoat.DeckFloorY;
+                restPos = activeBoat.transform.TransformPoint(localCandidate);
+                surfaceNormal = activeBoat.transform.up;
             }
+            else
+            {
+                // Find solid landing spot in front of player; fall back to player's feet if facing over open water
+                Vector3 preferredXZ = playerPos + forward * 0.78f;
+                bool foundSurface = TryFindDropSurface(preferredXZ, playerPos.y, playerTf, out RaycastHit surfaceHit);
+                if (!foundSurface)
+                {
+                    foundSurface = TryFindDropSurface(playerPos + forward * 0.25f, playerPos.y, playerTf, out surfaceHit);
+                }
 
-            Vector3 restPos = foundSurface
-                ? surfaceHit.point
-                : new Vector3(playerPos.x + forward.x * 0.45f, playerPos.y + 0.05f, playerPos.z + forward.z * 0.45f);
-            Vector3 surfaceNormal = foundSurface && surfaceHit.normal.sqrMagnitude > 0.01f
-                ? surfaceHit.normal.normalized
-                : Vector3.up;
+                restPos = foundSurface
+                    ? surfaceHit.point
+                    : new Vector3(playerPos.x + forward.x * 0.45f, playerPos.y + 0.05f, playerPos.z + forward.z * 0.45f);
+                surfaceNormal = foundSurface && surfaceHit.normal.sqrMagnitude > 0.01f
+                    ? surfaceHit.normal.normalized
+                    : Vector3.up;
+            }
 
             // Lay dropped item horizontally along the ground/deck with a natural slight angle
             Vector3 flatRight = Vector3.Cross(surfaceNormal, forward).normalized;
@@ -1065,14 +1081,30 @@ public class HotbarManager : MonoBehaviour
 
             if (aboardBoat)
             {
-                // Keep dropped item seated cleanly on the moving/bobbing boat deck
-                dropped.transform.position = restPos + surfaceNormal * (bottomLift + 0.01f);
+                // Keep dropped item securely bound & parented to the moving/bobbing boat deck
+                dropped.transform.position = restPos + surfaceNormal * (bottomLift + 0.015f);
                 dropped.transform.SetParent(activeBoat.transform, true);
-                Rigidbody existingRb = dropped.GetComponent<Rigidbody>();
-                if (existingRb != null)
+                foreach (Rigidbody childRb in dropped.GetComponentsInChildren<Rigidbody>(true))
                 {
-                    existingRb.isKinematic = true;
-                    existingRb.useGravity = false;
+                    if (childRb == null) continue;
+                    if (!childRb.isKinematic)
+                    {
+                        childRb.linearVelocity = Vector3.zero;
+                        childRb.angularVelocity = Vector3.zero;
+                    }
+                    childRb.isKinematic = true;
+                    childRb.useGravity = false;
+                }
+
+                Collider[] itemCols = dropped.GetComponentsInChildren<Collider>(true);
+                Collider[] boatCols = activeBoat.GetComponentsInChildren<Collider>(true);
+                foreach (Collider ic in itemCols)
+                {
+                    if (ic == null) continue;
+                    foreach (Collider bc in boatCols)
+                    {
+                        if (bc != null && bc != ic && !bc.isTrigger) Physics.IgnoreCollision(ic, bc, true);
+                    }
                 }
             }
             else

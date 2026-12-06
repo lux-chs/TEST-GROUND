@@ -31,6 +31,15 @@ public class CutsceneDialogueManager : MonoBehaviour
     private BossEnemy activeBoss;
     private int lineIndex;
     private bool isPlayingCutscene;
+    private bool isRevealingLine;
+    private float revealCharsFloat;
+    private float postRevealPauseTimer;
+    private string currentFullLine = "";
+
+    [Header("Cutscene Pacing")]
+    [Tooltip("Characters revealed per second during the ending revelation dialogue.")]
+    public float charactersPerSecond = 26f;
+    public float postRevealUnlockDelay = 0.25f;
 
     [Header("Cutscene Camera")]
     public float cameraTransitionSpeed = 4.5f;
@@ -47,6 +56,7 @@ public class CutsceneDialogueManager : MonoBehaviour
     private float cutsceneTimer;
 
     public bool IsPlayingCutscene => isPlayingCutscene;
+    public bool IsPlaying => isPlayingCutscene;
 
     void Awake()
     {
@@ -64,10 +74,44 @@ public class CutsceneDialogueManager : MonoBehaviour
 
         cutsceneTimer += Time.unscaledDeltaTime;
         UpdateCutsceneCamera();
+        UpdateTypewriterReveal();
 
-        if (Input.GetKeyDown(KeyCode.Space) || Input.GetKeyDown(KeyCode.E) || Input.GetKeyDown(KeyCode.Return) || Input.GetMouseButtonDown(0))
+        // Only allow advancing once the current dialogue text block has completely finished displaying
+        if (!isRevealingLine && (Input.GetKeyDown(KeyCode.Space) || Input.GetKeyDown(KeyCode.E) || Input.GetKeyDown(KeyCode.Return)))
         {
             AdvanceLine();
+        }
+    }
+
+    private void UpdateTypewriterReveal()
+    {
+        if (!isRevealingLine) return;
+
+        DeadweightHUD hud = DeadweightHUD.Instance;
+        if (hud == null || hud.dialogueBodyText == null)
+        {
+            isRevealingLine = false;
+            hud?.SetDialogueContinueReady(true, lineIndex + 1, truthDialogueLines.Count);
+            return;
+        }
+
+        int totalChars = hud.dialogueBodyText.textInfo.characterCount;
+        if (totalChars <= 0) totalChars = currentFullLine.Length;
+
+        if (hud.dialogueBodyText.maxVisibleCharacters < totalChars)
+        {
+            revealCharsFloat += Time.unscaledDeltaTime * Mathf.Max(8f, charactersPerSecond);
+            hud.dialogueBodyText.maxVisibleCharacters = Mathf.Min(totalChars, Mathf.FloorToInt(revealCharsFloat));
+        }
+        else
+        {
+            hud.dialogueBodyText.maxVisibleCharacters = int.MaxValue;
+            postRevealPauseTimer += Time.unscaledDeltaTime;
+            if (postRevealPauseTimer >= postRevealUnlockDelay)
+            {
+                isRevealingLine = false;
+                hud.SetDialogueContinueReady(true, lineIndex + 1, truthDialogueLines.Count);
+            }
         }
     }
 
@@ -75,6 +119,10 @@ public class CutsceneDialogueManager : MonoBehaviour
     {
         if (isPlayingCutscene) return;
         activeBoss = boss;
+        if (activeBoss != null)
+        {
+            activeBoss.ForceRevealPhase2WifeFace();
+        }
         lineIndex = 0;
         cutsceneTimer = 0f;
         isPlayingCutscene = true;
@@ -90,7 +138,7 @@ public class CutsceneDialogueManager : MonoBehaviour
 
     public void AdvanceLine()
     {
-        if (!isPlayingCutscene) return;
+        if (!isPlayingCutscene || isRevealingLine) return;
         lineIndex++;
 
         if (lineIndex >= truthDialogueLines.Count)
@@ -108,7 +156,23 @@ public class CutsceneDialogueManager : MonoBehaviour
         if (lineIndex < 0 || lineIndex >= truthDialogueLines.Count) return;
         DialogueLine current = truthDialogueLines[lineIndex];
         ComputeCutsceneShot(current.speaker);
-        DeadweightHUD.Instance?.ShowDialogue(current.speaker, current.line, lineIndex + 1, truthDialogueLines.Count);
+
+        currentFullLine = current.line ?? "";
+        revealCharsFloat = 0f;
+        postRevealPauseTimer = 0f;
+        isRevealingLine = true;
+
+        DeadweightHUD hud = DeadweightHUD.Instance;
+        if (hud != null)
+        {
+            // Hide/disable Continue button until the full text block finishes displaying
+            hud.ShowDialogue(current.speaker, currentFullLine, lineIndex + 1, truthDialogueLines.Count, continueReady: false);
+            if (hud.dialogueBodyText != null)
+            {
+                hud.dialogueBodyText.ForceMeshUpdate();
+                hud.dialogueBodyText.maxVisibleCharacters = 0;
+            }
+        }
     }
 
     private void EndCutscene()

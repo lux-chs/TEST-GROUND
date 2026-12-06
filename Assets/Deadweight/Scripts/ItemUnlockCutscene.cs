@@ -73,7 +73,7 @@ public class ItemUnlockCutscene : MonoBehaviour
             storyQuote: "Rusty Pete: \"Things are waking up out there at sunset. Take my rifle—cleaned and loaded. Hold [RMB] to aim down sights and [LMB] to fire.\"",
             propKind: ShowcasePropKind.Rifle,
             anchorTransform: rustyPeteTransform,
-            holdDuration: 3.0f,
+            holdDuration: 6.2f,
             onMidCutsceneAction: null,
             onCompleted: onCompleted);
     }
@@ -86,7 +86,7 @@ public class ItemUnlockCutscene : MonoBehaviour
             storyQuote: "Barnaby: \"Bad memories get loud out on the fog. I just got Sanity Pills under the counter—swallow one when the fish start looking wrong.\"",
             propKind: ShowcasePropKind.SanityPills,
             anchorTransform: barnabyTransform,
-            holdDuration: 3.0f,
+            holdDuration: 6.2f,
             onMidCutsceneAction: null,
             onCompleted: onCompleted);
     }
@@ -98,7 +98,7 @@ public class ItemUnlockCutscene : MonoBehaviour
             itemTitle: "BOAT SPOTLIGHT",
             storyQuote: "Sister Mara: \"Medicine only hides the guilt; it doesn't forgive you. Let me reinforce your boat's spotlight so you can pierce the darkness.\"",
             fallbackAnchor: sisterMaraTransform,
-            holdDuration: 3.0f,
+            holdDuration: 6.4f,
             onMidIgnite: onMidIgnite,
             onCompleted: onCompleted);
     }

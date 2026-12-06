@@ -136,12 +136,14 @@ public class FishBoxUI : MonoBehaviour
             {
                 int idx = i;
                 DeadweightInventory.CaughtItem item = bag[i];
-                Color bg = item.isHallucination
-                    ? new Color(0.28f, 0.10f, 0.12f, 0.94f)
-                    : new Color(0.13f, 0.18f, 0.24f, 0.94f);
+                FishRarity rarity = item.isHallucination
+                    ? FishRarity.Anomaly
+                    : DeepLureFishCatalog.ResolveRarity(item.itemName, false, item.rarity);
+                Color bg = DeepLureFishCatalog.GetRarityRowBgColor(rarity, selected: false);
+                string richName = DeepLureFishCatalog.FormatFishRichLabel(item.itemName, rarity);
                 Button row = CreateRowButton(
                     bagListContainer,
-                    $"{item.itemName} ({item.weightKg:0.0} kg)  ${item.sellValue}   <color=#96E0B8>[STORE >]</color>",
+                    $"{richName} ({item.weightKg:0.0} kg)  <color=#8BE0A2>${item.sellValue}</color>   <color=#96E0B8>[STORE >]</color>",
                     bg);
                 row.onClick.AddListener(() =>
                 {
@@ -158,12 +160,14 @@ public class FishBoxUI : MonoBehaviour
             {
                 int idx = i;
                 DeadweightInventory.CaughtItem item = box[i];
-                Color bg = item.isHallucination
-                    ? new Color(0.24f, 0.10f, 0.13f, 0.94f)
-                    : new Color(0.14f, 0.22f, 0.20f, 0.94f);
+                FishRarity rarity = item.isHallucination
+                    ? FishRarity.Anomaly
+                    : DeepLureFishCatalog.ResolveRarity(item.itemName, false, item.rarity);
+                Color bg = DeepLureFishCatalog.GetRarityRowBgColor(rarity, selected: false);
+                string richName = DeepLureFishCatalog.FormatFishRichLabel(item.itemName, rarity);
                 Button row = CreateRowButton(
                     boxListContainer,
-                    $"<color=#B8D4F0>[< TAKE]</color>   {item.itemName} ({item.weightKg:0.0} kg)  ${item.sellValue}",
+                    $"<color=#B8D4F0>[< TAKE]</color>   {richName} ({item.weightKg:0.0} kg)  <color=#8BE0A2>${item.sellValue}</color>",
                     bg);
                 row.onClick.AddListener(() =>
                 {
@@ -202,7 +206,12 @@ public class FishBoxUI : MonoBehaviour
 
         TextMeshProUGUI tmp = txtObj.AddComponent<TextMeshProUGUI>();
         tmp.text = label;
-        tmp.fontSize = 16f;
+        tmp.fontSize = 15.5f;
+        tmp.enableAutoSizing = true;
+        tmp.fontSizeMin = 11.5f;
+        tmp.fontSizeMax = 15.5f;
+        tmp.textWrappingMode = TextWrappingModes.NoWrap;
+        tmp.overflowMode = TextOverflowModes.Ellipsis;
         tmp.color = Color.white;
         tmp.alignment = TextAlignmentOptions.Left;
         tmp.raycastTarget = false;

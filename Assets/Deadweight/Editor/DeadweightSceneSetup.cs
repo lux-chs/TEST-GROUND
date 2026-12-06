@@ -226,10 +226,15 @@ public static class DeadweightSceneSetup
     {
         LowPolyEnvironmentAssetImporter.EnsureAssetsPrepared(forceRebuild: false);
         PSXGraveyardAssetImporter.EnsureAssetsPrepared(forceRebuild: true);
+        BlackwaterTownAssetImporter.EnsureAssetsPrepared(forceRebuild: false);
         DeadweightPlaceholderPrefabs.CreateDistinctNpcPrefabs();
         BlackwaterNpcFactory.RepairBrokenSceneNpcs();
         GameObject env = LowPolyEnvironmentBuilder.BuildOrRebuildEnvironment(shorelineZ: 7.5f, forceRebuild: true);
         GameObject grave = PSXGraveyardBuilder.BuildOrRebuildGraveyard(forceRebuild: true);
+        GameObject town = BlackwaterTownBuilder.BuildOrRebuildTown(forceRebuild: true);
+        DeadweightUIBuilder.EnsureBlackwaterNpcs();
+        HarborPathwayBuilder.BuildOrRefreshPathways();
+        HorrorEnvironmentStyler.ApplyHorrorStylingToWorld();
         if (env != null)
         {
             Undo.RegisterCreatedObjectUndo(env, "Rebuild Low Poly Environment");
@@ -239,9 +244,13 @@ public static class DeadweightSceneSetup
         {
             Undo.RegisterCreatedObjectUndo(grave, "Rebuild PSX Horror Graveyard");
         }
+        if (town != null)
+        {
+            Undo.RegisterCreatedObjectUndo(town, "Rebuild Blackwater Town & Lighthouse");
+        }
         AssetDatabase.SaveAssets();
         EditorSceneManager.MarkSceneDirty(EditorSceneManager.GetActiveScene());
-        Debug.Log("[Deadweight] Rebuilt LowPoly_Environment, PSX Horror Graveyard, and Harbor NPCs.");
+        Debug.Log("[Deadweight] Rebuilt LowPoly_Environment, Blackwater Town & Lighthouse Island, PSX Horror Graveyard, and Harbor NPCs.");
     }
 
     [MenuItem("Tools/Deadweight/14. Rebuild PSX Horror Graveyard")]
@@ -257,6 +266,35 @@ public static class DeadweightSceneSetup
         AssetDatabase.SaveAssets();
         EditorSceneManager.MarkSceneDirty(EditorSceneManager.GetActiveScene());
         Debug.Log("[Deadweight] Rebuilt PSX Horror Graveyard on the east harbor clearing.");
+    }
+
+    [MenuItem("Tools/Deadweight/16. Rebuild Blackwater Town & Lighthouse Island")]
+    public static void RebuildBlackwaterTownMenu()
+    {
+        LowPolyEnvironmentAssetImporter.EnsureAssetsPrepared(forceRebuild: false);
+        BlackwaterTownAssetImporter.EnsureAssetsPrepared(forceRebuild: false);
+        GameObject town = BlackwaterTownBuilder.BuildOrRebuildTown(forceRebuild: true);
+        DeadweightUIBuilder.EnsureBlackwaterNpcs();
+        HarborPathwayBuilder.BuildOrRefreshPathways(forceRebuild: true);
+        if (town != null)
+        {
+            Undo.RegisterCreatedObjectUndo(town, "Rebuild Blackwater Town & Lighthouse Island");
+            Selection.activeGameObject = town;
+        }
+        AssetDatabase.SaveAssets();
+        EditorSceneManager.MarkSceneDirty(EditorSceneManager.GetActiveScene());
+        Debug.Log("[Deadweight] Rebuilt Blackwater Town (Church + dense woods, NPC buildings, Prop Houses 1-3) & Water Lighthouse Island.");
+    }
+
+    [MenuItem("Tools/Deadweight/17. Refresh Pathways & Land Trees (Follow Live Placements)")]
+    public static void RefreshPathwaysToLivePlacementsMenu()
+    {
+        BlackwaterTownBuilder.RepairExistingTownInPlace(refreshScatteredTrees: true);
+        DeadweightUIBuilder.EnsureBlackwaterNpcs();
+        HarborPathwayBuilder.BuildOrRefreshPathways(forceRebuild: true);
+        AssetDatabase.SaveAssets();
+        EditorSceneManager.MarkSceneDirty(EditorSceneManager.GetActiveScene());
+        Debug.Log("[Deadweight] Refreshed Church colliders, NPC interior poses, scattered land trees, and pathways to match your current building placements.");
     }
 
     [MenuItem("Tools/Deadweight/6. Apply Boat Color Palette")]

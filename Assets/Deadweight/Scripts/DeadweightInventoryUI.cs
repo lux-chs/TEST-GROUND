@@ -141,25 +141,29 @@ public class DeadweightInventoryUI : MonoBehaviour
         InsanityManager mgr = InsanityManager.Instance;
         if (quotaSleepStatusText != null && mgr != null)
         {
+            bool hasCooler = DeadweightInventory.HasCoolerForSellingNow();
+            string coolerNote = (!hasCooler && inv.CaughtItems.Count > 0)
+                ? "   |   <color=#FF6B6B>Bring your Fish Cooler to sell fish!</color>"
+                : "";
             if (mgr.CurrentPhase == InsanityManager.DailyPhase.Morning_FreeRoam)
             {
-                quotaSleepStatusText.text = $"Day {mgr.currentDay}/{mgr.totalDays} (Morning Free Roam): Talk to Foreman Vance to start shift";
+                quotaSleepStatusText.text = $"Day {mgr.currentDay}/{mgr.totalDays} (Morning Free Roam): Talk to Foreman Vance to start shift{coolerNote}";
             }
             else if (mgr.IsLastDay)
             {
-                quotaSleepStatusText.text = $"Day {mgr.currentDay}/{mgr.totalDays} (Final Day): {mgr.CatchesToday}/{mgr.TargetCatchesToday} caught";
+                quotaSleepStatusText.text = $"Day {mgr.currentDay}/{mgr.totalDays} (Final Day): {mgr.CatchesToday}/{mgr.TargetCatchesToday} caught{coolerNote}";
             }
             else if (mgr.IsReadyToSleep)
             {
-                quotaSleepStatusText.text = $"Day {mgr.currentDay}/{mgr.totalDays} Complete! Go to your cabin bed to sleep.";
+                quotaSleepStatusText.text = $"Day {mgr.currentDay}/{mgr.totalDays} Complete! Go to your cabin bed to sleep.{coolerNote}";
             }
             else if (mgr.CanTurnInQuest)
             {
-                quotaSleepStatusText.text = $"Day {mgr.currentDay}/{mgr.totalDays} Quota Met! Report to Foreman Vance to turn in.";
+                quotaSleepStatusText.text = $"Day {mgr.currentDay}/{mgr.totalDays} Quota Met! Report to Foreman Vance to turn in.{coolerNote}";
             }
             else
             {
-                quotaSleepStatusText.text = $"Day {mgr.currentDay}/{mgr.totalDays}: {mgr.CatchesToday}/{mgr.TargetCatchesToday} caught";
+                quotaSleepStatusText.text = $"Day {mgr.currentDay}/{mgr.totalDays}: {mgr.CatchesToday}/{mgr.TargetCatchesToday} caught{coolerNote}";
             }
         }
 
@@ -217,12 +221,14 @@ public class DeadweightInventoryUI : MonoBehaviour
             int idx = i;
             DeadweightInventory.CaughtItem item = items[i];
             bool selected = idx == selectedCatchIndex;
-            Color bgColor = selected
-                ? new Color(0.28f, 0.42f, 0.52f, 1f)
-                : (item.isHallucination ? new Color(0.28f, 0.10f, 0.12f, 0.9f) : new Color(0.12f, 0.15f, 0.20f, 0.9f));
+            FishRarity rarity = item.isHallucination
+                ? FishRarity.Anomaly
+                : DeepLureFishCatalog.ResolveRarity(item.itemName, false, item.rarity);
+            Color bgColor = DeepLureFishCatalog.GetRarityRowBgColor(rarity, selected);
 
-            string label = $"{item.itemName}  ({item.weightKg:0.0} kg)  —  ${item.sellValue}";
-            Button btn = CreateListButton(catchListContainer, label, bgColor, 46f);
+            string richName = DeepLureFishCatalog.FormatFishRichLabel(item.itemName, rarity);
+            string label = $"{richName}  ({item.weightKg:0.0} kg)  —  <color=#8BE0A2>${item.sellValue}</color>";
+            Button btn = CreateListButton(catchListContainer, label, bgColor, 48f);
             btn.onClick.AddListener(() =>
             {
                 selectedCatchIndex = idx;
@@ -494,13 +500,34 @@ public class DeadweightInventoryUI : MonoBehaviour
         }
 
         DeadweightInventory.CaughtItem item = items[selectedCatchIndex];
-        if (inspectTitleText != null) inspectTitleText.text = item.itemName;
+        FishRarity rarity = item.isHallucination
+            ? FishRarity.Anomaly
+            : DeepLureFishCatalog.ResolveRarity(item.itemName, false, item.rarity);
+        DeepLureFishCatalog.FishSpeciesDef spec = item.isHallucination ? null : DeepLureFishCatalog.FindSpecies(item.itemName);
+        float lenMeters = DeepLureFishCatalog.ComputeTargetLengthMeters(spec, item.weightKg);
+
+        if (inspectTitleText != null)
+        {
+            inspectTitleText.text = DeepLureFishCatalog.FormatFishRichLabel(item.itemName, rarity);
+        }
         if (inspectStatsText != null)
         {
-            string kind = item.isHallucination ? "Unsettling Remains" : "Fresh Catch";
-            inspectStatsText.text = $"Type: {kind}  |  Weight: {item.weightKg:0.0} kg  |  Day {item.caughtOnDay}  |  Value: ${item.sellValue}";
+            string tierText = rarity == FishRarity.Mythic
+                ? "<color=#FFB830><b>LEGENDARY MYTHIC</b></color>"
+                : (rarity == FishRarity.Rare
+                    ? "<color=#4AB8FF><b>RARE</b></color>"
+                    : (rarity == FishRarity.Anomaly
+                        ? "<color=#FF5454><b>UNSETTLING ANOMALY</b></color>"
+                        : "<color=#D4E2EC>COMMON</color>"));
+            string sizeInfo = item.isHallucination ? $"{item.weightKg:0.0} kg" : $"{item.weightKg:0.0} kg  ({lenMeters:0.00} m)";
+            inspectStatsText.text = $"Tier: {tierText}  |  Size: {sizeInfo}  |  Day {item.caughtOnDay}  |  Value: <color=#8BE0A2><b>${item.sellValue}</b></color>";
         }
-        if (inspectFlavorText != null) inspectFlavorText.text = $"\"{item.flavorText}\"";
+        if (inspectFlavorText != null)
+        {
+            inspectFlavorText.text = DeadweightInventory.HasCoolerForSellingNow()
+                ? $"\"{item.flavorText}\""
+                : $"\"{item.flavorText}\"\n<color=#FF6B6B><b>Requires Fish Cooler:</b> Carry or bring your Fish Cooler to Barnaby to sell.</color>";
+        }
         if (sellSelectedButton != null) sellSelectedButton.interactable = true;
     }
 
@@ -559,6 +586,10 @@ public class DeadweightInventoryUI : MonoBehaviour
         TextMeshProUGUI tmp = txtObj.AddComponent<TextMeshProUGUI>();
         tmp.text = label;
         tmp.fontSize = 17f;
+        tmp.enableAutoSizing = true;
+        tmp.fontSizeMin = 12f;
+        tmp.fontSizeMax = 17f;
+        tmp.overflowMode = TextOverflowModes.Ellipsis;
         tmp.color = Color.white;
         tmp.alignment = TextAlignmentOptions.Left;
         tmp.raycastTarget = false;

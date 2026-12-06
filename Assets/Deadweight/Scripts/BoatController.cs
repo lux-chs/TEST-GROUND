@@ -56,7 +56,7 @@ public class BoatController : MonoBehaviour
     public Transform helmSeat;
     public Vector3 defaultHelmSeatLocalPos = new Vector3(0.95f, 0.45f, 0f);
     public Vector3 pierDisembarkPosition = new Vector3(0f, 0.9f, 10.5f);
-    public float boardInteractDistance = 6.0f;
+    public float boardInteractDistance = 7.5f;
     public float pierDockRadius = 16f;
     [Tooltip("Maximum boat speed at which the player can cast their fishing rod directly from the boat.")]
     public float maxFishingSpeed = 1.6f;
@@ -135,6 +135,102 @@ public class BoatController : MonoBehaviour
     public bool IsDrivingBoat => isPlayerAboard && isDrivingBoat;
     public bool IsStoppedForFishing => isPlayerAboard && Mathf.Abs(currentSpeed) <= maxFishingSpeed;
     public bool IsSailing => isPlayerAboard && isDrivingBoat;
+    public float CurrentSpeed => currentSpeed;
+    public Vector2 DeckBoundsX => deckBoundsX;
+    public Vector2 DeckBoundsZ => deckBoundsZ;
+    public float DeckFloorY => deckFloorY;
+    public Vector3 HullLocalCenter => hullLocalCenter;
+    public Vector3 HullHalfExtents => hullHalfExtents;
+
+    /// <summary>
+    /// Computes boat-local coordinates for a swimming enemy to latch onto the nearest outer hull
+    /// side/stern, vault over the gunwale rim, and land firmly on the walkable boat deck.
+    /// </summary>
+    public void GetBoatBoardingPoints(
+        Vector3 fromWorldPos,
+        int slotSeed,
+        out Vector3 waterApproachLocal,
+        out Vector3 gunwaleApexLocal,
+        out Vector3 deckLandingLocal)
+    {
+        Vector3 localFrom = transform.InverseTransformPoint(fromWorldPos);
+
+        // Spread multiple boarding enemies slightly along the hull so they don't overlap identically
+        float jitter = ((Mathf.Abs(slotSeed) % 5) - 2) * 0.28f;
+
+        float hullMinX = hullLocalCenter.x - hullHalfExtents.x;
+        float hullMaxX = hullLocalCenter.x + hullHalfExtents.x;
+        float hullMinZ = hullLocalCenter.z - hullHalfExtents.z;
+        float hullMaxZ = hullLocalCenter.z + hullHalfExtents.z;
+
+        bool lengthAlongX = (bowAxis == BowAxis.PositiveX || bowAxis == BowAxis.NegativeX);
+
+        float approachX;
+        float approachZ;
+        float apexX;
+        float apexZ;
+        float landX;
+        float landZ;
+
+        if (lengthAlongX)
+        {
+            // Boat length is along local X; port/starboard sides are -Z / +Z
+            float sideSignZ = localFrom.z >= hullLocalCenter.z ? 1f : -1f;
+            float clampedX = Mathf.Clamp(localFrom.x + jitter, deckBoundsX.x, deckBoundsX.y);
+            float gunwaleZ = sideSignZ > 0f ? hullMaxZ : hullMinZ;
+            float deckEdgeZ = sideSignZ > 0f ? deckBoundsZ.y : deckBoundsZ.x;
+
+            // Check if approaching straight from the stern
+            float sternSignX = bowAxis == BowAxis.NegativeX ? 1f : -1f;
+            bool nearStern = (sternSignX > 0f && localFrom.x > hullMaxX - 0.15f)
+                          || (sternSignX < 0f && localFrom.x < hullMinX + 0.15f);
+
+            if (nearStern)
+            {
+                float sternX = sternSignX > 0f ? hullMaxX : hullMinX;
+                float deckSternX = sternSignX > 0f ? deckBoundsX.y : deckBoundsX.x;
+                float clampedZ = Mathf.Clamp(localFrom.z + jitter * 0.5f, deckBoundsZ.x, deckBoundsZ.y);
+
+                approachX = sternX + sternSignX * 0.42f;
+                approachZ = clampedZ;
+                apexX = sternX - sternSignX * 0.05f;
+                apexZ = clampedZ;
+                landX = deckSternX;
+                landZ = clampedZ;
+            }
+            else
+            {
+                approachX = clampedX;
+                approachZ = gunwaleZ + sideSignZ * 0.42f;
+                apexX = clampedX;
+                apexZ = gunwaleZ - sideSignZ * 0.05f;
+                landX = clampedX;
+                landZ = deckEdgeZ;
+            }
+        }
+        else
+        {
+            // Boat length is along local Z; port/starboard sides are -X / +X
+            float sideSignX = localFrom.x >= hullLocalCenter.x ? 1f : -1f;
+            float clampedZ = Mathf.Clamp(localFrom.z + jitter, deckBoundsZ.x, deckBoundsZ.y);
+            float gunwaleX = sideSignX > 0f ? hullMaxX : hullMinX;
+            float deckEdgeX = sideSignX > 0f ? deckBoundsX.y : deckBoundsX.x;
+
+            approachX = gunwaleX + sideSignX * 0.42f;
+            approachZ = clampedZ;
+            apexX = gunwaleX - sideSignX * 0.05f;
+            apexZ = clampedZ;
+            landX = deckEdgeX;
+            landZ = clampedZ;
+        }
+
+        waterApproachLocal = new Vector3(approachX, deckFloorY - 0.85f, approachZ);
+        gunwaleApexLocal = new Vector3(apexX, deckFloorY + 0.42f, apexZ);
+        deckLandingLocal = new Vector3(
+            Mathf.Clamp(landX, deckBoundsX.x, deckBoundsX.y),
+            deckFloorY,
+            Mathf.Clamp(landZ, deckBoundsZ.x, deckBoundsZ.y));
+    }
 
     /// <summary>
     /// Horizontal world-space forward direction aligned strictly with the boat's visual bow.
@@ -158,6 +254,17 @@ public class BoatController : MonoBehaviour
         new Vector3(transform.position.x, 0f, transform.position.z),
         new Vector3(pierDisembarkPosition.x, 0f, pierDisembarkPosition.z)) <= pierDockRadius
         || transform.position.z <= 17.5f;
+
+    public bool IsNearLighthouseDock
+    {
+        get
+        {
+            Vector3 dock = BlackwaterTownBuilder.GetLiveLighthouseDockCenter();
+            return Vector3.Distance(
+                new Vector3(transform.position.x, 0f, transform.position.z),
+                new Vector3(dock.x, 0f, dock.z)) <= BlackwaterTownBuilder.LighthouseDockRadius;
+        }
+    }
 
     void Awake()
     {
@@ -434,32 +541,32 @@ public class BoatController : MonoBehaviour
 
     private void HandleAboardInputAndPrompts()
     {
-        // Clear, forgiving [E] to exit boat onto the pier
+        // Clear, forgiving [E] to exit boat onto Blackwater Pier or Lighthouse Island Dock
         if (Input.GetKeyDown(KeyCode.E) && BlackwaterInputGuard.TryConsumeInteract())
         {
-            if (IsNearPier)
+            if (IsNearPier || IsNearLighthouseDock)
             {
                 DisembarkBoat();
                 return;
             }
             else
             {
-                DeadweightHUD.Instance?.ShowNotification("Sail closer to the wooden pier (or shoreline) and press [E] to exit the boat.", 2.6f);
+                DeadweightHUD.Instance?.ShowActionError("Sail closer to Blackwater Pier or Lighthouse Island Dock and press [E] to exit.", 2.8f);
             }
         }
 
         // Disable boat movement while actively casting/reeling a fish
         bool activelyFishing = playerFishing != null && playerFishing.CurrentState != FishingController.FishingState.Idle;
 
-        // Toggle between Helm (drive boat) and Deck Walk (move around inside boat without falling out)
-        if (!activelyFishing && Input.GetKeyDown(KeyCode.F) && BlackwaterInputGuard.TryConsumePickup())
+        // Toggle between Helm (drive boat) and Deck Walk using [C] so [F] stays 100% free for picking up items on the boat
+        if (!activelyFishing && Input.GetKeyDown(KeyCode.C))
         {
             isDrivingBoat = !isDrivingBoat;
             if (isDrivingBoat)
             {
                 deckLocalPos = helmSeat != null ? helmSeat.localPosition : defaultHelmSeatLocalPos;
                 ResetPlayerWalkAnimator();
-                DeadweightHUD.Instance?.ShowNotification("At the Helm — [W/A/S/D] Steer Boat   |   [F] Walk Deck", 2.2f);
+                DeadweightHUD.Instance?.ShowNotification("At the Helm — [W/A/S/D] Steer Boat   |   [C] Walk Deck   |   [F] Pick Up Item", 2.4f);
             }
             else
             {
@@ -469,7 +576,7 @@ public class BoatController : MonoBehaviour
                 deckLocalPos.x = Mathf.Clamp(deckLocalPos.x, deckBoundsX.x, deckBoundsX.y);
                 deckLocalPos.z = Mathf.Clamp(deckLocalPos.z, deckBoundsZ.x, deckBoundsZ.y);
                 deckLocalPos.y = deckFloorY;
-                DeadweightHUD.Instance?.ShowNotification("Walking on Deck — [W/A/S/D] Move   |   [RMB+LMB] Shoot   |   [F] Take Helm", 2.6f);
+                DeadweightHUD.Instance?.ShowNotification("Walking on Deck — [W/A/S/D] Move   |   [F] Pick Up Item   |   [C] Take Helm", 2.6f);
             }
         }
 
@@ -512,38 +619,40 @@ public class BoatController : MonoBehaviour
         if (!activelyFishing)
         {
             bool gunUnlocked = BlackwaterLoopManager.Instance == null || BlackwaterLoopManager.Instance.gunUnlocked;
+            bool nearDock = IsNearPier || IsNearLighthouseDock;
+            string exitLabel = IsNearLighthouseDock ? "Lighthouse Island" : "Pier";
             if (!isDrivingBoat)
             {
-                if (IsNearPier)
+                if (nearDock)
                 {
                     DeadweightHUD.Instance?.ShowPrompt(gunUnlocked
-                        ? "DECK WALK — [W/A/S/D] Move   |   [F] Take Helm   |   [RMB+LMB] ADS Shoot   |   [E] Exit to Pier"
-                        : "DECK WALK — [W/A/S/D] Move   |   [F] Take Helm   |   [E] Exit to Pier");
+                        ? $"DECK WALK — [W/A/S/D] Move   |   [C] Take Helm   |   [F] Pick Up   |   [RMB+LMB] ADS Shoot   |   [E] Exit to {exitLabel}"
+                        : $"DECK WALK — [W/A/S/D] Move   |   [C] Take Helm   |   [F] Pick Up   |   [E] Exit to {exitLabel}");
                 }
                 else
                 {
                     DeadweightHUD.Instance?.ShowPrompt(gunUnlocked
-                        ? "DECK WALK — [W/A/S/D] Move   |   [F] Take Helm   |   [2] Rod / [3] Rifle   |   [RMB+LMB] ADS Shoot"
-                        : "DECK WALK — [W/A/S/D] Move   |   [F] Take Helm   |   [2] Fishing Rod");
+                        ? "DECK WALK — [W/A/S/D] Move   |   [C] Take Helm   |   [F] Pick Up   |   [2] Rod / [3] Rifle   |   [RMB+LMB] ADS Shoot"
+                        : "DECK WALK — [W/A/S/D] Move   |   [C] Take Helm   |   [F] Pick Up   |   [2] Fishing Rod");
                 }
             }
-            else if (IsNearPier)
+            else if (nearDock)
             {
                 DeadweightHUD.Instance?.ShowPrompt(gunUnlocked
-                    ? "[E] Exit Boat onto Pier   |   [W/S] Sail   [A/D] Steer   |   [F] Walk Deck   |   [RMB+LMB] ADS Shoot"
-                    : "[E] Exit Boat onto Pier   |   [W/S] Sail   [A/D] Steer   |   [F] Walk Deck");
+                    ? $"[E] Exit Boat onto {exitLabel}   |   [W/S] Sail   [A/D] Steer   |   [C] Walk Deck   |   [RMB+LMB] ADS Shoot"
+                    : $"[E] Exit Boat onto {exitLabel}   |   [W/S] Sail   [A/D] Steer   |   [C] Walk Deck");
             }
             else if (canFishNow)
             {
                 DeadweightHUD.Instance?.ShowPrompt(gunUnlocked
-                    ? "BOAT STOPPED — [F] Walk Deck   |   [2] Fish [LMB]   |   [3] Rifle [RMB+LMB]   |   [W/S] Sail"
-                    : "BOAT STOPPED — [F] Walk Deck   |   [2] Fish [LMB]   |   [W/S] Sail");
+                    ? "BOAT STOPPED — [C] Walk Deck   |   [2] Fish [LMB]   |   [3] Rifle [RMB+LMB]   |   [W/S] Sail"
+                    : "BOAT STOPPED — [C] Walk Deck   |   [2] Fish [LMB]   |   [W/S] Sail");
             }
             else
             {
                 DeadweightHUD.Instance?.ShowPrompt(gunUnlocked
-                    ? "SAILING — [W/S] Throttle   [A/D] Steer   |   [F] Walk Deck   |   [RMB+LMB] ADS Shoot   |   Pier [E] Exit"
-                    : "SAILING — [W/S] Throttle   [A/D] Steer   |   [F] Walk Deck   |   Pier [E] Exit");
+                    ? "SAILING — [W/S] Throttle   [A/D] Steer   |   [C] Walk Deck   |   [RMB+LMB] ADS Shoot   |   Pier [E] Exit"
+                    : "SAILING — [W/S] Throttle   [A/D] Steer   |   [C] Walk Deck   |   Pier [E] Exit");
             }
         }
     }
@@ -630,10 +739,22 @@ public class BoatController : MonoBehaviour
         SetChaseCameraActive(active: true);
 
         RefreshSpotlightVisuals();
-        FishBoxChest.Instance?.OnPlayerBoardBoat(this);
-        DeadweightHUD.Instance?.ShowNotification(
-            "Aboard the Boat! [W/A/S/D] Steer  |  [F] Walk Deck  |  [RMB+LMB] Shoot  |  [E] near Pier to Exit.",
-            4.2f);
+        FishBoxChest cooler = FishBoxChest.Instance ?? FindAnyObjectByType<FishBoxChest>();
+        cooler?.OnPlayerBoardBoat(this);
+
+        bool hasCoolerAboard = cooler == null || cooler.IsOnBoat || cooler.IsCarriedByPlayer;
+        if (!hasCoolerAboard)
+        {
+            DeadweightHUD.Instance?.ShowNotification(
+                "<color=#FFD58A><b>Foreman Vance:</b></color> \"Hold on! You forgot your Fish Cooler—it's sitting on the table. Grab it [E] and bring it aboard or you won't be able to store any fish out there!\"",
+                6.2f);
+        }
+        else
+        {
+            DeadweightHUD.Instance?.ShowNotification(
+                "Aboard the Boat! [W/A/S/D] Steer  |  [C] Walk Deck  |  [F] Pick Up Item  |  [RMB+LMB] Shoot  |  [E] near Pier to Exit.",
+                4.2f);
+        }
     }
 
     public void DisembarkBoat()
@@ -655,21 +776,33 @@ public class BoatController : MonoBehaviour
         SetChaseCameraActive(active: false);
         SetPlayerSailingLock(lockedForSailing: false);
 
+        bool dockedAtLighthouse = IsNearLighthouseDock && !IsNearPier;
+
         if (playerTransform != null)
         {
             playerTransform.SetParent(savedPlayerParent, true);
 
-            // Place the player safely on the pier or nearest shoreline land spot
-            Vector3 exitPos = Vector3.Distance(transform.position, pierDisembarkPosition) <= pierDockRadius
-                ? pierDisembarkPosition
-                : new Vector3(Mathf.Clamp(transform.position.x, -100f, 100f), 0.5f, 6.2f);
-            playerTransform.position = exitPos;
-            playerTransform.rotation = Quaternion.Euler(0f, 180f, 0f);
+            if (dockedAtLighthouse)
+            {
+                playerTransform.position = BlackwaterTownBuilder.GetLiveLighthouseDisembarkPos();
+                playerTransform.rotation = Quaternion.Euler(0f, -90f, 0f);
+            }
+            else
+            {
+                // Place the player safely on the pier or nearest shoreline land spot
+                Vector3 exitPos = Vector3.Distance(transform.position, pierDisembarkPosition) <= pierDockRadius
+                    ? pierDisembarkPosition
+                    : new Vector3(Mathf.Clamp(transform.position.x, -100f, 100f), 0.5f, 6.2f);
+                playerTransform.position = exitPos;
+                playerTransform.rotation = Quaternion.Euler(0f, 180f, 0f);
+            }
             FishBoxChest.Instance?.OnPlayerDisembarkBoat(playerTransform);
         }
 
         DeadweightHUD.Instance?.HidePrompt();
-        DeadweightHUD.Instance?.ShowNotification("Exited boat onto Blackwater Pier.", 2.0f);
+        DeadweightHUD.Instance?.ShowNotification(
+            dockedAtLighthouse ? "Docked at Lighthouse Island (Sister Mara)." : "Exited boat onto Blackwater Pier.",
+            2.2f);
     }
 
     private void SetPlayerSailingLock(bool lockedForSailing)

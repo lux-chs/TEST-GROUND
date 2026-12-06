@@ -6,11 +6,9 @@ using UnityEngine.UI;
 /// Dedicated maritime fishing indicator UI (auto-built onto Deadweight_HUD_Canvas):
 /// - Charging: Cast power bar + live landing distance + WATER / BLOCKED status
 /// - Waiting: Subtle status pill (flashes on nibbles)
-/// - Hooked: Pulsing "! FISH ON — CLICK [LMB] TO HOOK !" alert + shrinking strike timer bar
-/// - Reeling: Dual-gauge Fish Fight panel showing:
-///     1. Fish state badge (CALM/REEL IN vs THRASHING/EASE OFF)
-///     2. Catch distance progress bar with moving fish marker
-///     3. Line tension meter (safe teal -> caution amber -> pulsing red snap danger)
+/// - Hooked: Pulsing rarity-styled bite alert + shrinking strike timer bar
+/// - Reeling: Dual-gauge Fish Fight panel with distinguishable Common / Rare / Mythic styling
+///   and non-overlapping auto-sized typography.
 /// </summary>
 public class FishingIndicatorUI : MonoBehaviour
 {
@@ -36,8 +34,13 @@ public class FishingIndicatorUI : MonoBehaviour
     private TextMeshProUGUI tensionLabel;
     private Image tensionFillImage;
 
-    // Docked cleanly above the Hotbar (y=18..88) and ActiveItemBanner (y=102..130) — never covering slots or screen center
-    private Vector2 baseAnchoredPos = new Vector2(0f, 142f);
+    // Docked cleanly above the Hotbar (y=18..88) and ActiveItemBanner (y=98..130)
+    private readonly Vector2 baseAnchoredPos = new Vector2(0f, 144f);
+
+    public bool IsVisible => panelRoot != null && panelRoot.activeSelf;
+    public float CurrentTopEdgeY => IsVisible && panelRect != null
+        ? baseAnchoredPos.y + panelRect.sizeDelta.y
+        : 0f;
 
     public static FishingIndicatorUI GetOrCreate()
     {
@@ -92,7 +95,7 @@ public class FishingIndicatorUI : MonoBehaviour
         panelRect.anchorMax = new Vector2(0.5f, 0f);
         panelRect.pivot = new Vector2(0.5f, 0f);
         panelRect.anchoredPosition = baseAnchoredPos;
-        panelRect.sizeDelta = new Vector2(430f, 118f);
+        panelRect.sizeDelta = new Vector2(468f, 134f);
 
         panelBg = panelRoot.AddComponent<Image>();
         Sprite psxPanel = BlackwaterUITheme.Panel ?? BlackwaterUITheme.Tooltip;
@@ -102,7 +105,7 @@ public class FishingIndicatorUI : MonoBehaviour
         }
         else
         {
-            panelBg.color = new Color(0.05f, 0.08f, 0.12f, 0.92f);
+            panelBg.color = new Color(0.05f, 0.08f, 0.12f, 0.94f);
         }
         panelBg.raycastTarget = false;
 
@@ -114,34 +117,36 @@ public class FishingIndicatorUI : MonoBehaviour
         accentRt.anchorMax = new Vector2(1f, 1f);
         accentRt.pivot = new Vector2(0.5f, 1f);
         accentRt.anchoredPosition = Vector2.zero;
-        accentRt.sizeDelta = new Vector2(0f, 3f);
+        accentRt.sizeDelta = new Vector2(0f, 4f);
         borderAccent = accentObj.AddComponent<Image>();
         borderAccent.color = new Color(0.28f, 0.78f, 0.88f, 0.95f);
         borderAccent.raycastTarget = false;
 
-        // Header line
+        // Header line (single-line auto-sized so it NEVER wraps into bars below)
         headerText = CreateText(
             panelRoot.transform, "Header", "",
             new Vector2(0.5f, 1f), new Vector2(0.5f, 1f),
-            new Vector2(0f, -18f), new Vector2(404f, 24f),
-            16f, FontStyles.Bold, TextAlignmentOptions.Center, Color.white);
+            new Vector2(0f, -20f), new Vector2(440f, 26f),
+            16f, FontStyles.Bold, TextAlignmentOptions.Center, Color.white,
+            autoSizeMin: 11f, autoSizeMax: 16.5f);
 
         // Primary gauge row (Cast Power / Strike Window / Reel Progress)
         primaryRow = CreateGaugeRow(
-            panelRoot.transform, "PrimaryRow", -46f,
+            panelRoot.transform, "PrimaryRow", -52f,
             out primaryLabel, out primaryTrackRect, out primaryFillImage, out fishMarkerRect, includeMarker: true);
 
         // Tension gauge row (only shown while Reeling)
         tensionRow = CreateGaugeRow(
-            panelRoot.transform, "TensionRow", -76f,
+            panelRoot.transform, "TensionRow", -84f,
             out tensionLabel, out _, out tensionFillImage, out _, includeMarker: false);
 
         // Sub-hint footer
         subHintText = CreateText(
             panelRoot.transform, "SubHint", "",
             new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
-            new Vector2(0f, 12f), new Vector2(404f, 18f),
-            12f, FontStyles.Normal, TextAlignmentOptions.Center, new Color(0.76f, 0.82f, 0.88f, 0.92f));
+            new Vector2(0f, 15f), new Vector2(440f, 20f),
+            12f, FontStyles.Normal, TextAlignmentOptions.Center, new Color(0.76f, 0.82f, 0.88f, 0.92f),
+            autoSizeMin: 10f, autoSizeMax: 12.5f);
 
         panelRoot.SetActive(false);
     }
@@ -163,13 +168,14 @@ public class FishingIndicatorUI : MonoBehaviour
         rowRt.anchorMax = new Vector2(0.5f, 1f);
         rowRt.pivot = new Vector2(0.5f, 0.5f);
         rowRt.anchoredPosition = new Vector2(0f, posY);
-        rowRt.sizeDelta = new Vector2(396f, 20f);
+        rowRt.sizeDelta = new Vector2(432f, 22f);
 
         label = CreateText(
             row.transform, "Label", "",
             new Vector2(0f, 0.5f), new Vector2(0f, 0.5f),
-            new Vector2(56f, 0f), new Vector2(112f, 20f),
-            11.5f, FontStyles.Bold, TextAlignmentOptions.Left, new Color(0.84f, 0.89f, 0.94f, 0.95f));
+            new Vector2(62f, 0f), new Vector2(124f, 20f),
+            11.5f, FontStyles.Bold, TextAlignmentOptions.Left, new Color(0.84f, 0.89f, 0.94f, 0.95f),
+            autoSizeMin: 9.5f, autoSizeMax: 12f);
 
         GameObject track = new GameObject("Track");
         track.transform.SetParent(row.transform, false);
@@ -177,7 +183,7 @@ public class FishingIndicatorUI : MonoBehaviour
         trackRect.anchorMin = new Vector2(0f, 0.5f);
         trackRect.anchorMax = new Vector2(1f, 0.5f);
         trackRect.pivot = new Vector2(0.5f, 0.5f);
-        trackRect.offsetMin = new Vector2(116f, -7f);
+        trackRect.offsetMin = new Vector2(128f, -7f);
         trackRect.offsetMax = new Vector2(-4f, 7f);
 
         Image trackBg = track.AddComponent<Image>();
@@ -241,7 +247,9 @@ public class FishingIndicatorUI : MonoBehaviour
         float fontSize,
         FontStyles style,
         TextAlignmentOptions alignment,
-        Color color)
+        Color color,
+        float autoSizeMin = 10f,
+        float autoSizeMax = 16f)
     {
         GameObject obj = new GameObject(name);
         obj.transform.SetParent(parent, false);
@@ -255,6 +263,11 @@ public class FishingIndicatorUI : MonoBehaviour
         TextMeshProUGUI tmp = obj.AddComponent<TextMeshProUGUI>();
         tmp.text = content;
         tmp.fontSize = fontSize;
+        tmp.enableAutoSizing = true;
+        tmp.fontSizeMin = autoSizeMin;
+        tmp.fontSizeMax = autoSizeMax;
+        tmp.textWrappingMode = TextWrappingModes.NoWrap;
+        tmp.overflowMode = TextOverflowModes.Ellipsis;
         tmp.fontStyle = style;
         tmp.alignment = alignment;
         tmp.color = color;
@@ -276,7 +289,7 @@ public class FishingIndicatorUI : MonoBehaviour
     {
         if (panelRoot == null) return;
         panelRoot.SetActive(true);
-        panelRect.sizeDelta = new Vector2(430f, 86f);
+        panelRect.sizeDelta = new Vector2(468f, 96f);
         panelRect.anchoredPosition = baseAnchoredPos;
 
         Color accent = isAimingAtWater
@@ -304,13 +317,13 @@ public class FishingIndicatorUI : MonoBehaviour
     {
         if (panelRoot == null) return;
         panelRoot.SetActive(true);
-        panelRect.sizeDelta = new Vector2(380f, 54f);
+        bool showHint = InsanityManager.Instance == null || InsanityManager.Instance.IsTutorialEnabled;
+        panelRect.sizeDelta = new Vector2(410f, showHint ? 66f : 44f);
         panelRect.anchoredPosition = baseAnchoredPos;
 
         primaryRow.SetActive(false);
         tensionRow.SetActive(false);
 
-        bool showHint = InsanityManager.Instance == null || InsanityManager.Instance.IsTutorialEnabled;
         subHintText.gameObject.SetActive(showHint);
         if (isNibbling)
         {
@@ -330,61 +343,117 @@ public class FishingIndicatorUI : MonoBehaviour
         }
     }
 
-    public void ShowBiteAlert(float remainingNormalized)
+    public void ShowBiteAlert(float remainingNormalized, FishRarity rarity = FishRarity.Common, bool isLeviathan = false)
     {
         if (panelRoot == null) return;
         panelRoot.SetActive(true);
-        panelRect.sizeDelta = new Vector2(430f, 88f);
+        panelRect.sizeDelta = new Vector2(468f, 98f);
 
-        float pulse = 0.5f + 0.5f * Mathf.Sin(Time.time * 22f);
-        float shakeX = Mathf.Sin(Time.time * 42f) * 3.5f;
+        float pulseSpeed = rarity == FishRarity.Mythic ? 30f : 22f;
+        float pulse = 0.5f + 0.5f * Mathf.Sin(Time.time * pulseSpeed);
+        float shakeMag = rarity == FishRarity.Mythic ? 5.8f : (rarity == FishRarity.Rare ? 4.4f : 3.2f);
+        float shakeX = Mathf.Sin(Time.time * 46f) * shakeMag;
         panelRect.anchoredPosition = baseAnchoredPos + new Vector2(shakeX, 0f);
 
-        Color alertCol = Color.Lerp(new Color(1f, 0.78f, 0.16f, 1f), new Color(1f, 0.28f, 0.18f, 1f), pulse);
+        Color alertCol;
+        if (rarity == FishRarity.Mythic)
+        {
+            alertCol = Color.Lerp(new Color(1f, 0.72f, 0.14f, 1f), new Color(1f, 0.96f, 0.68f, 1f), pulse);
+            headerText.text = isLeviathan
+                ? "*  SOMETHING COLOSSAL BIT — STRIKE [LMB]  *"
+                : "*  MYTHIC BITE! CLICK [LMB] TO HOOK!  *";
+            primaryLabel.text = "MYTHIC STRIKE";
+        }
+        else if (rarity == FishRarity.Rare)
+        {
+            alertCol = Color.Lerp(new Color(0.29f, 0.72f, 1f, 1f), Color.white, pulse * 0.45f);
+            headerText.text = "!  RARE BITE — CLICK [LMB] TO HOOK  !";
+            primaryLabel.text = "RARE STRIKE";
+        }
+        else
+        {
+            alertCol = Color.Lerp(new Color(1f, 0.78f, 0.16f, 1f), new Color(1f, 0.28f, 0.18f, 1f), pulse);
+            headerText.text = "!  FISH ON — CLICK [LMB] TO HOOK  !";
+            primaryLabel.text = "STRIKE WINDOW";
+        }
+
         borderAccent.color = alertCol;
-        headerText.text = "!  FISH ON — CLICK [LMB] TO HOOK  !";
         headerText.color = alertCol;
 
         primaryRow.SetActive(true);
         tensionRow.SetActive(false);
-        primaryLabel.text = "STRIKE WINDOW";
-        SetFill(primaryFillImage, remainingNormalized, Color.Lerp(new Color(0.95f, 0.22f, 0.18f, 1f), new Color(1f, 0.82f, 0.20f, 1f), remainingNormalized));
+        SetFill(primaryFillImage, remainingNormalized, Color.Lerp(new Color(0.95f, 0.22f, 0.18f, 1f), alertCol, remainingNormalized));
         if (fishMarkerRect != null) fishMarkerRect.gameObject.SetActive(false);
 
-        bool showHint = InsanityManager.Instance == null || InsanityManager.Instance.IsTutorialEnabled;
+        bool showHint = rarity == FishRarity.Mythic || InsanityManager.Instance == null || InsanityManager.Instance.IsTutorialEnabled;
         subHintText.gameObject.SetActive(showHint);
-        subHintText.text = "Click or Hold [LMB] NOW before it slips away!";
+        subHintText.text = rarity == FishRarity.Mythic
+            ? "HOLD FAST! Brace for a brutal legendary fight — Click [LMB] NOW!"
+            : "Click or Hold [LMB] NOW before it slips away!";
     }
 
-    public void ShowReeling(float catchProgress01, float tension01, bool isThrashing, bool isReelingInput)
+    public void ShowReeling(
+        float catchProgress01,
+        float tension01,
+        bool isThrashing,
+        bool isReelingInput,
+        FishRarity rarity = FishRarity.Common,
+        bool isLeviathan = false)
     {
         if (panelRoot == null) return;
         panelRoot.SetActive(true);
-        panelRect.sizeDelta = new Vector2(430f, 118f);
+        panelRect.sizeDelta = new Vector2(468f, 134f);
 
-        // Subtle danger vibration when tension is high or fish is thrashing while reeling
-        float shakeAmp = tension01 > 0.72f ? (tension01 - 0.65f) * 14f : (isThrashing && isReelingInput ? 2.5f : 0f);
+        float rarityShakeBoost = rarity == FishRarity.Mythic ? 1.75f : (rarity == FishRarity.Rare ? 1.25f : 1.0f);
+        float shakeAmp = tension01 > 0.72f
+            ? (tension01 - 0.62f) * 16f * rarityShakeBoost
+            : (isThrashing && isReelingInput ? 3.2f * rarityShakeBoost : (rarity == FishRarity.Mythic && isThrashing ? 2.2f : 0f));
         Vector2 shake = shakeAmp > 0.05f
-            ? new Vector2(Mathf.Sin(Time.time * 54f) * shakeAmp, Mathf.Cos(Time.time * 47f) * shakeAmp * 0.45f)
+            ? new Vector2(Mathf.Sin(Time.time * 56f) * shakeAmp, Mathf.Cos(Time.time * 49f) * shakeAmp * 0.45f)
             : Vector2.zero;
         panelRect.anchoredPosition = baseAnchoredPos + shake;
+
+        string tierPrefix = rarity == FishRarity.Mythic
+            ? (isLeviathan ? "* LEVIATHAN *" : "* MYTHIC *")
+            : (rarity == FishRarity.Rare ? "[RARE]" : "");
 
         Color stateCol;
         if (tension01 >= 0.78f)
         {
-            float flash = 0.5f + 0.5f * Mathf.Sin(Time.time * 26f);
+            float flash = 0.5f + 0.5f * Mathf.Sin(Time.time * 28f);
             stateCol = Color.Lerp(new Color(1f, 0.24f, 0.18f, 1f), Color.white, flash * 0.35f);
             headerText.text = "!  LINE ABOUT TO SNAP — RELEASE [LMB]  !";
         }
         else if (isThrashing)
         {
-            stateCol = new Color(1f, 0.58f, 0.20f, 1f);
-            headerText.text = "!  FISH THRASHING — EASE OFF [LMB]  !";
+            stateCol = rarity == FishRarity.Mythic
+                ? new Color(1f, 0.44f, 0.16f, 1f)
+                : new Color(1f, 0.58f, 0.20f, 1f);
+            headerText.text = string.IsNullOrEmpty(tierPrefix)
+                ? "!  FISH THRASHING — EASE OFF [LMB]  !"
+                : $"{tierPrefix} SURGING — EASE OFF [LMB]!";
         }
         else
         {
-            stateCol = new Color(0.28f, 0.88f, 0.68f, 1f);
-            headerText.text = isReelingInput ? "REELING IN..." : "FISH TIRED — HOLD [LMB] TO REEL!";
+            stateCol = rarity == FishRarity.Mythic
+                ? new Color(1f, 0.76f, 0.20f, 1f)
+                : (rarity == FishRarity.Rare ? new Color(0.32f, 0.76f, 1f, 1f) : new Color(0.28f, 0.88f, 0.68f, 1f));
+            if (rarity == FishRarity.Mythic)
+            {
+                headerText.text = isReelingInput
+                    ? $"{tierPrefix} — HEAVING HEAVY WEIGHT!"
+                    : $"{tierPrefix} TIRED — HOLD OR TAP [LMB]!";
+            }
+            else if (rarity == FishRarity.Rare)
+            {
+                headerText.text = isReelingInput
+                    ? "[RARE] REELING IN HEAVY CATCH..."
+                    : "[RARE] CALM — HOLD [LMB] TO REEL!";
+            }
+            else
+            {
+                headerText.text = isReelingInput ? "REELING IN..." : "FISH TIRED — HOLD [LMB] TO REEL!";
+            }
         }
 
         borderAccent.color = stateCol;
@@ -392,8 +461,13 @@ public class FishingIndicatorUI : MonoBehaviour
 
         // Row 1: Catch Distance Progress
         primaryRow.SetActive(true);
-        primaryLabel.text = $"REEL  {Mathf.RoundToInt(catchProgress01 * 100f)}%";
-        SetFill(primaryFillImage, catchProgress01, new Color(0.24f, 0.80f, 0.72f, 1f));
+        primaryLabel.text = rarity == FishRarity.Mythic
+            ? $"HAUL  {Mathf.RoundToInt(catchProgress01 * 100f)}%"
+            : $"REEL  {Mathf.RoundToInt(catchProgress01 * 100f)}%";
+        Color barCol = rarity == FishRarity.Mythic
+            ? new Color(1f, 0.72f, 0.18f, 1f)
+            : (rarity == FishRarity.Rare ? new Color(0.28f, 0.70f, 1f, 1f) : new Color(0.24f, 0.80f, 0.72f, 1f));
+        SetFill(primaryFillImage, catchProgress01, barCol);
         if (fishMarkerRect != null)
         {
             fishMarkerRect.gameObject.SetActive(true);
@@ -411,11 +485,106 @@ public class FishingIndicatorUI : MonoBehaviour
             : Color.Lerp(new Color(0.95f, 0.78f, 0.20f, 1f), new Color(0.98f, 0.20f, 0.18f, 1f), (tension01 - 0.5f) * 2f);
         SetFill(tensionFillImage, tension01, tensionCol);
 
-        bool showHint = InsanityManager.Instance == null || InsanityManager.Instance.IsTutorialEnabled;
+        bool showHint = rarity == FishRarity.Mythic || InsanityManager.Instance == null || InsanityManager.Instance.IsTutorialEnabled;
         subHintText.gameObject.SetActive(showHint);
+        if (rarity == FishRarity.Mythic)
+        {
+            subHintText.text = isThrashing
+                ? "RELEASE [LMB] NOW! Mythic thrashing snaps lines rapidly!"
+                : "Hold & tap [LMB] during calm windows to drag this monster up!";
+        }
+        else
+        {
+            subHintText.text = isThrashing
+                ? "Release [LMB] while thrashing to prevent line snap"
+                : "Hold [LMB] to haul the fish in   |   Release to cool tension";
+        }
+    }
+
+    public void ShowBossBiteAlert(float remainingNormalized)
+    {
+        if (panelRoot == null) return;
+        panelRoot.SetActive(true);
+        panelRect.sizeDelta = new Vector2(476f, 98f);
+
+        float pulse = 0.5f + 0.5f * Mathf.Sin(Time.time * 28f);
+        float shakeX = Mathf.Sin(Time.time * 58f) * 5.5f;
+        float shakeY = Mathf.Cos(Time.time * 51f) * 2.2f;
+        panelRect.anchoredPosition = baseAnchoredPos + new Vector2(shakeX, shakeY);
+
+        Color alertCol = Color.Lerp(new Color(1f, 0.22f, 0.18f, 1f), new Color(1f, 0.85f, 0.45f, 1f), pulse);
+        borderAccent.color = alertCol;
+        headerText.text = "!  SOMETHING MASSIVE BIT — CLICK [LMB]  !";
+        headerText.color = alertCol;
+
+        primaryRow.SetActive(true);
+        tensionRow.SetActive(false);
+        primaryLabel.text = "DEEP BITE";
+        SetFill(primaryFillImage, remainingNormalized, Color.Lerp(new Color(0.85f, 0.08f, 0.10f, 1f), new Color(1f, 0.45f, 0.22f, 1f), remainingNormalized));
+        if (fishMarkerRect != null) fishMarkerRect.gameObject.SetActive(false);
+
+        subHintText.gameObject.SetActive(true);
+        subHintText.text = "The water turns dead silent... Click [LMB] to set the hook!";
+    }
+
+    public void ShowBossReeling(float haulProgress01, float tension01, bool isThrashing, bool isReelingInput)
+    {
+        if (panelRoot == null) return;
+        panelRoot.SetActive(true);
+        panelRect.sizeDelta = new Vector2(476f, 134f);
+
+        float shakeAmp = tension01 > 0.65f
+            ? (tension01 - 0.55f) * 18f
+            : (isThrashing ? (isReelingInput ? 7.5f : 3.2f) : (isReelingInput ? 1.8f : 0.8f));
+        Vector2 shake = new Vector2(Mathf.Sin(Time.time * 60f) * shakeAmp, Mathf.Cos(Time.time * 53f) * shakeAmp * 0.5f);
+        panelRect.anchoredPosition = baseAnchoredPos + shake;
+
+        Color stateCol;
+        if (tension01 >= 0.76f)
+        {
+            float flash = 0.5f + 0.5f * Mathf.Sin(Time.time * 30f);
+            stateCol = Color.Lerp(new Color(1f, 0.14f, 0.14f, 1f), Color.white, flash * 0.45f);
+            headerText.text = "!  LINE SNAPPING — RELEASE [LMB] NOW  !";
+        }
+        else if (isThrashing)
+        {
+            stateCol = new Color(1f, 0.34f, 0.18f, 1f);
+            headerText.text = "!  IT'S PULLING UNDER — EASE OFF [LMB]  !";
+        }
+        else
+        {
+            stateCol = new Color(0.98f, 0.74f, 0.28f, 1f);
+            headerText.text = isReelingInput ? "HEAVING FROM THE DEEP..." : "PULL IT UP — HOLD OR TAP [LMB]!";
+        }
+
+        borderAccent.color = stateCol;
+        headerText.color = stateCol;
+
+        // Row 1: Deep Haul Progress
+        primaryRow.SetActive(true);
+        primaryLabel.text = $"DEEP HAUL  {Mathf.RoundToInt(haulProgress01 * 100f)}%";
+        SetFill(primaryFillImage, haulProgress01, Color.Lerp(new Color(0.75f, 0.18f, 0.22f, 1f), new Color(1f, 0.62f, 0.22f, 1f), haulProgress01));
+        if (fishMarkerRect != null)
+        {
+            fishMarkerRect.gameObject.SetActive(true);
+            float clamped = Mathf.Clamp01(haulProgress01);
+            fishMarkerRect.anchorMin = new Vector2(clamped, 0.5f);
+            fishMarkerRect.anchorMax = new Vector2(clamped, 0.5f);
+            fishMarkerRect.anchoredPosition = Vector2.zero;
+        }
+
+        // Row 2: Line Tension
+        tensionRow.SetActive(true);
+        tensionLabel.text = $"TENSION  {Mathf.RoundToInt(tension01 * 100f)}%";
+        Color tensionCol = tension01 < 0.45f
+            ? Color.Lerp(new Color(0.82f, 0.62f, 0.22f, 1f), new Color(1f, 0.45f, 0.18f, 1f), tension01 / 0.45f)
+            : Color.Lerp(new Color(1f, 0.45f, 0.18f, 1f), new Color(1f, 0.10f, 0.12f, 1f), (tension01 - 0.45f) / 0.55f);
+        SetFill(tensionFillImage, tension01, tensionCol);
+
+        subHintText.gameObject.SetActive(true);
         subHintText.text = isThrashing
-            ? "Release [LMB] while thrashing to prevent line snap"
-            : "Hold [LMB] to haul the fish in   |   Release to cool tension";
+            ? "Release [LMB] while it surges violently, or the line will snap!"
+            : "Hold or rapidly tap [LMB] to drag whatever is down there to the surface!";
     }
 
     private static void SetFill(Image fill, float value01, Color color)

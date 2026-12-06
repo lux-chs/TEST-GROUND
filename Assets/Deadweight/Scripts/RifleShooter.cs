@@ -113,9 +113,10 @@ public class RifleShooter : MonoBehaviour
             // Ignore the player's own colliders
             if (hit.collider.transform.IsChildOf(transform)) continue;
 
-            // Ignore the boat's own colliders when shooting from aboard the boat
+            // Ignore the boat's own colliders when shooting from aboard the boat (never skip an IDamageable enemy on/beside the boat)
             if (BoatController.ActiveBoat != null
                 && BoatController.ActiveBoat.IsPlayerAboard
+                && hit.collider.GetComponentInParent<IDamageable>() == null
                 && hit.collider.transform.IsChildOf(BoatController.ActiveBoat.transform))
             {
                 continue;

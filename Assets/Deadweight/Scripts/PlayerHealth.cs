@@ -83,6 +83,16 @@ public class PlayerHealth : MonoBehaviour
         GameFlowManager.Instance?.TriggerGameOver(string.IsNullOrEmpty(reason) ? "Drowned in the deep black water." : reason);
     }
 
+    public void KillByLeviathan(float leviathanWeightKg)
+    {
+        if (isDead) return;
+        currentHealth = 0f;
+        isDead = true;
+        DeadweightHUD.Instance?.UpdateHealth(0f, maxHealth);
+        DeadweightHUD.Instance?.TriggerDamageFlash();
+        GameFlowManager.Instance?.TriggerLeviathanEasterEggDeath(leviathanWeightKg);
+    }
+
     public void ReviveForDevPreview()
     {
         isDead = false;

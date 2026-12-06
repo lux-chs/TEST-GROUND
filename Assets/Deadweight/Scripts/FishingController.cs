@@ -66,11 +66,15 @@ public class FishingController : MonoBehaviour
     [SerializeField] private float fishResistanceStrength = 2.0f;
     [SerializeField] private float catchPullUpDelay = 0.25f;
     [SerializeField] private float caughtFishDisplayDuration = 1.15f;
-    [SerializeField] private float caughtFishDisplayScale = 0.24f;
 
     [Header("Dynamic Fishing Line")]
     [SerializeField] private int lineSegmentCount = 20;
     [SerializeField] private float waterSlackSag = 0.42f;
+
+    [Header("Secret Leviathan Easter Egg")]
+    [Range(0f, 1f)]
+    [Tooltip("Chance that reeling in a Mythic Leviathan triggers the secret ambush camera cutscene where it eats you instead.")]
+    [SerializeField] private float leviathanAmbushChance = 0.35f;
 
     [Header("Sanity Catch Loot Tables")]
     [SerializeField] private float mediumHighInsanityThreshold = 40f;
@@ -101,6 +105,17 @@ public class FishingController : MonoBehaviour
     private bool isFishThrashing;
     private float fishPhaseTimer;
     private float fishDartSeed;
+    private bool isBossHooked;
+    private float bossHaulProgress;
+
+    // Pre-rolled hooked fish (rolled on bite so Rare & Mythic fish genuinely feel heavier and much harder to catch!)
+    private InsanityManager.CatchEntry hookedEntry;
+    private DeepLureFishCatalog.FishSpeciesDef hookedSpecies;
+    private float hookedWeightKg;
+    private bool hookedIsHallucination;
+    private FishRarity hookedRarity = FishRarity.Common;
+    private float hookedDifficulty = 1.0f;
+    private float mythicHaulProgress;
 
     private bool showingIdlePrompt;
     private bool catchInProgress;
@@ -126,6 +141,7 @@ public class FishingController : MonoBehaviour
     public Vector3 ActiveBobberPosition => activeBobber != null ? activeBobber.Position : transform.position + transform.forward * 4f;
     public bool IsActivelyReeling => currentState == FishingState.Reeling && Input.GetMouseButton(0) && !catchInProgress;
     public bool IsFishThrashing => currentState == FishingState.Reeling && isFishThrashing;
+    public bool IsReelingBoss => isBossHooked && (currentState == FishingState.Hooked || currentState == FishingState.Reeling);
     public bool IsNibbling => currentState == FishingState.Waiting && nibbleVisualTimer > 0f;
     public bool IsCatchPullUp => catchInProgress;
 
@@ -285,22 +301,37 @@ public class FishingController : MonoBehaviour
         return hasZone && hasRod && !hotbarManager.IsPlayerSprinting;
     }
 
+    private bool IsShiftLockedByForeman()
+    {
+        InsanityManager mgr = insanityManager != null ? insanityManager : InsanityManager.Instance;
+        return mgr != null && mgr.CurrentPhase == InsanityManager.DailyPhase.Morning_FreeRoam;
+    }
+
     private void HandleIdleState()
     {
         indicatorUI?.Hide();
         DeadweightHUD.Instance?.HideFishingProgress();
 
+        bool shiftLocked = IsShiftLockedByForeman();
         bool hasFishBox = FishBoxChest.HasFishBoxForFishing(transform);
 
         // While aboard the boat, BoatController displays the stopped-boat prompt; only drive the dock prompt on foot.
         bool onBoat = GetComponentInParent<BoatController>() != null;
-        if (!hasFishBox)
+        if (shiftLocked)
+        {
+            if (!showingIdlePrompt)
+            {
+                DeadweightHUD.Instance?.ShowPrompt("Talk to Foreman Vance by the pier [E] to start your shift before fishing!");
+                showingIdlePrompt = true;
+            }
+        }
+        else if (!hasFishBox)
         {
             if (!showingIdlePrompt)
             {
                 DeadweightHUD.Instance?.ShowPrompt(onBoat
-                    ? "No Fish Box aboard! Return to pier, pick up Fish Box [E], and board boat to fish."
-                    : "Fishing requires your Fish Box! Pick up the Fish Box [E] beside the pier first.");
+                    ? "No Fish Cooler aboard! Return to pier, grab your Fish Cooler [E] from the table, and board boat to fish."
+                    : "Fishing requires your Fish Cooler! Pick up the Fish Cooler [E] from the table first.");
                 showingIdlePrompt = true;
             }
         }
@@ -316,11 +347,18 @@ public class FishingController : MonoBehaviour
 
         if (Input.GetMouseButtonDown(0))
         {
+            if (shiftLocked)
+            {
+                DeadweightHUD.Instance?.ShowActionError(
+                    "You cannot fish yet — talk to Foreman Vance by the pier [E] to start your shift first!",
+                    3.6f);
+                return;
+            }
             if (!hasFishBox)
             {
-                DeadweightHUD.Instance?.ShowNotification(
-                    "You need your Fish Box to store caught fish! Pick up the Fish Box [E] beside the pier (carry it onto your boat to fish at sea).",
-                    3.6f);
+                DeadweightHUD.Instance?.ShowActionError(
+                    "You need your Fish Cooler to store caught fish! Grab it from the table [E] and bring it with you.",
+                    3.8f);
                 return;
             }
             chargeProgress = 0.08f;
@@ -414,12 +452,41 @@ public class FishingController : MonoBehaviour
 
             if (biteTimer <= 0f)
             {
-                // TRUE BITE!
-                activeBobber.SetBiting(true);
-                biteWindowTimer = biteWindowDuration;
-                currentState = FishingState.Hooked;
-                DeadweightHUD.Instance?.HidePrompt();
-                indicatorUI?.ShowBiteAlert(1f);
+                // TRUE BITE! Check if this is the Day 5 Boss Deep Bite
+                isBossHooked = insanityManager != null && insanityManager.IsBossCatchReady;
+                if (isBossHooked)
+                {
+                    // Calm before the storm — clear any lingering shadow enemies before the Boss struggle
+                    FindAnyObjectByType<EnemySpawner>()?.ClearAllEnemies();
+                    activeBobber.SetBossStruggleMode(true);
+                    activeBobber.SetBiting(true);
+                    biteWindowTimer = biteWindowDuration + 1.25f;
+                    currentState = FishingState.Hooked;
+                    DeadweightHUD.Instance?.HidePrompt();
+                    DeadweightHUD.Instance?.ShowNotification("The water falls dead silent... SOMETHING MASSIVE JUST BIT YOUR LINE!", 3.2f);
+                    indicatorUI?.ShowBossBiteAlert(1f);
+                }
+                else
+                {
+                    PreRollHookedFish();
+                    activeBobber.SetBossStruggleMode(hookedRarity == FishRarity.Mythic);
+                    activeBobber.SetBiting(true, hookedRarity);
+                    biteWindowTimer = hookedRarity == FishRarity.Mythic
+                        ? Mathf.Max(2.2f, biteWindowDuration - 0.55f)
+                        : biteWindowDuration;
+                    currentState = FishingState.Hooked;
+                    DeadweightHUD.Instance?.HidePrompt();
+                    bool isLev = hookedSpecies != null && hookedSpecies.IsLeviathan;
+                    if (hookedRarity == FishRarity.Mythic)
+                    {
+                        DeadweightHUD.Instance?.ShowNotification(
+                            isLev
+                                ? "<b><color=#FFB830>* THE SEA TREMBLES! SOMETHING COLOSSAL JUST STRUCK YOUR LINE! *</color></b>"
+                                : "<b><color=#FFB830>* MYTHIC BITE! A HEAVY LEGENDARY FISH HOOKED ON! *</color></b>",
+                            2.8f);
+                    }
+                    indicatorUI?.ShowBiteAlert(1f, hookedRarity, isLev);
+                }
             }
         }
     }
@@ -435,29 +502,58 @@ public class FishingController : MonoBehaviour
         FaceBobber();
 
         biteWindowTimer -= Time.deltaTime;
-        float remaining01 = biteWindowDuration > 0f ? Mathf.Clamp01(biteWindowTimer / biteWindowDuration) : 0f;
-        indicatorUI?.ShowBiteAlert(remaining01);
+        float maxWin = isBossHooked
+            ? (biteWindowDuration + 1.25f)
+            : (hookedRarity == FishRarity.Mythic ? Mathf.Max(2.2f, biteWindowDuration - 0.55f) : biteWindowDuration);
+        float remaining01 = maxWin > 0f ? Mathf.Clamp01(biteWindowTimer / maxWin) : 0f;
+        bool isLev = hookedSpecies != null && hookedSpecies.IsLeviathan;
+        if (isBossHooked)
+        {
+            indicatorUI?.ShowBossBiteAlert(remaining01);
+        }
+        else
+        {
+            indicatorUI?.ShowBiteAlert(remaining01, hookedRarity, isLev);
+        }
 
         if (Input.GetMouseButtonDown(0) || Input.GetMouseButton(0))
         {
-            // HOOK SET! Begin the fish fight along the water surface
+            // HOOK SET! Begin the fish fight (or heavy Boss / Mythic struggle) along the water surface
             currentState = FishingState.Reeling;
-            currentTension = 14f;
+            currentTension = isBossHooked ? 22f : (hookedRarity == FishRarity.Mythic ? 24f : (hookedRarity == FishRarity.Rare ? 16f : 12f));
+            bossHaulProgress = isBossHooked ? 0.06f : 0f;
+            mythicHaulProgress = hookedRarity == FishRarity.Mythic ? 0.06f : 0f;
             isFishThrashing = false;
-            fishPhaseTimer = Random.Range(1.4f, 2.2f);
+            fishPhaseTimer = isBossHooked
+                ? Random.Range(1.05f, 1.55f)
+                : (hookedRarity == FishRarity.Mythic
+                    ? Random.Range(0.95f, 1.45f)
+                    : (hookedRarity == FishRarity.Rare ? Random.Range(1.15f, 1.85f) : Random.Range(1.4f, 2.2f)));
             fishDartSeed = Random.Range(0f, 100f);
+            activeBobber.SetBossStruggleMode(isBossHooked || hookedRarity == FishRarity.Mythic);
             activeBobber.SetReelingMode(true);
+
+            if (isBossHooked)
+            {
+                FindAnyObjectByType<EnemySpawner>()?.ClearAllEnemies();
+            }
 
             Vector3 tipXZ = GetHorizontalRefPoint();
             Vector3 bobXZ = new Vector3(activeBobber.Position.x, 0f, activeBobber.Position.z);
             initialHookDistance = Mathf.Max(catchDistance + 1.5f, Vector3.Distance(tipXZ, bobXZ));
-            catchProgress01 = 0f;
+            catchProgress01 = isBossHooked ? bossHaulProgress : mythicHaulProgress;
             return;
         }
 
         if (biteWindowTimer <= 0f)
         {
-            DeadweightHUD.Instance?.ShowNotification("Too slow — the fish slipped off the hook!", 2.0f);
+            DeadweightHUD.Instance?.ShowNotification(
+                isBossHooked
+                    ? "Whatever was down there slipped back into the deep... Cast again!"
+                    : (hookedRarity == FishRarity.Mythic
+                        ? "<color=#FFB830>A Mythic fish tore free from your hook and vanished into the abyss!</color>"
+                        : "Too slow — the fish slipped off the hook!"),
+                2.5f);
             ResetFishing();
         }
     }
@@ -475,14 +571,31 @@ public class FishingController : MonoBehaviour
 
         FaceBobber();
 
+        if (isBossHooked)
+        {
+            HandleBossReelingState(tip);
+            return;
+        }
+
+        if (hookedRarity == FishRarity.Mythic)
+        {
+            HandleMythicReelingState(tip);
+            return;
+        }
+
+        // Gear bonus from Fiberglass / Carbon rods + Reinforced Tackle
+        GetGearFishingBonus(out float gearReelMult, out float gearTensionMult);
+        float diff = Mathf.Clamp(hookedDifficulty, 0.85f, 2.2f);
+        bool isRare = hookedRarity == FishRarity.Rare;
+
         // Cycle fish behavior between Calm (reel safely) and Thrashing (ease off to avoid snap)
         fishPhaseTimer -= Time.deltaTime;
         if (fishPhaseTimer <= 0f)
         {
             isFishThrashing = !isFishThrashing;
             fishPhaseTimer = isFishThrashing
-                ? Random.Range(0.95f, 1.65f)
-                : Random.Range(1.60f, 2.55f);
+                ? (isRare ? Random.Range(1.05f, 1.80f) : Random.Range(0.90f, 1.55f))
+                : (isRare ? Random.Range(1.30f, 2.15f) : Random.Range(1.65f, 2.60f));
         }
 
         bool holdingReel = Input.GetMouseButton(0);
@@ -491,22 +604,29 @@ public class FishingController : MonoBehaviour
         Vector3 awayDir = toBobberXZ.sqrMagnitude > 0.001f ? toBobberXZ.normalized : transform.forward;
         Vector3 lateralAxis = Vector3.Cross(Vector3.up, awayDir).normalized;
 
-        float dartWave = Mathf.Sin((Time.time + fishDartSeed) * (isFishThrashing ? 7.5f : 3.2f));
-        Vector3 lateralPull = lateralAxis * (dartWave * fishResistanceStrength * (isFishThrashing ? 1.35f : 0.35f));
+        float dartFreq = isFishThrashing ? (7.5f * Mathf.Lerp(1f, 1.25f, diff - 1f)) : 3.2f;
+        float dartWave = Mathf.Sin((Time.time + fishDartSeed) * dartFreq);
+        Vector3 lateralPull = lateralAxis * (dartWave * fishResistanceStrength * diff * (isFishThrashing ? 1.35f : 0.35f));
 
         if (holdingReel)
         {
-            float tensionRate = isFishThrashing ? thrashTensionRate : calmTensionRate;
-            currentTension += tensionRate * Time.deltaTime;
+            float baseTensionRate = isFishThrashing ? thrashTensionRate : calmTensionRate;
+            float rarityTensionMult = isRare ? Mathf.Lerp(1.18f, 1.38f, (diff - 1.4f) / 0.6f) : 1.0f;
+            currentTension += baseTensionRate * rarityTensionMult * gearTensionMult * Time.deltaTime;
 
             if (currentTension >= maxTension)
             {
-                DeadweightHUD.Instance?.ShowNotification("The line snapped! Release [LMB] when the fish thrashes.", 2.6f);
+                DeadweightHUD.Instance?.ShowNotification(
+                    isRare
+                        ? "<color=#4AB8FF>A Rare fish snapped your line!</color> Release [LMB] when it thrashes."
+                        : "The line snapped! Release [LMB] when the fish thrashes.",
+                    2.8f);
                 ResetFishing();
                 return;
             }
 
-            float activeSpeed = isFishThrashing ? thrashReelSpeed : calmReelSpeed;
+            float weightDrag = isRare ? Mathf.Lerp(0.76f, 0.56f, (diff - 1.4f) / 0.6f) : Mathf.Lerp(1.08f, 0.85f, (diff - 0.85f) / 0.45f);
+            float activeSpeed = (isFishThrashing ? thrashReelSpeed : calmReelSpeed) * weightDrag * gearReelMult;
             bool reachedBoat = activeBobber.ReelToward(
                 tip.position,
                 transform.position,
@@ -526,12 +646,14 @@ public class FishingController : MonoBehaviour
         {
             currentTension = Mathf.Max(0f, currentTension - tensionDecayRate * Time.deltaTime);
 
-            // While thrashing and player eases off, the fish pulls slightly out along the water
+            // While thrashing and player eases off, heavier/rarer fish pull harder back out along the water
             float currentDist = Vector3.Distance(
                 GetHorizontalRefPoint(),
                 new Vector3(activeBobber.Position.x, 0f, activeBobber.Position.z));
-            float maxRunDist = initialHookDistance + 3.0f;
-            float driftSpeed = isFishThrashing && currentDist < maxRunDist ? thrashDriftBackSpeed : 0.15f;
+            float maxRunDist = initialHookDistance + (isRare ? 4.2f : 3.0f);
+            float driftSpeed = isFishThrashing && currentDist < maxRunDist
+                ? thrashDriftBackSpeed * (isRare ? 1.45f : 1.0f)
+                : 0.15f;
             activeBobber.DriftAway(awayDir, driftSpeed, lateralPull * 0.65f);
         }
 
@@ -543,7 +665,276 @@ public class FishingController : MonoBehaviour
 
         DeadweightHUD.Instance?.HidePrompt();
         DeadweightHUD.Instance?.HideFishingProgress();
-        indicatorUI?.ShowReeling(catchProgress01, NormalizedTension, isFishThrashing, holdingReel);
+        indicatorUI?.ShowReeling(catchProgress01, NormalizedTension, isFishThrashing, holdingReel, hookedRarity, false);
+    }
+
+    /// <summary>
+    /// Brutal heavy Mythic fight (Glowfin, Crystal Carp, Mistcat, and the colossal Leviathan):
+    /// Violent rapid surges that snap lines quickly if over-reeled, heavy weight drag that pulls back
+    /// when easing off, and burst heave progress for rhythmic tapping/holding during calm windows!
+    /// </summary>
+    private void HandleMythicReelingState(Transform tip)
+    {
+        GetGearFishingBonus(out float gearReelMult, out float gearTensionMult);
+        bool isLev = hookedSpecies != null && hookedSpecies.IsLeviathan;
+        float diff = Mathf.Clamp(hookedDifficulty, 2.2f, 3.4f);
+        float levMult = isLev ? 1.24f : 1.0f;
+
+        fishPhaseTimer -= Time.deltaTime;
+        if (fishPhaseTimer <= 0f)
+        {
+            isFishThrashing = !isFishThrashing;
+            // Mythics thrash longer and calm windows are tighter!
+            fishPhaseTimer = isFishThrashing
+                ? Random.Range(1.25f, 2.05f) * (isLev ? 1.12f : 1.0f)
+                : Random.Range(1.10f, 1.75f) * (isLev ? 0.88f : 1.0f);
+        }
+
+        bool holdingReel = Input.GetMouseButton(0);
+        bool tappedReel = Input.GetMouseButtonDown(0);
+
+        Vector3 toBobberXZ = activeBobber.Position - transform.position;
+        toBobberXZ.y = 0f;
+        Vector3 awayDir = toBobberXZ.sqrMagnitude > 0.001f ? toBobberXZ.normalized : transform.forward;
+        Vector3 lateralAxis = Vector3.Cross(Vector3.up, awayDir).normalized;
+
+        float dartWave = Mathf.Sin((Time.time + fishDartSeed) * (isFishThrashing ? 10.5f : 4.5f));
+        Vector3 lateralPull = lateralAxis * (dartWave * fishResistanceStrength * (isFishThrashing ? 2.55f : 0.90f) * levMult);
+
+        if (holdingReel)
+        {
+            float baseRate = isFishThrashing
+                ? (thrashTensionRate * Mathf.Lerp(1.42f, 1.78f, (diff - 2.2f) / 1.2f))
+                : (calmTensionRate * 1.48f);
+            currentTension += baseRate * gearTensionMult * Time.deltaTime;
+
+            if (tappedReel)
+            {
+                currentTension += (isFishThrashing ? 11.5f : 3.4f) * gearTensionMult;
+                if (!isFishThrashing)
+                {
+                    // Rhythmic tapping during calm windows helps heave massive Mythics up!
+                    mythicHaulProgress += (0.042f / levMult) * gearReelMult;
+                }
+            }
+
+            if (currentTension >= maxTension)
+            {
+                DeadweightHUD.Instance?.ShowNotification(
+                    isLev
+                        ? "<b><color=#FFB830>THE LEVIATHAN SHREDDED YOUR LINE!</color></b> Upgrade your rod & ease off during its surges!"
+                        : "<b><color=#FFB830>THE MYTHIC FISH SNAPPED YOUR LINE!</color></b> Release [LMB] immediately when it surges!",
+                    3.4f);
+                ResetFishing();
+                return;
+            }
+
+            float haulSpeed = isFishThrashing
+                ? 0.024f
+                : ((0.145f / levMult) * gearReelMult);
+            mythicHaulProgress = Mathf.Clamp01(mythicHaulProgress + haulSpeed * Time.deltaTime);
+
+            float stopDist = isLev ? Mathf.Max(5.2f, catchDistance + 3.2f) : Mathf.Max(2.6f, catchDistance + 0.8f);
+            float moveSpeed = (isFishThrashing ? thrashReelSpeed * 0.36f : calmReelSpeed * 0.34f) * gearReelMult;
+            activeBobber.ReelToward(tip.position, transform.position, moveSpeed, stopDist, lateralPull, isFishThrashing);
+        }
+        else
+        {
+            currentTension = Mathf.Max(0f, currentTension - (tensionDecayRate * 0.82f) * Time.deltaTime);
+
+            float currentDist = Vector3.Distance(
+                GetHorizontalRefPoint(),
+                new Vector3(activeBobber.Position.x, 0f, activeBobber.Position.z));
+            float maxRunDist = Mathf.Max(initialHookDistance + 6.5f, 18f);
+
+            if (isFishThrashing)
+            {
+                // Violent underwater pullback drags away hard during Mythic surges!
+                float slipMult = (2f - Mathf.Clamp(gearReelMult, 0.9f, 1.45f));
+                mythicHaulProgress = Mathf.Max(0.01f, mythicHaulProgress - (0.095f * levMult * slipMult) * Time.deltaTime);
+                float dragSpeed = currentDist < maxRunDist ? (thrashDriftBackSpeed * 2.4f * levMult) : 0.25f;
+                activeBobber.DriftAway(awayDir, dragSpeed, lateralPull * 0.9f);
+            }
+            else
+            {
+                mythicHaulProgress = Mathf.Max(0.01f, mythicHaulProgress - (0.018f * levMult) * Time.deltaTime);
+                activeBobber.DriftAway(awayDir, 0.28f, lateralPull * 0.45f);
+            }
+        }
+
+        catchProgress01 = Mathf.Clamp01(mythicHaulProgress);
+        if (mythicHaulProgress >= 1f)
+        {
+            catchProgress01 = 1f;
+            BeginCatch();
+            return;
+        }
+
+        DeadweightHUD.Instance?.HidePrompt();
+        DeadweightHUD.Instance?.HideFishingProgress();
+        indicatorUI?.ShowReeling(catchProgress01, NormalizedTension, isFishThrashing, holdingReel, FishRarity.Mythic, isLev);
+    }
+
+    private void GetGearFishingBonus(out float reelPowerMult, out float tensionMult)
+    {
+        reelPowerMult = 1.0f;
+        tensionMult = 1.0f;
+        DeadweightInventory inv = DeadweightInventory.Instance;
+        if (inv != null)
+        {
+            if (inv.equippedRodTier == 1) { reelPowerMult += 0.18f; tensionMult *= 0.88f; }
+            else if (inv.equippedRodTier >= 2) { reelPowerMult += 0.38f; tensionMult *= 0.74f; }
+
+            if (inv.hasReinforcedTackle)
+            {
+                reelPowerMult += 0.16f;
+                tensionMult *= 0.86f;
+            }
+        }
+    }
+
+    private void PreRollHookedFish()
+    {
+        bool isDeepWater = GetComponentInParent<BoatController>() != null ||
+                           (BoatController.ActiveBoat != null && BoatController.ActiveBoat.IsPlayerAboard);
+        int day = insanityManager != null ? insanityManager.currentDay : 1;
+        float currentInsanity = insanityManager != null ? insanityManager.insanity : 0f;
+        bool allowHallucination = insanityManager != null
+            ? (insanityManager.IsHallucinating && insanityManager.IsQuestActive)
+            : (currentInsanity >= mediumHighInsanityThreshold);
+
+        if (insanityManager != null)
+        {
+            insanityManager.RollNextCatch(isDeepWater, allowHallucination, out hookedEntry, out hookedWeightKg);
+        }
+        else
+        {
+            DeepLureFishCatalog.FishSpeciesDef rolled = DeepLureFishCatalog.RollRandomFish(isDeepWater, day, out hookedWeightKg);
+            hookedEntry = InsanityManager.CreateEntryFromSpecies(rolled);
+        }
+
+        hookedIsHallucination = hookedEntry != null && hookedEntry.rarity == FishRarity.Anomaly;
+        hookedSpecies = hookedIsHallucination || hookedEntry == null
+            ? null
+            : DeepLureFishCatalog.FindSpecies(!string.IsNullOrEmpty(hookedEntry.speciesId) ? hookedEntry.speciesId : hookedEntry.displayName);
+        hookedRarity = hookedIsHallucination
+            ? FishRarity.Anomaly
+            : (hookedSpecies != null ? hookedSpecies.rarity : (hookedEntry != null ? hookedEntry.rarity : FishRarity.Common));
+        hookedDifficulty = hookedSpecies != null ? hookedSpecies.fightDifficulty : (hookedIsHallucination ? 1.15f : 1.0f);
+    }
+
+    /// <summary>
+    /// Heavy Day 5 Boss Struggle reel: violently drags the line during surges, rewards holding & tapping [LMB]
+    /// during calm windows (scaled by rod upgrades & Reinforced Tackle), and skips the fish preview to breach straight out of the water.
+    /// </summary>
+    private void HandleBossReelingState(Transform tip)
+    {
+        int tapsReq = activeZone != null ? Mathf.Max(6, activeZone.bossReelTapsRequired) : 12;
+        float decayFactor = activeZone != null ? Mathf.Clamp(activeZone.bossStruggleDecayRate, 0.35f, 1.5f) : 1.0f;
+
+        fishPhaseTimer -= Time.deltaTime;
+        if (fishPhaseTimer <= 0f)
+        {
+            isFishThrashing = !isFishThrashing;
+            fishPhaseTimer = isFishThrashing
+                ? Random.Range(1.15f, 1.80f)
+                : Random.Range(1.55f, 2.35f);
+        }
+
+        bool holdingReel = Input.GetMouseButton(0);
+        bool tappedReel = Input.GetMouseButtonDown(0);
+
+        Vector3 toBobberXZ = activeBobber.Position - transform.position;
+        toBobberXZ.y = 0f;
+        Vector3 awayDir = toBobberXZ.sqrMagnitude > 0.001f ? toBobberXZ.normalized : transform.forward;
+        Vector3 lateralAxis = Vector3.Cross(Vector3.up, awayDir).normalized;
+
+        float dartWave = Mathf.Sin((Time.time + fishDartSeed) * (isFishThrashing ? 9.5f : 4.2f));
+        Vector3 lateralPull = lateralAxis * (dartWave * fishResistanceStrength * (isFishThrashing ? 2.45f : 0.85f));
+
+        if (holdingReel)
+        {
+            float tensionRate = isFishThrashing ? (thrashTensionRate * 1.28f) : (calmTensionRate * 1.35f);
+            currentTension += tensionRate * Time.deltaTime;
+
+            if (tappedReel)
+            {
+                currentTension += isFishThrashing ? 9.0f : 3.2f;
+                if (!isFishThrashing)
+                {
+                    // Rapid tapping [LMB] during calm windows gives heavy heave bursts scaled by rod/tackle upgrades
+                    bossHaulProgress += 0.48f / tapsReq;
+                }
+            }
+
+            if (currentTension >= maxTension)
+            {
+                DeadweightHUD.Instance?.ShowNotification("THE LINE SNAPPED! Cast again and release [LMB] when she drags under!", 3.2f);
+                ResetFishing();
+                return;
+            }
+
+            float haulRate = isFishThrashing
+                ? 0.042f
+                : (0.165f * (12f / tapsReq));
+            bossHaulProgress = Mathf.Clamp01(bossHaulProgress + haulRate * Time.deltaTime);
+
+            // Keep bobber churning out in open water (stops ~5.8m away so the Boss breaches dramatically in front of you!)
+            float bossPullStopDist = Mathf.Max(5.8f, catchDistance + 3.8f);
+            float activeSpeed = isFishThrashing ? (thrashReelSpeed * 0.45f) : (calmReelSpeed * 0.38f);
+            activeBobber.ReelToward(
+                tip.position,
+                transform.position,
+                activeSpeed,
+                bossPullStopDist,
+                lateralPull,
+                isFishThrashing);
+        }
+        else
+        {
+            currentTension = Mathf.Max(0f, currentTension - (tensionDecayRate * 0.86f) * Time.deltaTime);
+
+            float currentDist = Vector3.Distance(
+                GetHorizontalRefPoint(),
+                new Vector3(activeBobber.Position.x, 0f, activeBobber.Position.z));
+            float maxRunDist = Mathf.Max(initialHookDistance + 5.5f, 16f);
+
+            if (isFishThrashing)
+            {
+                // Violent underwater pullback drags line back out if you're easing off during a surge
+                bossHaulProgress = Mathf.Max(0.02f, bossHaulProgress - (0.082f * decayFactor) * Time.deltaTime);
+                float dragSpeed = currentDist < maxRunDist ? (thrashDriftBackSpeed * 2.25f * decayFactor) : 0.25f;
+                activeBobber.DriftAway(awayDir, dragSpeed, lateralPull * 0.85f);
+            }
+            else
+            {
+                bossHaulProgress = Mathf.Max(0.02f, bossHaulProgress - (0.015f * decayFactor) * Time.deltaTime);
+                activeBobber.DriftAway(awayDir, 0.22f, lateralPull * 0.40f);
+            }
+        }
+
+        catchProgress01 = Mathf.Clamp01(bossHaulProgress);
+
+        if (bossHaulProgress >= 1f)
+        {
+            // BOSS BREACH! Skip normal fish preview completely and erupt straight from the black water!
+            Vector3 breachPos = activeBobber.Position;
+            HideFishingLine();
+            indicatorUI?.Hide();
+            DeadweightHUD.Instance?.HidePrompt();
+            DeadweightHUD.Instance?.HideFishingProgress();
+
+            if (insanityManager != null)
+            {
+                insanityManager.SpawnBossFromCatch(breachPos, transform);
+            }
+            ResetFishing();
+            return;
+        }
+
+        DeadweightHUD.Instance?.HidePrompt();
+        DeadweightHUD.Instance?.HideFishingProgress();
+        indicatorUI?.ShowBossReeling(catchProgress01, NormalizedTension, isFishThrashing, holdingReel);
     }
 
     private Vector3 GetHorizontalRefPoint()
@@ -1000,6 +1391,16 @@ public class FishingController : MonoBehaviour
         EnsureCatchHoldPoint();
         HideFishingLine();
         indicatorUI?.Hide();
+
+        // Never show a normal fish preview when the Boss is hooked — breach directly out of the water!
+        if (insanityManager != null && insanityManager.IsBossCatchReady)
+        {
+            Vector3 breachPos = activeBobber != null ? activeBobber.Position : transform.position + transform.forward * 8f;
+            insanityManager.SpawnBossFromCatch(breachPos, transform);
+            ResetFishing();
+            return;
+        }
+
         catchInProgress = true;
         catchCoroutine = StartCoroutine(CompleteCatchAfterPullUp());
     }
@@ -1009,20 +1410,45 @@ public class FishingController : MonoBehaviour
         yield return new WaitForSeconds(Mathf.Max(0f, catchPullUpDelay));
 
         Vector3 catchPosition = activeBobber != null ? activeBobber.Position : transform.position;
-        float currentInsanity = insanityManager != null ? insanityManager.insanity : 0f;
-        bool isHighInsanity = currentInsanity >= mediumHighInsanityThreshold;
-        InsanityManager.CatchEntry entry = PickCatchEntry(isHighInsanity);
-        if (entry == null)
+        if (hookedEntry == null)
         {
-            entry = new InsanityManager.CatchEntry
-            {
-                displayName = "Blackwater Cod",
-                minWeightKg = 1.2f,
-                maxWeightKg = 3.5f
-            };
+            PreRollHookedFish();
         }
 
-        float weight = Random.Range(entry.minWeightKg, entry.maxWeightKg);
+        InsanityManager.CatchEntry entry = hookedEntry;
+        DeepLureFishCatalog.FishSpeciesDef spec = hookedSpecies;
+        float weight = hookedWeightKg;
+        bool isHighInsanity = hookedIsHallucination;
+        FishRarity rarity = hookedRarity;
+
+        // ── ALL 4 MYTHIC FISH PLAY THE CINEMATIC CAMERA CUTSCENE! ──
+        // Because Glowfin, Crystal Carp, Mistcat, and normal Leviathan catches all open with
+        // the exact same letterbox camera cut & water breach, the player never suspects when
+        // a Mythic Leviathan twists mid-breach into the secret eat-you Easter egg!
+        if (!isHighInsanity && rarity == FishRarity.Mythic && spec != null)
+        {
+            catchCoroutine = null;
+            if (spec.IsLeviathan && Random.value < leviathanAmbushChance)
+            {
+                ResetFishing();
+                LeviathanAmbushCutscene.PlayAmbush(transform, catchPosition, weight);
+                yield break;
+            }
+
+            // Capture local values before ResetFishing clears hooked fields
+            InsanityManager.CatchEntry capturedEntry = entry;
+            float capturedWeight = weight;
+            Vector3 capturedPos = catchPosition;
+            ResetFishing();
+            LeviathanAmbushCutscene.PlayMythicCatchCutscene(
+                transform,
+                capturedPos,
+                spec,
+                capturedWeight,
+                onCompleted: () => RegisterCatch(capturedPos, capturedEntry, capturedWeight, false));
+            yield break;
+        }
+
         activeCatchPreview = insanityManager != null
             ? insanityManager.CreateCatchPreview(
                 entry,
@@ -1031,12 +1457,13 @@ public class FishingController : MonoBehaviour
                 weight,
                 transform,
                 catchHoldPoint,
-                caughtFishDisplayScale)
-            : CreateFallbackCatchPreview(entry, caughtFishDisplayScale);
+                1f)
+            : CreateFallbackCatchPreview(entry, weight);
 
         if (activeCatchPreview != null)
         {
-            yield return new WaitForSeconds(Mathf.Max(0f, caughtFishDisplayDuration));
+            float displaySec = rarity == FishRarity.Rare ? 2.0f : caughtFishDisplayDuration;
+            yield return new WaitForSeconds(Mathf.Max(0f, displaySec));
             Destroy(activeCatchPreview);
             activeCatchPreview = null;
         }
@@ -1045,37 +1472,36 @@ public class FishingController : MonoBehaviour
         RegisterCatch(catchPosition, entry, weight, isHighInsanity);
     }
 
-    private GameObject CreateFallbackCatchPreview(InsanityManager.CatchEntry entry, float displayScale)
+    private GameObject CreateFallbackCatchPreview(InsanityManager.CatchEntry entry, float weightKg)
     {
-        Transform parent = catchHoldPoint != null ? catchHoldPoint : transform;
-        GameObject preview = entry.previewPrefab != null
-            ? Instantiate(entry.previewPrefab, parent, false)
-            : new GameObject($"CatchPreview_{entry.displayName}");
-
-        if (catchHoldPoint != null)
+        DeepLureFishCatalog.FishSpeciesDef spec = entry != null
+            ? DeepLureFishCatalog.FindSpecies(!string.IsNullOrEmpty(entry.speciesId) ? entry.speciesId : entry.displayName)
+            : null;
+        GameObject preview = DeepLureFishCatalog.BuildFishVisual(spec, weightKg, entry != null && entry.rarity == FishRarity.Anomaly);
+        if (DeepLureFishCatalog.ComputeTargetLengthMeters(spec, weightKg) <= 1.05f)
         {
-            preview.transform.localPosition = Vector3.zero;
-            preview.transform.localRotation = Quaternion.identity;
+            Vector3 fwd = transform.forward;
+            fwd.y = 0f;
+            if (fwd.sqrMagnitude < 0.001f) fwd = Vector3.forward;
+            fwd.Normalize();
+            Vector3 right = Vector3.Cross(Vector3.up, fwd).normalized;
+
+            Vector3 holdPos = transform.position + fwd * 0.68f + Vector3.up * 1.18f;
+            if (catchHoldPoint != null)
+            {
+                holdPos = Vector3.Lerp(holdPos, catchHoldPoint.position + fwd * 0.24f + Vector3.up * 0.06f, 0.45f);
+            }
+
+            preview.transform.SetParent(transform, true);
+            preview.transform.SetPositionAndRotation(holdPos, Quaternion.LookRotation(right, Vector3.up));
         }
         else
         {
+            float dist = Mathf.Clamp(DeepLureFishCatalog.ComputeTargetLengthMeters(spec, weightKg) * 0.8f + 1.4f, 1.8f, 9.5f);
             preview.transform.SetPositionAndRotation(
-                transform.TransformPoint(new Vector3(0f, 1.05f, 0.35f)),
-                transform.rotation);
-            if (preview.transform.parent != parent) preview.transform.SetParent(parent, true);
+                transform.position + transform.forward * dist + Vector3.up * 1.6f,
+                Quaternion.LookRotation(transform.right, Vector3.up));
         }
-
-        Vector3 originalScale = entry.previewPrefab != null ? entry.previewPrefab.transform.localScale : Vector3.one;
-        preview.transform.localScale = originalScale * displayScale;
-        if (entry.previewPrefab == null)
-        {
-            GameObject shape = GameObject.CreatePrimitive(PrimitiveType.Capsule);
-            shape.transform.SetParent(preview.transform, false);
-            shape.transform.localScale = new Vector3(0.22f, 0.42f, 0.16f);
-            Collider shapeCollider = shape.GetComponent<Collider>();
-            if (shapeCollider != null) Destroy(shapeCollider);
-        }
-
         return preview;
     }
 
@@ -1093,20 +1519,24 @@ public class FishingController : MonoBehaviour
         }
         else
         {
+            FishRarity r = isHighInsanity ? FishRarity.Anomaly : entry.rarity;
+            int val = DeepLureFishCatalog.CalculateSellValueByName(entry.displayName, weight, isHighInsanity);
             FishItemData fishData = ScriptableObject.CreateInstance<FishItemData>();
             fishData.itemName = entry.displayName;
             fishData.itemType = ItemType.Fish;
             fishData.fishName = entry.displayName;
             fishData.flavorText = entry.flavorText;
             fishData.weightKg = weight;
+            fishData.rarity = r;
             fishData.isHallucination = isHighInsanity;
-            fishData.sellValue = Mathf.Max(5, Mathf.RoundToInt(weight * (isHighInsanity ? 18f : 12f)));
+            fishData.sellValue = val;
             fishData.caughtOnDay = 1;
 
             DeadweightInventory.Instance?.AddCatch(
-                entry.displayName, entry.flavorText, weight, isHighInsanity, fishData.caughtOnDay, fishData);
+                entry.displayName, entry.flavorText, weight, isHighInsanity, fishData.caughtOnDay, fishData, r, val);
             hotbarManager?.AddItem(fishData);
-            DeadweightHUD.Instance?.ShowNotification($"Caught: {entry.displayName} ({weight:F1} kg)!", 2.6f);
+            string richName = DeepLureFishCatalog.FormatFishRichLabel(entry.displayName, r);
+            DeadweightHUD.Instance?.ShowNotification($"Caught: {richName} ({weight:F1} kg) — <color=#8BE0A2>${val}</color>!", 3.2f);
         }
 
         ResetFishing();
@@ -1134,16 +1564,26 @@ public class FishingController : MonoBehaviour
         Vector3 end = activeBobber.Position;
         float tension = NormalizedTension;
 
+        bool heavyLine = isBossHooked || hookedRarity == FishRarity.Mythic;
         bool taut = currentState == FishingState.Reeling || currentState == FishingState.Hooked;
         float sag = taut
-            ? Mathf.Lerp(0.10f, 0.01f, tension)
+            ? Mathf.Lerp(heavyLine ? 0.04f : 0.10f, 0.005f, tension)
             : (activeBobber.IsInWater ? waterSlackSag : 0.08f);
+
+        float baseWidth = (heavyLine && taut) ? 0.021f : 0.014f;
+        fishingLine.startWidth = baseWidth;
+        fishingLine.endWidth = baseWidth * 0.85f;
 
         for (int i = 0; i < lineSegmentCount; i++)
         {
             float t = i / (float)(lineSegmentCount - 1);
             Vector3 point = Vector3.Lerp(start, end, t);
             point.y -= Mathf.Sin(t * Mathf.PI) * sag;
+            if (heavyLine && currentState == FishingState.Reeling && i > 0 && i < lineSegmentCount - 1)
+            {
+                float vib = Mathf.Sin(Time.time * 48f + i * 1.4f) * (isFishThrashing ? 0.042f : 0.016f);
+                point += Vector3.up * vib;
+            }
             fishingLine.SetPosition(i, point);
         }
 
@@ -1204,6 +1644,15 @@ public class FishingController : MonoBehaviour
         currentTension = 0f;
         catchProgress01 = 0f;
         isFishThrashing = false;
+        isBossHooked = false;
+        bossHaulProgress = 0f;
+        hookedEntry = null;
+        hookedSpecies = null;
+        hookedWeightKg = 0f;
+        hookedIsHallucination = false;
+        hookedRarity = FishRarity.Common;
+        hookedDifficulty = 1.0f;
+        mythicHaulProgress = 0f;
         nibbleVisualTimer = 0f;
         castFlightTimer = 0f;
         currentState = FishingState.Idle;

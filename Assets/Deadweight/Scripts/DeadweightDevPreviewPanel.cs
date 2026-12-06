@@ -40,7 +40,9 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
         CutsceneUnlockRifle,
         CutsceneUnlockSanityPills,
         CutsceneUnlockBoatSpotlight,
-        CutsceneUnlockGearUpgrade
+        CutsceneUnlockGearUpgrade,
+        CutsceneMythicCatchShowcase,
+        CutsceneLeviathanAmbush
     }
 
     [Header("Free Cam Settings")]
@@ -64,6 +66,7 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
     private Quaternion freeCamWorldRot = Quaternion.identity;
     private float camYaw;
     private float camPitch;
+    private int mythicPreviewCycleIndex;
     private PreviewScenario lastScenario = PreviewScenario.WakeUpInBed;
 
     private BasicBehaviour cachedPlayerBehaviour;
@@ -670,6 +673,27 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
                     "25% faster bites & +1 reel power per tap.",
                     ItemUnlockCutscene.ShowcasePropKind.FishingRod);
                 break;
+
+            case PreviewScenario.CutsceneMythicCatchShowcase:
+                {
+                    TeleportPlayerSafely(player, new Vector3(0f, 0.56f, 13.4f), Vector3.forward);
+                    SetFreeCamActive(false);
+                    SetPanelOpen(false);
+                    string[] mythicIds = { "Glowfin", "CrystalCarp", "Mistcat", "Leviathan" };
+                    string pickId = mythicIds[mythicPreviewCycleIndex % mythicIds.Length];
+                    mythicPreviewCycleIndex++;
+                    DeepLureFishCatalog.FishSpeciesDef spec = DeepLureFishCatalog.FindSpecies(pickId);
+                    float previewWeight = spec != null ? spec.MidWeightKg * 1.15f : 120f;
+                    LeviathanAmbushCutscene.PlayMythicCatchCutscene(player, new Vector3(0f, -0.15f, 21.5f), spec, previewWeight);
+                }
+                break;
+
+            case PreviewScenario.CutsceneLeviathanAmbush:
+                TeleportPlayerSafely(player, new Vector3(0f, 0.56f, 13.4f), Vector3.forward);
+                SetFreeCamActive(false);
+                SetPanelOpen(false);
+                LeviathanAmbushCutscene.PlayAmbush(player, new Vector3(0f, -0.15f, 23.0f), 840.0f);
+                break;
         }
     }
 
@@ -1102,6 +1126,8 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
             ("Cutscene: Day 3 Sanity Pills (Barnaby)", PreviewScenario.CutsceneUnlockSanityPills, new Color(0.18f, 0.44f, 0.34f, 1f)),
             ("Cutscene: Day 3 Boat Spotlight (Mara)", PreviewScenario.CutsceneUnlockBoatSpotlight, new Color(0.46f, 0.38f, 0.16f, 1f)),
             ("Cutscene: Gear Upgrade Showcase", PreviewScenario.CutsceneUnlockGearUpgrade, new Color(0.24f, 0.38f, 0.52f, 1f)),
+            ("Cutscene: Mythic Catch (Cycles 4 Mythics)", PreviewScenario.CutsceneMythicCatchShowcase, new Color(0.56f, 0.42f, 0.14f, 1f)),
+            ("Easter Egg: Leviathan Eats Player!", PreviewScenario.CutsceneLeviathanAmbush, new Color(0.62f, 0.22f, 0.12f, 1f)),
             ("Cutscene: Basement Descent & Keepsakes", PreviewScenario.CutsceneBasementDescent, new Color(0.56f, 0.34f, 0.16f, 1f)),
             ("Cutscene: Shed Door Unlocked ([E] to Open)", PreviewScenario.CutsceneBasementDoorUnlocked, new Color(0.48f, 0.30f, 0.18f, 1f)),
             ("Cutscene: Boss Truth Revelation Dialogue", PreviewScenario.CutsceneBossTruth, new Color(0.46f, 0.20f, 0.36f, 1f)),

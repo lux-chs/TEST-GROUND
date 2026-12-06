@@ -11,8 +11,9 @@ public class FishItemData : ItemData
     [Header("Catch Details")]
     public string fishName;
     public string flavorText;
-    public float  weightKg;
-    public bool   isHallucination;
-    public int    sellValue;
-    public int    caughtOnDay;
+    public float weightKg;
+    public FishRarity rarity = FishRarity.Common;
+    public bool isHallucination;
+    public int sellValue;
+    public int caughtOnDay;
 }

@@ -136,6 +136,12 @@ public class PlayerInventoryUI : MonoBehaviour
         for (int i = 0; i < items.Count; i++)
         {
             DeadweightInventory.CaughtItem item = items[i];
+            FishRarity rarity = item.isHallucination
+                ? FishRarity.Anomaly
+                : DeepLureFishCatalog.ResolveRarity(item.itemName, false, item.rarity);
+            DeepLureFishCatalog.FishSpeciesDef spec = item.isHallucination ? null : DeepLureFishCatalog.FindSpecies(item.itemName);
+            float lenMeters = DeepLureFishCatalog.ComputeTargetLengthMeters(spec, item.weightKg);
+
             GameObject row = new GameObject("InventoryItem");
             row.transform.SetParent(itemListContainer, false);
             LayoutElement layout = row.AddComponent<LayoutElement>();
@@ -143,9 +149,7 @@ public class PlayerInventoryUI : MonoBehaviour
             layout.minHeight = 48f;
 
             Image background = row.AddComponent<Image>();
-            background.color = item.isHallucination
-                ? new Color(0.28f, 0.10f, 0.12f, 0.9f)
-                : new Color(0.12f, 0.15f, 0.20f, 0.9f);
+            background.color = DeepLureFishCatalog.GetRarityRowBgColor(rarity, selected: false);
             background.raycastTarget = false;
 
             GameObject labelObject = new GameObject("ItemLabel");
@@ -157,8 +161,15 @@ public class PlayerInventoryUI : MonoBehaviour
             rect.offsetMax = new Vector2(-14f, -4f);
 
             TextMeshProUGUI label = labelObject.AddComponent<TextMeshProUGUI>();
-            label.text = $"{item.itemName}  |  {item.weightKg:0.0} kg  |  Day {item.caughtOnDay}";
-            label.fontSize = 17f;
+            string richName = DeepLureFishCatalog.FormatFishRichLabel(item.itemName, rarity);
+            string sizeStr = item.isHallucination ? $"{item.weightKg:0.0} kg" : $"{item.weightKg:0.0} kg ({lenMeters:0.00} m)";
+            label.text = $"{richName}  |  {sizeStr}  |  <color=#8BE0A2>${item.sellValue}</color>  |  Day {item.caughtOnDay}";
+            label.fontSize = 16.5f;
+            label.enableAutoSizing = true;
+            label.fontSizeMin = 12f;
+            label.fontSizeMax = 16.5f;
+            label.textWrappingMode = TextWrappingModes.NoWrap;
+            label.overflowMode = TextOverflowModes.Ellipsis;
             label.color = Color.white;
             label.alignment = TextAlignmentOptions.Left;
             label.raycastTarget = false;

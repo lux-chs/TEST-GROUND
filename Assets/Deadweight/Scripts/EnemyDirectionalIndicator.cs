@@ -71,12 +71,12 @@ public class EnemyDirectionalIndicator : MonoBehaviour
             }
         }
 
-        // 2. Shadow enemies (including Day 4 Invisible Shadow)
+        // 2. Shadow enemies (including Day 4 Invisible Shadow; Day 2 harmless apparitions use subtle ghostly tint)
         for (int i = 0; i < ShadowEnemy.ActiveEnemies.Count && used < MaxIndicators; i++)
         {
             ShadowEnemy enemy = ShadowEnemy.ActiveEnemies[i];
             if (enemy == null || enemy.IsDead) continue;
-            if (PositionArrow(arrowPool[used], cam, enemy.transform.position, isBoss: false, isInvisible: enemy.IsInvisibleVariant))
+            if (PositionArrow(arrowPool[used], cam, enemy.transform.position, isBoss: false, isInvisible: enemy.IsInvisibleVariant, isApparition: enemy.IsJumpscareApparition))
             {
                 used++;
             }
@@ -91,7 +91,7 @@ public class EnemyDirectionalIndicator : MonoBehaviour
         }
     }
 
-    private bool PositionArrow(Image arrow, Camera cam, Vector3 worldPos, bool isBoss, bool isInvisible)
+    private bool PositionArrow(Image arrow, Camera cam, Vector3 worldPos, bool isBoss, bool isInvisible, bool isApparition = false)
     {
         Vector3 toEnemy = worldPos - cam.transform.position;
         float dist = toEnemy.magnitude;
@@ -131,9 +131,11 @@ public class EnemyDirectionalIndicator : MonoBehaviour
 
         Color baseCol = isBoss
             ? new Color(1.0f, 0.36f, 0.14f, 0.94f)
-            : isInvisible
-                ? new Color(0.76f, 0.62f, 1.0f, 0.88f)
-                : new Color(0.92f, 0.18f, 0.18f, 0.90f);
+            : isApparition
+                ? new Color(0.60f, 0.78f, 0.94f, 0.62f)
+                : isInvisible
+                    ? new Color(0.76f, 0.62f, 1.0f, 0.88f)
+                    : new Color(0.92f, 0.18f, 0.18f, 0.90f);
         baseCol.a *= pulse * Mathf.Lerp(0.45f, 1.0f, closeness);
         arrow.color = baseCol;
 

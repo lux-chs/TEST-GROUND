@@ -174,7 +174,7 @@ public class HarborNPC : MonoBehaviour
             {
                 DeadweightHUD.Instance?.ShowNotification(
                     "Foreman Vance: \"Hold on — grab the gun Rusty Pete left for you by the pier before you step aboard! Things wake up at sunset now.\"",
-                    5.2f);
+                    day == 3 ? 8.5f : 6.2f);
                 return;
             }
 
@@ -186,7 +186,7 @@ public class HarborNPC : MonoBehaviour
                 4 => "Foreman Vance: \"You've got that hollow look in your eyes already. Folks are whispering about your basement—just keep your head straight. I need 12 fish before pitch-black.\"",
                 _ => "Foreman Vance: \"This is it. Final sunset. Catch 10 fish, face whatever's waiting for you out in the deep, and maybe you'll finally get some peace.\""
             };
-            DeadweightHUD.Instance?.ShowNotification(startLine, 5.5f);
+            DeadweightHUD.Instance?.ShowNotification(startLine, day == 3 ? 9.0f : 6.2f);
             mgr.BeginDailyQuestWithSunsetTransition();
             return;
         }
@@ -195,28 +195,31 @@ public class HarborNPC : MonoBehaviour
         {
             bool zeroSanityFallback = (loop != null && loop.JumpscaredToday) || mgr.SanityPercent <= 0.5f;
             int wage = mgr.TurnInDailyQuest();
+            string payBreakdown = mgr.LastShiftBonus > 0
+                ? $"<color=#8BE0A2>+${wage} Shift Pay</color> (${mgr.LastShiftBaseWage} base + ${mgr.LastShiftBonus} full-quota bonus)"
+                : $"<color=#8BE0A2>+${wage} Hazard Pay</color>";
             string turnInLine;
             if (zeroSanityFallback)
             {
                 turnInLine = day switch
                 {
-                    1 => $"Foreman Vance: \"You're already losing your nerve on Day 1? Pull yourself together, get some rest, and try again tomorrow.\" (+${wage} wage)",
-                    2 => $"Foreman Vance: \"Look at you, pale as a ghost. Whatever you think you saw out in that fog, leave it out there. Patch up and rest.\" (+${wage} wage)",
-                    3 => $"Foreman Vance: \"I heard you screaming from the pier! Buy some pills from Barnaby, clean your gun, and get some rest.\" (+${wage} wage)",
-                    _ => $"Foreman Vance: \"You came limping back with wild eyes! Take your medicine and get to bed—tomorrow is your final shift.\" (+${wage} wage)"
+                    1 => $"Foreman Vance: \"You're already losing your nerve on Day 1? Pull yourself together, get some rest, and try again tomorrow.\" ({payBreakdown})",
+                    2 => $"Foreman Vance: \"Look at you, pale as a ghost. Whatever you think you saw out in that fog, leave it out there. Patch up and rest.\" ({payBreakdown})",
+                    3 => $"Foreman Vance: \"I heard you screaming from the pier! Buy some pills from Barnaby, clean your gun, and get some rest.\" ({payBreakdown})",
+                    _ => $"Foreman Vance: \"You came limping back with wild eyes! Take your medicine and get to bed—tomorrow is your final shift.\" ({payBreakdown})"
                 };
             }
             else
             {
                 turnInLine = day switch
                 {
-                    1 => $"Foreman Vance: \"One, two, three... five. Clean catch. Here's your pay (+${wage}). The job is done—go home and get some rest.\"",
-                    2 => $"Foreman Vance: \"Eight fish. Wait... what are you staring at? They're just mackerel—stop looking at the bucket like you've seen a corpse. Job is done (+${wage}). Go rest.\"",
-                    3 => $"Foreman Vance: \"Ten fish, and you're still breathing. Heard gunshots off the water. Visit Barnaby for pills if your head's spinning. Job is done (+${wage})—you may now rest.\"",
-                    _ => $"Foreman Vance: \"Twelve on the dot. Your hands are shaking. Spend every coin you have on ammo and pills tomorrow morning. Job is done (+${wage})—go rest.\""
+                    1 => $"Foreman Vance: \"One, two, three... five. Clean catch. Here's your pay: {payBreakdown}. The job is done—go home and get some rest.\"",
+                    2 => $"Foreman Vance: \"Eight fish. Wait... what are you staring at? They're just mackerel—stop looking at the bucket like you've seen a corpse. {payBreakdown}. Go rest.\"",
+                    3 => $"Foreman Vance: \"Ten fish, and you're still breathing. Heard gunshots off the water. Visit Barnaby for pills if your head's spinning. {payBreakdown}—you may now rest.\"",
+                    _ => $"Foreman Vance: \"Twelve on the dot. Your hands are shaking. Spend every coin you have on ammo and pills tomorrow morning. {payBreakdown}—go rest.\""
                 };
             }
-            DeadweightHUD.Instance?.ShowNotification(turnInLine, 5.5f);
+            DeadweightHUD.Instance?.ShowNotification(turnInLine, day == 3 ? 9.0f : 6.2f);
             return;
         }
 
@@ -246,7 +249,7 @@ public class HarborNPC : MonoBehaviour
             4 => "Barnaby: \"People around the dock are uneasy—saying you've been locking yourself in your basement. Buy your pills and perks before sunset.\"",
             _ => "Barnaby: \"One more shift, right? Take every pill and perk you can afford. Don't look at what's hanging off your hook when the water turns black.\""
         };
-        DeadweightHUD.Instance?.ShowNotification(line, 4.2f);
+        DeadweightHUD.Instance?.ShowNotification(line, day == 3 ? 8.2f : 5.2f);
     }
 
     private static void ShowRustyPeteDialogue(int day)
@@ -259,7 +262,7 @@ public class HarborNPC : MonoBehaviour
             4 => "Rusty Pete: \"Heard your shots ringing across the bay last night! Bring me spare coin to tune that barrel—whatever's hunting you is coming in packs tonight.\"",
             _ => "Rusty Pete: \"A blood-red morning like this means something deep wants to be pulled up. Don't run from it. Finish your quota and settle it tonight.\""
         };
-        DeadweightHUD.Instance?.ShowNotification(line, 4.2f);
+        DeadweightHUD.Instance?.ShowNotification(line, day == 3 ? 8.2f : 5.2f);
     }
 
     private static void ShowSisterMaraDialogue(int day)
@@ -272,7 +275,7 @@ public class HarborNPC : MonoBehaviour
             4 => "Sister Mara: \"Can you hear it beneath the floorboards? People fear what they think you hide in your house... only you know what's really down there.\"",
             _ => "Sister Mara: \"Today the water will pull up the heaviest thing you've been carrying. Keep your light burning bright, keep your sanity above the waterline, and listen when she speaks.\""
         };
-        DeadweightHUD.Instance?.ShowNotification(line, 4.4f);
+        DeadweightHUD.Instance?.ShowNotification(line, day == 3 ? 8.5f : 5.4f);
     }
 
     private static void ShowBoyOnPierDialogue(int day, float sanity, bool jumpscaredToday)
@@ -308,7 +311,7 @@ public class HarborNPC : MonoBehaviour
                 ? "Boy on the Pier: \"Last day. Whatever's pulling on your line tonight... she's been waiting to talk to you.\""
                 : "Boy on the Pier: \"She's waiting at the bottom, mister. Reel her in. See what you couldn't protect.\"";
         }
-        DeadweightHUD.Instance?.ShowNotification(line, 4.4f);
+        DeadweightHUD.Instance?.ShowNotification(line, day == 3 ? 8.5f : 5.4f);
     }
 
     void OnTriggerEnter(Collider other)

@@ -31,6 +31,7 @@ public class BobberController : MonoBehaviour
     private bool inWater;
     private bool isBiting;
     private bool isReeling;
+    private bool isBossStruggle;
     private bool invalidHitReported;
     private float waterSurfaceY;
     private float launchTime;
@@ -145,6 +146,7 @@ public class BobberController : MonoBehaviour
         inWater = false;
         isBiting = false;
         isReeling = false;
+        isBossStruggle = false;
         invalidHitReported = false;
         launchTime = Time.time;
         bobTimer = 0f;
@@ -167,13 +169,37 @@ public class BobberController : MonoBehaviour
         TriggerRipple(0.85f, 0.65f, new Color(0.85f, 0.95f, 1f, 0.85f));
     }
 
-    public void SetBiting(bool biting)
+    public void SetBossStruggleMode(bool bossMode)
+    {
+        isBossStruggle = bossMode;
+        if (bossMode && inWater)
+        {
+            TriggerRipple(2.4f, 0.7f, new Color(0.95f, 0.16f, 0.16f, 0.95f));
+        }
+    }
+
+    public void SetBiting(bool biting, FishRarity rarity = FishRarity.Common)
     {
         isBiting = biting;
         SetBiteMarkerVisible(biting);
         if (biting)
         {
-            TriggerRipple(1.35f, 0.55f, new Color(1f, 0.78f, 0.25f, 0.95f));
+            if (isBossStruggle)
+            {
+                TriggerRipple(2.2f, 0.65f, new Color(0.96f, 0.18f, 0.16f, 0.98f));
+            }
+            else if (rarity == FishRarity.Mythic)
+            {
+                TriggerRipple(2.4f, 0.65f, new Color(1f, 0.74f, 0.18f, 0.98f));
+            }
+            else if (rarity == FishRarity.Rare)
+            {
+                TriggerRipple(1.75f, 0.58f, new Color(0.30f, 0.74f, 1f, 0.96f));
+            }
+            else
+            {
+                TriggerRipple(1.35f, 0.55f, new Color(1f, 0.78f, 0.25f, 0.95f));
+            }
         }
     }
 
@@ -218,10 +244,16 @@ public class BobberController : MonoBehaviour
 
         float newHorizDist = Vector3.Distance(nextXZ, targetXZ);
 
-        // Keep on water surface until final 1.35m lift-out arc
+        // Keep on water surface until final 1.35m lift-out arc (boss stays churning underwater!)
         float liftStartDist = Mathf.Max(catchHorizontalDist + 0.9f, 1.4f);
-        float liftT = 1f - Mathf.Clamp01((newHorizDist - catchHorizontalDist) / Mathf.Max(0.25f, liftStartDist - catchHorizontalDist));
-        float splashDip = isThrashing ? -0.14f + Mathf.Sin(Time.time * 28f) * 0.05f : -0.05f + Mathf.Sin(Time.time * 14f) * 0.02f;
+        float liftT = isBossStruggle
+            ? 0f
+            : 1f - Mathf.Clamp01((newHorizDist - catchHorizontalDist) / Mathf.Max(0.25f, liftStartDist - catchHorizontalDist));
+        float splashDip = isBossStruggle
+            ? (isThrashing ? -0.24f + Mathf.Sin(Time.time * 32f) * 0.07f : -0.14f + Mathf.Sin(Time.time * 18f) * 0.04f)
+            : (isThrashing ? -0.14f + Mathf.Sin(Time.time * 28f) * 0.05f : -0.05f + Mathf.Sin(Time.time * 14f) * 0.02f);
+        float liveWaveY = BlackwaterWaterPhysics.SampleWaveHeight(nextXZ);
+        waterSurfaceY = liveWaveY;
         float surfaceY = waterSurfaceY + floatHeightOffset + splashDip;
         float targetY = Mathf.Lerp(surfaceY, rodTipWorldPos.y - 0.15f, liftT * liftT);
 
@@ -232,17 +264,20 @@ public class BobberController : MonoBehaviour
         if (pullDir.sqrMagnitude > 0.001f)
         {
             Quaternion wakeRot = Quaternion.LookRotation(pullDir.normalized, Vector3.up) *
-                                 Quaternion.Euler(isThrashing ? 42f : 26f, 0f, Mathf.Sin(Time.time * 18f) * (isThrashing ? 25f : 10f));
+                                 Quaternion.Euler(isThrashing ? 48f : 28f, 0f, Mathf.Sin(Time.time * 20f) * (isThrashing ? 30f : 12f));
             transform.rotation = Quaternion.Slerp(transform.rotation, wakeRot, Time.deltaTime * 12f);
         }
 
         // Periodic wake ripples while skimming water
-        if (liftT < 0.45f && rippleTimer >= rippleDuration * 0.72f)
+        float rippleRatio = isBossStruggle ? 0.50f : 0.72f;
+        if (liftT < 0.45f && rippleTimer >= rippleDuration * rippleRatio)
         {
             TriggerRipple(
-                isThrashing ? 1.15f : 0.65f,
-                isThrashing ? 0.45f : 0.65f,
-                isThrashing ? new Color(1f, 0.65f, 0.35f, 0.85f) : new Color(0.82f, 0.95f, 1f, 0.75f));
+                isBossStruggle ? (isThrashing ? 2.4f : 1.65f) : (isThrashing ? 1.15f : 0.65f),
+                isBossStruggle ? 0.55f : (isThrashing ? 0.45f : 0.65f),
+                isBossStruggle
+                    ? (isThrashing ? new Color(0.98f, 0.18f, 0.16f, 0.95f) : new Color(0.88f, 0.36f, 0.34f, 0.88f))
+                    : (isThrashing ? new Color(1f, 0.65f, 0.35f, 0.85f) : new Color(0.82f, 0.95f, 1f, 0.75f)));
         }
 
         return newHorizDist <= catchHorizontalDist;
@@ -260,12 +295,16 @@ public class BobberController : MonoBehaviour
 
         Vector3 pos = transform.position;
         pos += (awayDirXZ * speed + new Vector3(lateralOffset.x, 0f, lateralOffset.z)) * Time.deltaTime;
-        pos.y = Mathf.Lerp(pos.y, waterSurfaceY + floatHeightOffset - 0.06f, Time.deltaTime * 10f);
+        waterSurfaceY = BlackwaterWaterPhysics.SampleWaveHeight(pos);
+        pos.y = Mathf.Lerp(pos.y, waterSurfaceY + floatHeightOffset - (isBossStruggle ? 0.22f : 0.06f), Time.deltaTime * 10f);
         transform.position = pos;
 
-        if (rippleTimer >= rippleDuration * 0.75f)
+        if (rippleTimer >= rippleDuration * (isBossStruggle ? 0.48f : 0.75f))
         {
-            TriggerRipple(0.9f, 0.55f, new Color(1f, 0.72f, 0.4f, 0.8f));
+            TriggerRipple(
+                isBossStruggle ? 2.35f : 0.9f,
+                isBossStruggle ? 0.55f : 0.55f,
+                isBossStruggle ? new Color(0.95f, 0.20f, 0.18f, 0.92f) : new Color(1f, 0.72f, 0.4f, 0.8f));
         }
     }
 

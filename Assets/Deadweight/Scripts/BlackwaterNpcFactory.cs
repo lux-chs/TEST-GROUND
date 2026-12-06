@@ -343,6 +343,43 @@ public static class BlackwaterNpcFactory
         }
     }
 
+    /// <summary>
+    /// Hides the legacy outdoor primitive stall/awning attached to Barnaby and Rusty Pete
+    /// when they are stationed inside their real enterable stores, and extends their interaction
+    /// trigger forward across the shop counter so the player can talk to them effortlessly indoors.
+    /// </summary>
+    public static void AdaptNpcForInteriorStore(HarborNPC npc)
+    {
+        if (npc == null) return;
+        if (npc.role != HarborNPC.NPCRole.Barnaby_Shopkeeper && npc.role != HarborNPC.NPCRole.RustyPete_Gunsmith) return;
+
+        string[] outdoorPropNames =
+        {
+            "ShopCounter", "AwningPost_L", "AwningPost_R", "AwningRoof",
+            "RustedTackleBox", "SanityPillJar",
+            "GunWorkbench", "AmmoCrate", "BenchRifleProp", "BenchAmmoProp"
+        };
+
+        foreach (string childName in outdoorPropNames)
+        {
+            Transform child = npc.transform.Find(childName);
+            if (child != null && child.gameObject.activeSelf)
+            {
+                child.gameObject.SetActive(false);
+            }
+        }
+
+        BoxCollider trigger = npc.GetComponent<BoxCollider>();
+        if (trigger != null && trigger.isTrigger)
+        {
+            trigger.center = new Vector3(0f, 1.15f, 1.35f);
+            trigger.size = new Vector3(4.4f, 2.5f, 4.8f);
+#if UNITY_EDITOR
+            if (!Application.isPlaying) EditorUtility.SetDirty(trigger);
+#endif
+        }
+    }
+
     private static void AttachExistingProp(Transform parent, string assetPath, string instanceName, Vector3 localPos, Quaternion localRot, Vector3 localScale)
     {
 #if UNITY_EDITOR

@@ -8,11 +8,13 @@ public class InsanityManager : MonoBehaviour
     [Serializable]
     public class CatchEntry
     {
+        public string speciesId;
         public string displayName;
         public string flavorText;
         public GameObject previewPrefab;
         public float minWeightKg = 1.0f;
         public float maxWeightKg = 4.0f;
+        public FishRarity rarity = FishRarity.Common;
     }
 
     public enum DailyPhase
@@ -125,10 +127,13 @@ public class InsanityManager : MonoBehaviour
     public float SanityPercent => Mathf.Clamp(maxInsanity - insanity, 0f, maxInsanity);
     public float NormalizedSanity => maxInsanity > 0f ? Mathf.Clamp01(SanityPercent / maxInsanity) : 1f;
     public bool IsPeakInsanity => peakReached || insanity >= maxInsanity;
+    public bool IsPeaceRestored => peaceRestored;
     public bool IsBossCatchReady => IsLastDay && (IsPeakInsanity || catchesToday >= targetCatchesToday) && !bossHooked && !bossDefeated;
     public bool IsBossActive => bossHooked && !bossDefeated;
     public bool IsBossDefeated => bossDefeated;
     public int TotalCatches => totalCatches;
+    public int LastShiftBaseWage { get; private set; }
+    public int LastShiftBonus { get; private set; }
 
     public event Action<float> OnInsanityChanged;
     public event Action OnPeakInsanityReached;
@@ -229,18 +234,53 @@ public class InsanityManager : MonoBehaviour
 
     public void RollNextCatch(out CatchEntry entry, out float weightKg)
     {
-        bool isHallucination = IsHallucinating;
-        entry = PickCatch(isHallucination);
-        if (entry != null && entry.maxWeightKg > 0.1f)
+        bool isDeepWater = BoatController.ActiveBoat != null && BoatController.ActiveBoat.IsPlayerAboard;
+        bool isHallucination = IsHallucinating && (currentDay >= 3 || UnityEngine.Random.value < 0.35f);
+        RollNextCatch(isDeepWater, isHallucination, out entry, out weightKg);
+    }
+
+    public void RollNextCatch(bool isDeepWater, bool allowHallucination, out CatchEntry entry, out float weightKg)
+    {
+        bool isHallucination = allowHallucination && currentPhase == DailyPhase.Sunset_QuestActive && IsHallucinating
+                               && (currentDay >= 3 ? UnityEngine.Random.value < 0.32f : UnityEngine.Random.value < 0.22f);
+        if (isHallucination && hallucinationCatches != null && hallucinationCatches.Count > 0)
         {
+            entry = hallucinationCatches[UnityEngine.Random.Range(0, hallucinationCatches.Count)];
+            entry.rarity = FishRarity.Anomaly;
             float minW = Mathf.Max(0.5f, entry.minWeightKg);
             float maxW = Mathf.Max(minW, entry.maxWeightKg);
-            weightKg = UnityEngine.Random.Range(minW, maxW);
+            weightKg = Mathf.Round(UnityEngine.Random.Range(minW, maxW) * 10f) * 0.1f;
+            return;
         }
-        else
+
+        DeepLureFishCatalog.FishSpeciesDef rolled = DeepLureFishCatalog.RollRandomFish(isDeepWater, currentDay, out weightKg);
+        entry = CreateEntryFromSpecies(rolled);
+    }
+
+    public static CatchEntry CreateEntryFromSpecies(DeepLureFishCatalog.FishSpeciesDef def)
+    {
+        if (def == null)
         {
-            weightKg = UnityEngine.Random.Range(1.0f, 12.0f);
+            return new CatchEntry
+            {
+                speciesId = "Bass",
+                displayName = "Bass",
+                flavorText = "A sturdy harbor bass.",
+                minWeightKg = 1.2f,
+                maxWeightKg = 5.5f,
+                rarity = FishRarity.Common
+            };
         }
+
+        return new CatchEntry
+        {
+            speciesId = def.id,
+            displayName = def.displayName,
+            flavorText = def.flavorText,
+            minWeightKg = def.minWeightKg,
+            maxWeightKg = def.maxWeightKg,
+            rarity = def.rarity
+        };
     }
 
     public void RegisterCatch(Vector3 catchWorldPosition)
@@ -258,7 +298,9 @@ public class InsanityManager : MonoBehaviour
     {
         int catchDay = currentDay;
         bool isQuestCatch = currentPhase == DailyPhase.Sunset_QuestActive;
-        bool wasHallucination = isQuestCatch && IsHallucinating && (currentDay >= 3 || UnityEngine.Random.value < 0.45f);
+        bool wasHallucination = preRolledEntry != null
+            ? preRolledEntry.rarity == FishRarity.Anomaly
+            : (isQuestCatch && IsHallucinating && (currentDay >= 3 ? UnityEngine.Random.value < 0.32f : UnityEngine.Random.value < 0.22f));
 
         totalCatches++;
         if (isQuestCatch)
@@ -280,7 +322,7 @@ public class InsanityManager : MonoBehaviour
                     quotaMetToday = true;
                     currentPhase = DailyPhase.Night_TurnInRequired;
                     targetTimeOfDay = 2f; // Dusk deepens to Night
-                    DeadweightHUD.Instance?.ShowNotification($"Day {currentDay} quota complete ({catchesToday}/{targetCatchesToday})! Return to Foreman Vance by the pier to turn in your job.", 4.5f);
+                    DeadweightHUD.Instance?.ShowNotification($"Day {currentDay} quota complete ({catchesToday}/{targetCatchesToday})! Return to Foreman Vance by the pier to collect your shift pay.", 4.5f);
                 }
                 else if (IsLastDay && !peakReached)
                 {
@@ -297,17 +339,47 @@ public class InsanityManager : MonoBehaviour
 
         if (picked != null)
         {
+            DeepLureFishCatalog.FishSpeciesDef spec = wasHallucination
+                ? null
+                : DeepLureFishCatalog.FindSpecies(!string.IsNullOrEmpty(picked.speciesId) ? picked.speciesId : picked.displayName);
+            FishRarity rarity = wasHallucination
+                ? FishRarity.Anomaly
+                : (spec != null ? spec.rarity : picked.rarity);
+            int sellVal = DeepLureFishCatalog.CalculateSellValue(spec, weightKg, wasHallucination);
+
             FishItemData fishData = ScriptableObject.CreateInstance<FishItemData>();
             fishData.itemName = picked.displayName;
+            fishData.fishName = picked.displayName;
             fishData.itemType = ItemType.Fish;
             fishData.flavorText = picked.flavorText;
             fishData.weightKg = weightKg;
+            fishData.rarity = rarity;
             fishData.isHallucination = wasHallucination;
-            fishData.sellValue = Mathf.Max(5, Mathf.RoundToInt(weightKg * (wasHallucination ? 18f : 12f)));
+            fishData.sellValue = sellVal;
             fishData.caughtOnDay = catchDay;
-            DeadweightInventory.Instance?.AddCatch(picked.displayName, picked.flavorText, weightKg, wasHallucination, catchDay, fishData);
-            string prefix = wasHallucination ? $"DAY {catchDay} — ANOMALY STORED IN FISH BOX: " : $"DAY {catchDay} — Stored in Fish Box: ";
-            DeadweightHUD.Instance?.ShowNotification($"{prefix}{picked.displayName} ({weightKg:0.0} kg)\n<i>{picked.flavorText}</i>", 4.0f);
+
+            DeadweightInventory.Instance?.AddCatch(
+                picked.displayName, picked.flavorText, weightKg, wasHallucination, catchDay, fishData, rarity, sellVal);
+
+            string richName = DeepLureFishCatalog.FormatFishRichLabel(picked.displayName, rarity);
+            float lenMeters = DeepLureFishCatalog.ComputeTargetLengthMeters(spec, weightKg);
+            string sizeStr = wasHallucination ? $"{weightKg:0.0} kg" : $"{weightKg:0.0} kg  •  {lenMeters:0.00} m";
+            if (wasHallucination)
+            {
+                DeadweightHUD.Instance?.ShowNotification(
+                    $"<color=#FF4444><b>DAY {catchDay} — BODY PART RECOVERED: {picked.displayName}  ({sizeStr})  —  ${sellVal}</b>\n<i>{picked.flavorText}</i></color>",
+                    4.8f);
+            }
+            else
+            {
+                string header = rarity == FishRarity.Mythic
+                    ? $"<b><color=#FFB830>* LEGENDARY CATCH — DAY {catchDay} *</color></b>\n"
+                    : $"DAY {catchDay} — Stored in Fish Cooler: ";
+                float notifDuration = rarity == FishRarity.Mythic ? 5.5f : (rarity == FishRarity.Rare ? 4.6f : 3.8f);
+                DeadweightHUD.Instance?.ShowNotification(
+                    $"{header}{richName}  ({sizeStr})  —  <color=#8BE0A2>${sellVal}</color>\n<i>{picked.flavorText}</i>",
+                    notifDuration);
+            }
 
             if (showPreview)
             {
@@ -318,8 +390,8 @@ public class InsanityManager : MonoBehaviour
                     weightKg,
                     characterTransform,
                     null,
-                    0.2f);
-                if (preview != null) Destroy(preview, 1.5f);
+                    1f);
+                if (preview != null) Destroy(preview, rarity == FishRarity.Mythic ? 3.0f : 1.8f);
             }
         }
 
@@ -361,7 +433,39 @@ public class InsanityManager : MonoBehaviour
         currentPhase = DailyPhase.Night_ReadyToSleep;
         targetTimeOfDay = 2f;
 
-        int dailyWage = 40 + currentDay * 15;
+        // Rebalanced Shift Payup: genuinely rewarding wage that beats raw common-fish selling!
+        // Day 1: $160 + $50 quota bonus = $210 | Day 2: $240 + $70 = $310
+        // Day 3: $330 + $90 = $420             | Day 4: $420 + $120 = $540
+        int baseWage = currentDay switch
+        {
+            1 => 160,
+            2 => 240,
+            3 => 330,
+            4 => 420,
+            _ => 520
+        };
+        bool finishedFullQuota = catchesToday >= Mathf.Max(1, targetCatchesToday);
+        int quotaBonus = finishedFullQuota
+            ? currentDay switch
+            {
+                1 => 50,
+                2 => 70,
+                3 => 90,
+                4 => 120,
+                _ => 150
+            }
+            : 0;
+
+        // If forced back early by 0% sanity without completing quota, grant 65% hazard pay
+        if (!finishedFullQuota)
+        {
+            baseWage = Mathf.RoundToInt(baseWage * 0.65f);
+        }
+
+        LastShiftBaseWage = baseWage;
+        LastShiftBonus = quotaBonus;
+        int dailyWage = baseWage + quotaBonus;
+
         if (DeadweightInventory.Instance != null)
         {
             DeadweightInventory.Instance.money += dailyWage;
@@ -589,6 +693,7 @@ public class InsanityManager : MonoBehaviour
         ApplyAtmosphereImmediate();
         if (enemySpawner != null) enemySpawner.ClearAllEnemies();
         BoatController.ActiveBoat?.ResetDailyObjectiveState();
+        (FishBoxChest.Instance ?? FindAnyObjectByType<FishBoxChest>())?.PlaceOnDefaultTable();
 
         // Save Day 3 Checkpoint automatically when reaching Day 3
         if (nextDay == 3)
@@ -608,7 +713,7 @@ public class InsanityManager : MonoBehaviour
 
         if (nextDay == 3)
         {
-            DeadweightHUD.Instance?.ShowNotification("Day 3 Checkpoint Saved! Speak to Rusty Pete for your rifle, Barnaby for Sanity Pills, and Sister Mara for the Boat Spotlight.", 5.2f);
+            DeadweightHUD.Instance?.ShowNotification("Day 3 Checkpoint Saved! Speak to Rusty Pete for your rifle, Barnaby for Sanity Pills, and Sister Mara for the Boat Spotlight.", 8.5f);
         }
         else
         {
@@ -1180,8 +1285,10 @@ public class InsanityManager : MonoBehaviour
             OnPeakInsanityReached?.Invoke();
             if (IsLastDay)
             {
-                DeadweightHUD.Instance?.SetObjective("0% SANITY: Something massive lurks under the dock. Cast your line!");
-                DeadweightHUD.Instance?.ShowNotification("Something heavy is thrashing beneath the dock...", 4.5f);
+                // Calm before the storm: clear all lingering shadows so the deep water falls eerily silent for the Boss
+                if (enemySpawner != null) enemySpawner.ClearAllEnemies();
+                DeadweightHUD.Instance?.SetObjective("THE DEEP BITE: The water falls dead silent... Cast your line into the black water!");
+                DeadweightHUD.Instance?.ShowNotification("The shadows vanish... Something massive is stirring beneath the water. Cast your line!", 4.5f);
             }
             else
             {
@@ -1225,6 +1332,7 @@ public class InsanityManager : MonoBehaviour
         SyncBlackwaterLoopDayAndSanity();
         ApplyTutorialStateForDay();
         ApplyAtmosphereImmediate();
+        (FishBoxChest.Instance ?? FindAnyObjectByType<FishBoxChest>())?.PlaceOnDefaultTable();
         UpdateUI();
     }
 
@@ -1254,26 +1362,52 @@ public class InsanityManager : MonoBehaviour
         if (bossHooked || bossDefeated) return null;
         bossHooked = true;
 
-        Vector3 spawnPos = bossSpawnPoint != null ? bossSpawnPoint.position : waterPosition;
-        if (playerTransform != null && bossSpawnPoint == null)
+        // Guarantee zero regular shadows remain during the Boss breach and fight
+        if (enemySpawner != null)
         {
-            // Place boss on shoreline/dock edge facing the player
-            Vector3 dir = (waterPosition - playerTransform.position);
-            dir.y = 0f;
-            if (dir.sqrMagnitude < 0.1f) dir = playerTransform.forward;
-            spawnPos = playerTransform.position + dir.normalized * 6f;
-            spawnPos.y = playerTransform.position.y;
+            enemySpawner.ClearAllEnemies();
         }
 
+        // Compute an open-water breach point directly in front of the player along the fishing line
+        Vector3 breachPos = waterPosition;
+        if (bossSpawnPoint != null && bossSpawnPoint.position.z >= BlackwaterWaterPhysics.ShorelineZ + 2.0f)
+        {
+            breachPos = bossSpawnPoint.position;
+        }
+        else if (playerTransform != null)
+        {
+            Vector3 dir = waterPosition - playerTransform.position;
+            dir.y = 0f;
+            if (dir.sqrMagnitude < 0.25f)
+            {
+                dir = playerTransform.forward;
+                dir.y = 0f;
+            }
+            if (dir.sqrMagnitude < 0.01f) dir = Vector3.forward;
+            dir.Normalize();
+
+            float breachDist = Mathf.Clamp(
+                Vector2.Distance(new Vector2(waterPosition.x, waterPosition.z), new Vector2(playerTransform.position.x, playerTransform.position.z)),
+                8.5f,
+                11.5f);
+            breachPos = playerTransform.position + dir * breachDist;
+        }
+
+        // Always keep the breach point squarely over open ocean water so she erupts from the waves
+        breachPos.x = Mathf.Clamp(breachPos.x, -92f, 92f);
+        breachPos.z = Mathf.Clamp(breachPos.z, BlackwaterWaterPhysics.ShorelineZ + 3.5f, 195f);
+        float waveY = BlackwaterWaterPhysics.SampleWaveHeight(breachPos);
+        breachPos.y = waveY;
+
+        Vector3 underwaterStart = new Vector3(breachPos.x, waveY - 3.65f, breachPos.z);
         GameObject bossObj = bossPrefab != null
-            ? Instantiate(bossPrefab, spawnPos, Quaternion.identity)
-            : CreatePlaceholderBoss(spawnPos);
+            ? Instantiate(bossPrefab, underwaterStart, Quaternion.identity)
+            : CreatePlaceholderBoss(underwaterStart);
 
         BossEnemy boss = bossObj.GetComponent<BossEnemy>();
         if (boss == null) boss = bossObj.AddComponent<BossEnemy>();
 
-        DeadweightHUD.Instance?.SetObjective("SURVIVE & FIGHT: Defeat the Manifestation (Swap to Rifle [3])");
-        DeadweightHUD.Instance?.ShowNotification("IT CAME OUT OF THE WATER!\nSwap to your Rifle [3] and fight!", 4.0f);
+        boss.StartWaterBreachIntro(breachPos, playerTransform);
         return boss;
     }
 
@@ -1317,9 +1451,16 @@ public class InsanityManager : MonoBehaviour
 
     private CatchEntry PickCatch(bool hallucination)
     {
-        List<CatchEntry> pool = (hallucination && hallucinationCatches.Count > 0) ? hallucinationCatches : normalCatches;
-        if (pool == null || pool.Count == 0) return null;
-        return pool[UnityEngine.Random.Range(0, pool.Count)];
+        if (hallucination && hallucinationCatches != null && hallucinationCatches.Count > 0)
+        {
+            CatchEntry h = hallucinationCatches[UnityEngine.Random.Range(0, hallucinationCatches.Count)];
+            h.rarity = FishRarity.Anomaly;
+            return h;
+        }
+
+        bool isDeepWater = BoatController.ActiveBoat != null && BoatController.ActiveBoat.IsPlayerAboard;
+        DeepLureFishCatalog.FishSpeciesDef rolled = DeepLureFishCatalog.RollRandomFish(isDeepWater, currentDay, out _);
+        return CreateEntryFromSpecies(rolled);
     }
 
     public GameObject CreateCatchPreview(
@@ -1333,72 +1474,78 @@ public class InsanityManager : MonoBehaviour
     {
         if (entry == null) return null;
 
-        Transform parent = catchHoldPoint != null ? catchHoldPoint : characterTransform;
-        Vector3 localPosition = catchHoldPoint != null
-            ? Vector3.zero
-            : new Vector3(0f, 1.05f, 0.35f);
+        DeepLureFishCatalog.FishSpeciesDef spec = isHallucination
+            ? null
+            : DeepLureFishCatalog.FindSpecies(!string.IsNullOrEmpty(entry.speciesId) ? entry.speciesId : entry.displayName);
+
+        float realLengthMeters = DeepLureFishCatalog.ComputeTargetLengthMeters(spec, weightKg);
         GameObject obj;
+
         if (entry.previewPrefab != null)
         {
-            if (parent != null)
-            {
-                obj = Instantiate(entry.previewPrefab, parent, false);
-                obj.transform.localPosition = localPosition;
-                obj.transform.localRotation = Quaternion.identity;
-            }
-            else
-            {
-                obj = Instantiate(entry.previewPrefab, worldPos, Quaternion.identity);
-            }
-
-            obj.transform.localScale = entry.previewPrefab.transform.localScale * displayScale;
+            obj = Instantiate(entry.previewPrefab);
+            obj.transform.localScale = entry.previewPrefab.transform.localScale * Mathf.Max(0.25f, realLengthMeters);
         }
         else
         {
-            obj = new GameObject($"CatchPreview_{entry.displayName}");
-            if (parent != null)
+            obj = DeepLureFishCatalog.BuildFishVisual(
+                spec,
+                weightKg,
+                isHallucination,
+                overrideTargetLengthMeters: realLengthMeters,
+                buildArticulatedLeviathanJaws: spec != null && spec.IsLeviathan);
+        }
+
+        obj.name = $"CatchPreview_{entry.displayName}";
+
+        // Small & medium fish (<= 1.05 m) are held cleanly at accurate 1:1 scale near the player's hand.
+        // Large Rare / Mythic fish and the GIGANTIC Leviathan float heroically out in front of the player
+        // over the water/pier at full weight-accurate 1:1 size so their scale is unmistakable!
+        bool showFloatingTrophy = !isHallucination && realLengthMeters > 1.05f;
+
+        if (showFloatingTrophy && characterTransform != null)
+        {
+            Vector3 fwd = characterTransform.forward;
+            fwd.y = 0f;
+            if (fwd.sqrMagnitude < 0.001f) fwd = Vector3.forward;
+            fwd.Normalize();
+
+            bool isLeviathan = spec != null && spec.IsLeviathan;
+            float forwardDist = isLeviathan
+                ? Mathf.Clamp(realLengthMeters * 0.92f + 2.0f, 6.2f, 10.5f)
+                : Mathf.Clamp(realLengthMeters * 0.72f + 1.15f, 1.8f, 4.2f);
+            float liftHeight = isLeviathan ? 2.6f : Mathf.Clamp(1.15f + realLengthMeters * 0.18f, 1.25f, 2.0f);
+
+            Vector3 trophyPos = characterTransform.position + fwd * forwardDist + Vector3.up * liftHeight;
+            // Turn broadside so the player sees the full impressive length and silhouette!
+            Quaternion broadsideRot = Quaternion.LookRotation(Vector3.Cross(Vector3.up, fwd).normalized, Vector3.up);
+            obj.transform.SetPositionAndRotation(trophyPos, broadsideRot);
+        }
+        else
+        {
+            if (characterTransform != null)
             {
-                obj.transform.SetParent(parent, false);
-                obj.transform.localPosition = localPosition;
-                obj.transform.localRotation = Quaternion.identity;
+                Vector3 fwd = characterTransform.forward;
+                fwd.y = 0f;
+                if (fwd.sqrMagnitude < 0.001f) fwd = Vector3.forward;
+                fwd.Normalize();
+                Vector3 right = Vector3.Cross(Vector3.up, fwd).normalized;
+
+                // Place cleanly in front of the fisherman's hands/chest and ALWAYS upright (world +Y = dorsal up)
+                // so the humanoid RightHand bone twist can never lay the fish flat or clip it into the shoulder.
+                Vector3 holdPos = characterTransform.position + fwd * 0.68f + Vector3.up * 1.18f;
+                if (catchHoldPoint != null)
+                {
+                    holdPos = Vector3.Lerp(holdPos, catchHoldPoint.position + fwd * 0.24f + Vector3.up * 0.06f, 0.45f);
+                }
+
+                Quaternion uprightBroadsideRot = Quaternion.LookRotation(right, Vector3.up);
+                obj.transform.SetParent(characterTransform, true);
+                obj.transform.SetPositionAndRotation(holdPos, uprightBroadsideRot);
             }
             else
             {
-                obj.transform.SetPositionAndRotation(worldPos, Quaternion.identity);
-            }
-            obj.transform.localScale = Vector3.one * displayScale;
-
-            float sizeScale = Mathf.Lerp(0.85f, 1.85f, Mathf.InverseLerp(0.8f, 14.0f, weightKg));
-
-            if (isHallucination)
-            {
-                GameObject core = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                core.transform.SetParent(obj.transform, false);
-                Destroy(core.GetComponent<Collider>());
-                core.transform.localScale = Vector3.one * 0.42f * sizeScale;
-                Renderer rend = core.GetComponent<Renderer>();
-                if (rend != null) rend.material.color = new Color(0.55f, 0.05f, 0.05f);
-            }
-            else
-            {
-                // Fish body
-                GameObject body = GameObject.CreatePrimitive(PrimitiveType.Capsule);
-                body.transform.SetParent(obj.transform, false);
-                Destroy(body.GetComponent<Collider>());
-                body.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
-                body.transform.localScale = new Vector3(0.22f, 0.42f, 0.16f) * sizeScale;
-                Renderer br = body.GetComponent<Renderer>();
-                if (br != null) br.material.color = new Color(0.42f, 0.65f, 0.78f);
-
-                // Tail fin
-                GameObject tail = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                tail.transform.SetParent(obj.transform, false);
-                Destroy(tail.GetComponent<Collider>());
-                tail.transform.localPosition = new Vector3(-0.46f * sizeScale, 0f, 0f);
-                tail.transform.localRotation = Quaternion.Euler(0f, 0f, 45f);
-                tail.transform.localScale = new Vector3(0.20f, 0.20f, 0.06f) * sizeScale;
-                Renderer tr = tail.GetComponent<Renderer>();
-                if (tr != null) tr.material.color = new Color(0.30f, 0.50f, 0.65f);
+                obj.transform.SetPositionAndRotation(worldPos + Vector3.up * 0.8f, Quaternion.identity);
             }
         }
 

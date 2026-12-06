@@ -80,7 +80,8 @@ public class BlackwaterLoopManager : MonoBehaviour
             FindAnyObjectByType<HotbarManager>()?.LockRifleInHotbar();
         }
 
-        DeadweightHUD.Instance?.SetPillsVisible(pillsUnlockedFlag);
+        // Always display the Sanity Pills indicator (icon, count, and [H] keybind) directly on the HUD
+        DeadweightHUD.Instance?.SetPillsVisible(true);
         DeadweightHUD.Instance?.UpdateSanityPills(sanityPills);
         DeadweightHUD.Instance?.UpdateHpPills(hpPills);
         DeadweightHUD.Instance?.RefreshControlsQuickStrip();
@@ -107,7 +108,7 @@ public class BlackwaterLoopManager : MonoBehaviour
             {
                 DeadweightHUD.Instance?.ShowNotification(
                     "Hunting Rifle unlocked in Slot [3]! Hold [RMB] to Aim Down Sights (ADS), then [LMB] to fire.",
-                    4.2f);
+                    7.2f);
                 onComplete?.Invoke();
             });
         }
@@ -141,7 +142,7 @@ public class BlackwaterLoopManager : MonoBehaviour
             {
                 DeadweightHUD.Instance?.ShowNotification(
                     "Sanity Pills [H] & HP Pills [J] unlocked! Barnaby gave you 1 of each to start.",
-                    4.0f);
+                    7.2f);
                 onComplete?.Invoke();
             });
         }
@@ -177,7 +178,7 @@ public class BlackwaterLoopManager : MonoBehaviour
                 {
                     DeadweightHUD.Instance?.ShowNotification(
                         "Boat Spotlight Lv.1 unlocked! Talk to Sister Mara again to reinforce it further.",
-                        4.0f);
+                        7.2f);
                     onComplete?.Invoke();
                 });
         }
@@ -200,7 +201,8 @@ public class BlackwaterLoopManager : MonoBehaviour
         if (gunUnlockedFlag) hotbar?.UnlockRifleInHotbar(autoEquip: false);
         else hotbar?.LockRifleInHotbar();
 
-        DeadweightHUD.Instance?.SetPillsVisible(pillsUnlockedFlag);
+        // Always display the Sanity Pills indicator (icon, count, and [H] keybind) directly on the HUD
+        DeadweightHUD.Instance?.SetPillsVisible(true);
         DeadweightHUD.Instance?.UpdateSanityPills(sanityPills);
         DeadweightHUD.Instance?.UpdateHpPills(hpPills);
         DeadweightHUD.Instance?.RefreshControlsQuickStrip();
@@ -211,16 +213,18 @@ public class BlackwaterLoopManager : MonoBehaviour
     {
         if (BlackwaterInputGuard.IsUiBlockingGameplay) return;
 
-        // Pop a Sanity Pill with [H] (+10% Sanity) — only once unlocked on Day 3
-        if (pillsUnlockedFlag && Input.GetKeyDown(KeyCode.H))
+        // Pop a Sanity Pill with [H] (+10% Sanity)
+        if (Input.GetKeyDown(KeyCode.H))
         {
-            UseSanityPill();
+            if (pillsUnlockedFlag) UseSanityPill();
+            else DeadweightHUD.Instance?.ShowActionError("Sanity Pills are not unlocked yet — visit Barnaby on Day 3!", 3.0f);
         }
 
-        // Pop an HP Pill with [J] (+30 HP) — only once unlocked on Day 3
-        if (pillsUnlockedFlag && Input.GetKeyDown(KeyCode.J))
+        // Pop an HP Pill with [J] (+30 HP)
+        if (Input.GetKeyDown(KeyCode.J))
         {
-            UseHpPill();
+            if (pillsUnlockedFlag) UseHpPill();
+            else DeadweightHUD.Instance?.ShowActionError("HP Pills are not unlocked yet — visit Barnaby on Day 3!", 3.0f);
         }
 
         // Return to Harbor from active Sunset shift with [V]
@@ -231,16 +235,25 @@ public class BlackwaterLoopManager : MonoBehaviour
             BeginPhase2Voyage(fromJumpscare: false);
         }
 
-        // Sleep shortcut [N] only works after turning in to Foreman Vance, and always plays the bed sleep animation
+        // Sleep shortcut [N] checks for monsters nearby & Foreman Vance turn-in before sleeping
         if (Input.GetKeyDown(KeyCode.N))
         {
-            if (mgr != null && mgr.IsReadyToSleep)
+            bool monstersNearby = ShadowEnemy.ActiveEnemies.Count > 0 || BossEnemy.ActiveBosses.Count > 0;
+            if (monstersNearby)
+            {
+                DeadweightHUD.Instance?.ShowActionError("You may not rest now, there are monsters nearby", 3.6f);
+            }
+            else if (mgr != null && mgr.IsReadyToSleep)
             {
                 mgr.SleepToNextDay();
             }
             else if (mgr != null && mgr.CanTurnInQuest)
             {
-                DeadweightHUD.Instance?.ShowNotification("Talk to Foreman Vance by the pier to turn in your job before sleeping.", 3.0f);
+                DeadweightHUD.Instance?.ShowActionError("Report to Foreman Vance before resting", 3.6f);
+            }
+            else if (mgr != null && mgr.CurrentPhase == InsanityManager.DailyPhase.Morning_FreeRoam)
+            {
+                DeadweightHUD.Instance?.ShowActionError("It's still morning — talk to Foreman Vance to start your shift first.", 3.2f);
             }
         }
     }
@@ -428,10 +441,23 @@ public class BlackwaterLoopManager : MonoBehaviour
             return;
         }
 
+        // Day 1-2 (before gun is obtained on Day 3): harmless jumpscare pop-out with ZERO HP decrease!
+        if (day <= 2 || !gunUnlockedFlag)
+        {
+            DeadweightHUD.Instance?.TriggerJumpscareFlash(0.88f);
+            DeadweightHUD.Instance?.ShowNotification(
+                "0% SANITY! A SHADOW SURGED OUT OF THE BLACK WATER!\nNo wound... just terror. Return to Blackwater Harbor!",
+                4.0f);
+            EnemySpawner spawner = FindAnyObjectByType<EnemySpawner>();
+            spawner?.SpawnJumpscareApparition(3.2f);
+            BeginPhase2Voyage(fromJumpscare: true);
+            return;
+        }
+
         DeadweightHUD.Instance?.TriggerDamageFlash();
         DeadweightHUD.Instance?.ShowNotification("0% SANITY! SOMETHING LUNGED AT THE BOAT!\nForced into the Voyage Back with low visibility!", 4.0f);
         PlayerHealth hp = FindAnyObjectByType<PlayerHealth>();
-        if (hp != null) hp.TakeDamage(20f);
+        if (hp != null) hp.TakeDamage(16f);
         BeginPhase2Voyage(fromJumpscare: true);
     }
 
@@ -446,40 +472,82 @@ public class BlackwaterLoopManager : MonoBehaviour
     private IEnumerator VoyageBackRoutine(bool fromJumpscare)
     {
         int day = InsanityManager.Instance != null ? InsanityManager.Instance.currentDay : currentDay;
-        if (day == 1)
+        EnemySpawner spawner = FindAnyObjectByType<EnemySpawner>();
+
+        if (day <= 1)
         {
             DeadweightHUD.Instance?.SetObjective("Night Voyage: Calm waters — Returning to Blackwater Harbor...");
             yield return new WaitForSeconds(3.0f);
         }
-        else if (day == 2)
+        else if (day == 2 || !gunUnlockedFlag)
         {
+            // Day 2: Tense return with harmless jumpscare apparitions only (ZERO health decrease)
             DeadweightHUD.Instance?.SetObjective("Night Voyage: Shadows circle your boat in the dark water...");
-            yield return new WaitForSeconds(4.5f);
+            if (spawner != null && spawner.enableDay2JumpscareApparitions)
+            {
+                spawner.SpawnJumpscareApparition(4.0f);
+            }
+            yield return new WaitForSeconds(2.4f);
+            if (spawner != null && spawner.enableDay2JumpscareApparitions && (fromJumpscare || sanity < 65f))
+            {
+                spawner.SpawnJumpscareApparition(3.2f);
+            }
+            yield return new WaitForSeconds(2.6f);
+            if (spawner != null) spawner.ClearAllEnemies();
         }
         else
         {
-            int monsterCount = sanity < 35f ? 3 : (sanity < 65f ? 2 : 1);
-            if (fromJumpscare) monsterCount++;
-            DeadweightHUD.Instance?.SetObjective($"Night Ambush: Survive the Voyage Back! ({monsterCount} shadows lurking)");
-
-            EnemySpawner spawner = FindAnyObjectByType<EnemySpawner>();
-            if (spawner != null)
+            bool bossActive = InsanityManager.Instance != null && InsanityManager.Instance.IsBossActive;
+            if (bossActive)
             {
-                for (int i = 0; i < monsterCount; i++)
+                DeadweightHUD.Instance?.SetObjective("SURVIVE & FIGHT: Defeat the Manifestation on the water!");
+                yield return new WaitForSeconds(2.0f);
+            }
+            else
+            {
+                DeadweightMenuLobby.DifficultyTier diff = DeadweightMenuLobby.ActiveDifficulty;
+                int monsterCount;
+                if (diff == DeadweightMenuLobby.DifficultyTier.Story)
                 {
-                    spawner.SpawnEnemy();
+                    monsterCount = (fromJumpscare && day >= 4) ? 2 : 1;
                 }
-            }
+                else if (day == 3)
+                {
+                    monsterCount = (sanity < 50f || fromJumpscare) ? 2 : 1;
+                    if (diff == DeadweightMenuLobby.DifficultyTier.Nightmare) monsterCount = Mathf.Min(3, monsterCount + 1);
+                }
+                else
+                {
+                    // Day 4+: GDD "Escalated Ambush. Low Sanity spawns 2 to 3+ monsters"
+                    monsterCount = (sanity < 45f || fromJumpscare) ? 3 : 2;
+                    if (diff == DeadweightMenuLobby.DifficultyTier.Nightmare) monsterCount = Mathf.Min(4, monsterCount + 1);
+                }
 
-            float timer = voyageDuration;
-            while (timer > 0f)
-            {
-                timer -= Time.deltaTime;
-                DeadweightHUD.Instance?.SetObjective($"Night Ambush: Survive the Voyage Back! ({Mathf.CeilToInt(timer)}s)");
-                yield return null;
-            }
+                DeadweightHUD.Instance?.SetObjective($"Night Ambush: Survive the Voyage Back! ({monsterCount} shadows lurking)");
 
-            if (spawner != null) spawner.ClearAllEnemies();
+                // Stagger water spawns so shadows emerge steadily instead of dumping all at once on frame 1
+                int spawned = 0;
+                float nextWaveSpawnTimer = 0f;
+                float staggerDelay = Mathf.Clamp(voyageDuration / Mathf.Max(2, monsterCount + 1), 3.0f, 5.2f);
+                float timer = voyageDuration;
+
+                while (timer > 0f)
+                {
+                    if (spawner != null && spawned < monsterCount && nextWaveSpawnTimer <= 0f && timer > 4.0f)
+                    {
+                        spawner.SpawnEnemy();
+                        spawned++;
+                        nextWaveSpawnTimer = staggerDelay;
+                    }
+
+                    timer -= Time.deltaTime;
+                    nextWaveSpawnTimer -= Time.deltaTime;
+                    DeadweightHUD.Instance?.SetObjective($"Night Ambush: Survive the Voyage Back! ({Mathf.CeilToInt(timer)}s)");
+                    yield return null;
+                }
+
+                if (spawner != null) spawner.ClearAllEnemies();
+            }
         }
 
         EnterPhase3Harbor(fromJumpscare);

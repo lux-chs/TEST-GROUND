@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 #if UNITY_EDITOR
 using UnityEditor;
@@ -16,7 +17,7 @@ using UnityEditor;
 public static class LowPolyEnvironmentBuilder
 {
     public const string EnvironmentRootName = "LowPoly_Environment";
-    public const string VersionMarkerName = "LowPolyEnv_V5";
+    public const string VersionMarkerName = "LowPolyEnv_V7_OptimizedNoSeam";
     public const string WaterRootName = "LowPoly_WaterRoot";
     public const string TerrainRootName = "LowPoly_TerrainRoot";
 
@@ -188,9 +189,9 @@ public static class LowPolyEnvironmentBuilder
             float rawW = Mathf.Max(0.1f, rawBounds.size.x);
             float rawD = Mathf.Max(0.1f, rawBounds.size.z);
 
-            // Tile across the expanded sea in ~74m x 56m tiles so low-poly water facets stay crisp
-            const int cols = 7;
-            const int rows = 6;
+            // Tile across the expanded sea in a clean 4x3 grid (12 tiles instead of 42 -> 70% fewer water draw calls)
+            const int cols = 4;
+            const int rows = 3;
             float tileW = (maxX - minX) / cols;
             float tileD = (maxZ - minZ) / rows;
 
@@ -213,18 +214,17 @@ public static class LowPolyEnvironmentBuilder
                     tile.name = $"WaterTile_{r}_{c}";
                     StripColliders(tile);
 
-                    // Alternate 90-degree rotations for natural low-poly facet variation
+                    // Alternate 180-degree rotations for natural low-poly facet variation
                     float yaw = ((r + c) % 2 == 0) ? 0f : 180f;
                     tile.transform.localPosition = new Vector3(cx, 0f, cz);
                     tile.transform.localRotation = Quaternion.Euler(0f, yaw, 0f);
                     tile.transform.localScale = new Vector3(scaleX, scaleY, scaleZ);
 
-                    if (moodyWaterMat != null)
+                    foreach (Renderer rend in tile.GetComponentsInChildren<Renderer>(true))
                     {
-                        foreach (Renderer rend in tile.GetComponentsInChildren<Renderer>(true))
-                        {
-                            if (rend != null) rend.sharedMaterial = moodyWaterMat;
-                        }
+                        if (rend == null) continue;
+                        if (moodyWaterMat != null) rend.sharedMaterial = moodyWaterMat;
+                        rend.shadowCastingMode = ShadowCastingMode.Off;
                     }
 
                     if (waterLayer >= 0) SetLayerRecursive(tile, waterLayer);
@@ -290,60 +290,13 @@ public static class LowPolyEnvironmentBuilder
     private static void BuildShoreTerrainTiles(Transform parent, float shorelineZ)
     {
         GameObject fieldPrefab = LoadEnvPrefab("Field", "Terrains/Field.prefab");
-        if (fieldPrefab == null) return;
 
         GameObject shoreGroup = new GameObject("Shore_LowPolyFields");
         shoreGroup.transform.SetParent(parent, false);
 
-        // Seamless ground underlay using the Starter Kit's own Ground material so there are NEVER
-        // black void strips between irregular low-poly Field tile edges or along the waterline.
+        // Single clean, razor-flat seamless textured ground plane (eliminates the 30 overlapping
+        // FieldTile meshes that caused floating terrain seams, height gaps, and high vertex overhead).
         CreateSeamlessGroundUnderlay(shoreGroup.transform, fieldPrefab, shorelineZ);
-
-        Bounds rawBounds = MeasurePrefabBounds(fieldPrefab);
-        float rawW = Mathf.Max(0.1f, rawBounds.size.x);
-        float rawH = Mathf.Max(0.1f, rawBounds.size.y);
-        float rawD = Mathf.Max(0.1f, rawBounds.size.z);
-
-        // Tile 6 wide x 5 deep across x in [-220, 220], z in [-255, shorelineZ + 1.0]
-        const float minX = -220f;
-        const float maxX = 220f;
-        const float minZ = -255f;
-        float maxZ = shorelineZ + 1.0f;
-
-        const int cols = 6;
-        const int rows = 5;
-        float tileW = (maxX - minX) / cols;
-        float tileD = (maxZ - minZ) / rows;
-
-        // Generous 1.48x overlap compensates for decorative edge geometry on Field.prefab
-        float scaleX = (tileW * 1.48f) / rawW;
-        float scaleZ = (tileD * 1.48f) / rawD;
-        float scaleY = Mathf.Clamp(0.10f / rawH, 0.01f, 0.5f);
-
-        for (int r = 0; r < rows; r++)
-        {
-            for (int c = 0; c < cols; c++)
-            {
-                float cx = minX + (c + 0.5f) * tileW;
-                float cz = minZ + (r + 0.5f) * tileD;
-
-                GameObject tile = InstantiateEnvPrefab(fieldPrefab, shoreGroup.transform);
-                tile.name = $"FieldTile_{r}_{c}";
-                StripColliders(tile);
-
-                tile.transform.position = new Vector3(cx, 0f, cz);
-                tile.transform.rotation = Quaternion.Euler(0f, ((r + c) % 2 == 0) ? 0f : 180f, 0f);
-                tile.transform.localScale = new Vector3(scaleX, scaleY, scaleZ);
-
-                // Align top of the low-poly field right at y = -0.03f and clamp front edge strictly behind shorelineZ
-                if (TryComputeRendererBounds(tile, out Bounds b))
-                {
-                    float zPullBack = b.max.z > (shorelineZ - 0.14f) ? (b.max.z - (shorelineZ - 0.14f)) : 0f;
-                    Vector3 shift = new Vector3(cx - b.center.x, -0.03f - b.max.y, cz - b.center.z - zPullBack);
-                    tile.transform.position += shift;
-                }
-            }
-        }
     }
 
     private static void CreateSeamlessGroundUnderlay(Transform parent, GameObject fieldPrefab, float shorelineZ)
@@ -353,16 +306,17 @@ public static class LowPolyEnvironmentBuilder
         underlay.transform.SetParent(parent, false);
         StripColliders(underlay);
 
-        // Cover x in [-260, +260], z in [-290, shorelineZ - 0.14] cleanly behind the seawall (never overhanging water)
+        // Cover x in [-260, +260], z in [-290, shorelineZ - 0.14] cleanly behind the seawall (flush at y = -0.02)
         float maxZ = shorelineZ - 0.14f;
         float minZ = -290f;
         float depth = maxZ - minZ;
-        underlay.transform.position = new Vector3(0f, -0.06f, (minZ + maxZ) * 0.5f);
+        underlay.transform.position = new Vector3(0f, -0.02f, (minZ + maxZ) * 0.5f);
         underlay.transform.localScale = new Vector3(52f, 1f, depth / 10f);
 
         Renderer ur = underlay.GetComponent<Renderer>();
         if (ur != null)
         {
+            ur.shadowCastingMode = ShadowCastingMode.Off;
             Material groundMat = FindStarterKitGroundMaterial(fieldPrefab);
             if (groundMat != null)
             {
@@ -404,35 +358,23 @@ public static class LowPolyEnvironmentBuilder
         GameObject mtn1 = LoadEnvPrefab("Mountain_1", "Terrains/Mountain 1.prefab");
         GameObject mtn2 = LoadEnvPrefab("Mountain_2", "Terrains/Mountain 2.prefab");
         GameObject mtn3 = LoadEnvPrefab("Mountain_3", "Terrains/Mountain 3.prefab");
-        GameObject forest = LoadEnvPrefab("Forest", "Terrains/Forest.prefab");
 
-        // Keep all hills & mountains far behind both Cabin_House and the distant PSX Graveyard!
-        float cabinBackZ = ActiveCabinBounds.min.z;
-        float graveBackZ = PSXGraveyardBuilder.GetGraveyardWorldBounds(0f).min.z;
-        float furthestBackZ = Mathf.Min(cabinBackZ, graveBackZ); // around -100
+        // Keep mountains far behind both the inland Church/Graveyard woods and northern forest border,
+        // and sink bases to y = -4.5 so sky NEVER peeks underneath the horizon terrain.
+        // (Removed oversized Forest.prefab ridges that previously clipped through the Church woods.)
+        float mountainBackZ = -242f;
 
-        float forestBackZ = furthestBackZ - 48f;      // ~-148, well behind both cabin & graveyard
-        float mountainBackZ = furthestBackZ - 120f;   // ~-220, majestic distant mountain range!
-        float westForestX = -135f;
-        float eastForestX = 148f;
+        PlaceScaledTerrainPiece(mtn1, backdropGroup.transform, "SouthMountain_West", new Vector3(-165f, -4.5f, mountainBackZ + 12f), 15f, targetWidth: 150f, targetHeight: 58f, addCollider: false);
+        PlaceScaledTerrainPiece(mtn2, backdropGroup.transform, "SouthMountain_Center", new Vector3(-8f, -4.5f, mountainBackZ - 12f), -20f, targetWidth: 170f, targetHeight: 68f, addCollider: false);
+        PlaceScaledTerrainPiece(mtn3, backdropGroup.transform, "SouthMountain_East", new Vector3(160f, -4.5f, mountainBackZ + 10f), 40f, targetWidth: 155f, targetHeight: 60f, addCollider: false);
 
-        // Coastal Forest hills flanking far west/east & behind the inland woods
-        if (forest != null)
+        // Distant coastal headland well outside the open bay
+        PlaceScaledTerrainPiece(mtn2, backdropGroup.transform, "WestCoast_Headland", new Vector3(-232f, -4.0f, 44f), 85f, targetWidth: 68f, targetHeight: 24f, addCollider: false);
+
+        foreach (Renderer r in backdropGroup.GetComponentsInChildren<Renderer>(true))
         {
-            PlaceScaledTerrainPiece(forest, backdropGroup.transform, "WestForestHill", new Vector3(westForestX, -0.4f, -38f), 25f, targetWidth: 72f, targetHeight: 8.5f, addCollider: false);
-            PlaceScaledTerrainPiece(forest, backdropGroup.transform, "EastForestHill", new Vector3(eastForestX, -0.4f, -42f), -35f, targetWidth: 72f, targetHeight: 8.5f, addCollider: false);
-            PlaceScaledTerrainPiece(forest, backdropGroup.transform, "SouthForestRidge_W", new Vector3(-82f, -0.4f, forestBackZ), 12f, targetWidth: 80f, targetHeight: 9.5f, addCollider: false);
-            PlaceScaledTerrainPiece(forest, backdropGroup.transform, "SouthForestRidge_C", new Vector3(0f, -0.4f, forestBackZ - 8f), -5f, targetWidth: 85f, targetHeight: 10.0f, addCollider: false);
-            PlaceScaledTerrainPiece(forest, backdropGroup.transform, "SouthForestRidge_E", new Vector3(88f, -0.4f, forestBackZ), -18f, targetWidth: 80f, targetHeight: 9.5f, addCollider: false);
+            if (r != null) r.shadowCastingMode = ShadowCastingMode.Off;
         }
-
-        // Dramatic low-poly mountain range far behind the inland woods (south horizon)
-        PlaceScaledTerrainPiece(mtn1, backdropGroup.transform, "SouthMountain_West", new Vector3(-158f, -1.5f, mountainBackZ + 12f), 15f, targetWidth: 138f, targetHeight: 54f, addCollider: false);
-        PlaceScaledTerrainPiece(mtn2, backdropGroup.transform, "SouthMountain_Center", new Vector3(-8f, -1.5f, mountainBackZ - 12f), -20f, targetWidth: 158f, targetHeight: 64f, addCollider: false);
-        PlaceScaledTerrainPiece(mtn3, backdropGroup.transform, "SouthMountain_East", new Vector3(148f, -1.5f, mountainBackZ + 10f), 40f, targetWidth: 142f, targetHeight: 56f, addCollider: false);
-
-        // Keep the open sea wide and unobstructed — just one modest distant headland far off the west coast
-        PlaceScaledTerrainPiece(mtn2, backdropGroup.transform, "WestCoast_Headland", new Vector3(-232f, -2.0f, 44f), 85f, targetWidth: 68f, targetHeight: 22f, addCollider: false);
     }
 
     private static void BuildShorelineRocks(Transform parent, float shorelineZ)
@@ -456,11 +398,11 @@ public static class LowPolyEnvironmentBuilder
 
         var rng = new System.Random(42424);
 
-        // Line both sides of the expanded shoreline with natural low-poly rocks
-        for (float x = -196f; x <= 196f; x += 6.0f)
+        // Line both sides of the expanded shoreline with natural low-poly rocks (spaced cleanly for FPS)
+        for (float x = -192f; x <= 192f; x += 9.5f)
         {
-            // Keep open gap for the wooden dock (x=0), boat mooring (x=4.2), and Sister Mara (x=9.5, z=8.2)
-            if (x > -4.8f && x < 12.8f) continue;
+            // Keep open gap for the wooden dock (x=0), boat mooring (x=4.2), and pier approach
+            if (x > -6.0f && x < 12.8f) continue;
 
             GameObject prefab = rocks[rng.Next(rocks.Length)];
             float jitterX = (float)(rng.NextDouble() * 2.4 - 1.2);
@@ -475,7 +417,12 @@ public static class LowPolyEnvironmentBuilder
                 new Vector3(x + jitterX, -0.18f, shorelineZ + jitterZ),
                 yaw,
                 desiredHeight,
-                addBoxCollider: true);
+                addBoxCollider: Mathf.Abs(x) < 120f);
+        }
+
+        foreach (Renderer r in rockGroup.GetComponentsInChildren<Renderer>(true))
+        {
+            if (r != null) r.shadowCastingMode = ShadowCastingMode.Off;
         }
     }
 
@@ -511,34 +458,36 @@ public static class LowPolyEnvironmentBuilder
 
         var rng = new System.Random(77731);
 
-        // Place ~125 low-poly pines & trees across the expanded inland forest
+        // Place ~36 outer-perimeter pines (BlackwaterTownBuilder places the dense Church & map woods cleanly)
         if (trees.Length > 0)
         {
             int placed = 0;
-            for (int attempt = 0; attempt < 420 && placed < 125; attempt++)
+            for (int attempt = 0; attempt < 220 && placed < 36; attempt++)
             {
-                float x = (float)(rng.NextDouble() * 360.0 - 180.0);
-                float z = (float)(rng.NextDouble() * 170.0 - 165.0); // z in [-165, +5]
+                float x = (float)(rng.NextDouble() * 340.0 - 170.0);
+                float z = (float)(rng.NextDouble() * 165.0 - 170.0); // z in [-170, -5]
 
+                // Restrict random starter-kit pines to the far outer wilds outside the town core
+                if (x > -118f && x < 138f && z > -132f) continue;
                 if (IsInsideClearZone(x, z, treeMargin: true)) continue;
 
                 GameObject prefab = trees[rng.Next(trees.Length)];
                 float yaw = (float)(rng.NextDouble() * 360.0);
-                float targetH = (float)(5.5 + rng.NextDouble() * 4.5);
+                float targetH = (float)(6.5 + rng.NextDouble() * 4.5);
 
                 PlacePropGrounded(prefab, foliageGroup.transform, $"Tree_{placed}", new Vector3(x, -0.05f, z), yaw, targetH, addBoxCollider: false);
                 placed++;
             }
         }
 
-        // Place ~75 bushes across the expanded forest, cabin edges, and shoreline
+        // Place ~18 sparse outer bushes (no shadow casting for high FPS)
         if (bushes.Length > 0)
         {
             int placed = 0;
-            for (int attempt = 0; attempt < 280 && placed < 75; attempt++)
+            for (int attempt = 0; attempt < 110 && placed < 18; attempt++)
             {
-                float x = (float)(rng.NextDouble() * 320.0 - 160.0);
-                float z = (float)(rng.NextDouble() * 150.0 - 144.0); // z in [-144, +6]
+                float x = (float)(rng.NextDouble() * 260.0 - 130.0);
+                float z = (float)(rng.NextDouble() * 130.0 - 138.0);
 
                 if (IsInsideClearZone(x, z, treeMargin: false)) continue;
 
@@ -551,30 +500,9 @@ public static class LowPolyEnvironmentBuilder
             }
         }
 
-        // Place ~95 grass tufts across the expanded shore & woods (no colliders)
-        if (grasses.Length > 0)
+        foreach (Renderer r in foliageGroup.GetComponentsInChildren<Renderer>(true))
         {
-            int placed = 0;
-            for (int attempt = 0; attempt < 320 && placed < 95; attempt++)
-            {
-                float x = (float)(rng.NextDouble() * 260.0 - 130.0);
-                float z = (float)(rng.NextDouble() * 136.0 - 130.0); // z in [-130, +6]
-
-                // Allow grass near the plaza, just keep it strictly outside Cabin_House, Graveyard & dock
-                if (x > ActiveCabinBounds.min.x - 1.5f && x < ActiveCabinBounds.max.x + 1.5f &&
-                    z > ActiveCabinBounds.min.z - 1.5f && z < ActiveCabinBounds.max.z + 1.5f) continue;
-                Bounds graveGrassBounds = PSXGraveyardBuilder.GetGraveyardWorldBounds(1.5f);
-                if (x > graveGrassBounds.min.x && x < graveGrassBounds.max.x &&
-                    z > graveGrassBounds.min.z && z < graveGrassBounds.max.z) continue;
-                if (Mathf.Abs(x) < 3.5f && z > 3f) continue;
-
-                GameObject prefab = grasses[rng.Next(grasses.Length)];
-                float yaw = (float)(rng.NextDouble() * 360.0);
-                float targetH = (float)(0.35 + rng.NextDouble() * 0.35);
-
-                PlacePropGrounded(prefab, foliageGroup.transform, $"Grass_{placed}", new Vector3(x, -0.03f, z), yaw, targetH, addBoxCollider: false);
-                placed++;
-            }
+            if (r != null) r.shadowCastingMode = ShadowCastingMode.Off;
         }
     }
 
@@ -633,9 +561,12 @@ public static class LowPolyEnvironmentBuilder
             return true;
         }
 
-        // Harbor Plaza, Player spawn (0,0,0), Barnaby (5.5,3.5), Rusty Pete (-5.8,3.8), Sister Mara (9.5,8.2)
+        // Harbor Plaza, Player spawn (0,0,0), and Dock entrance
         float plazaPad = treeMargin ? 3.5f : 1.5f;
         if (x > -10f - plazaPad && x < 14f + plazaPad && z > -6f - plazaPad && z < 12f) return true;
+
+        // Respect Blackwater Town building footprints, Church clearing, and Open Shoreline (Clear)
+        if (BlackwaterTownBuilder.IsInsideTownClearZone(x, z, treeMargin)) return true;
 
         return false;
     }

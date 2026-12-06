@@ -1293,7 +1293,9 @@ public static class BasementAnnexBuilder
         for (int s = 0; s < subCount; s++) carved.SetTriangles(outSubTris[s], s);
         carved.RecalculateBounds();
         string parentTag = mf.transform.parent != null ? mf.transform.parent.name + "_" : string.Empty;
-        mf.sharedMesh = PersistMeshIfEditor(carved, "Carved_" + parentTag + mf.gameObject.name);
+        string assetName = "Carved_" + parentTag + mf.gameObject.name;
+        carved.name = assetName;
+        mf.sharedMesh = PersistMeshIfEditor(carved, assetName);
     }
 
     private static ClipVert MakeClipVert(Transform tf, Vector3 localPos, Vector3 localNormal, Vector2 uv)
