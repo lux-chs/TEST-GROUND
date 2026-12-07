@@ -43,6 +43,9 @@ public class InsanityManager : MonoBehaviour
     public float hallucinationThreshold = 50f;
     [Tooltip("HP regenerated each time the player sleeps for the night.")]
     public float sleepHpRestore = 20f;
+    [Tooltip("Sanity % restored when sleeping to the next day (and minimum wake-up Sanity so you never start Day 4/5 soft-locked at 0%).")]
+    public float sleepSanityRestore = 35f;
+    public float minWakeUpSanity = 35f;
 
     [Header("Boss Encounter Settings")]
     public GameObject bossPrefab;
@@ -138,7 +141,7 @@ public class InsanityManager : MonoBehaviour
     public float NormalizedSanity => maxInsanity > 0f ? Mathf.Clamp01(SanityPercent / maxInsanity) : 1f;
     public bool IsPeakInsanity => peakReached || insanity >= maxInsanity;
     public bool IsPeaceRestored => peaceRestored;
-    public bool IsBossCatchReady => IsLastDay && catchesToday >= targetCatchesToday && !bossHooked && !bossDefeated && !IsPeakInsanity;
+    public bool IsBossCatchReady => IsLastDay && currentPhase == DailyPhase.Sunset_QuestActive && catchesToday >= targetCatchesToday && !bossHooked && !bossDefeated && SanityPercent > 0f;
     public bool IsBossActive => bossHooked && !bossDefeated;
     public bool IsBossDefeated => bossDefeated;
     /// <summary>Exact Sanity % snapshotted at the moment the Day 5 Boss was defeated (before Ending 1 clears fog/insanity).</summary>
@@ -159,6 +162,7 @@ public class InsanityManager : MonoBehaviour
             return;
         }
         Instance = this;
+        totalDays = 5;
     }
 
     void Start()
@@ -341,7 +345,7 @@ public class InsanityManager : MonoBehaviour
                     targetTimeOfDay = 2f; // Dusk deepens to Night
                     DeadweightHUD.Instance?.ShowNotification($"Day {currentDay} quota complete ({catchesToday}/{targetCatchesToday})! Return to Foreman Vance by the pier to collect your shift pay.", 4.5f);
                 }
-                else if (IsLastDay && !bossHooked && !bossDefeated && !IsPeakInsanity)
+                else if (IsLastDay && !bossHooked && !bossDefeated && SanityPercent > 0f)
                 {
                     // Day 5 quota complete: calm before the storm — keep the player's REAL Sanity intact
                     // (do NOT force-drain to 0%, because 0% Sanity on Day 5 triggers Ending 3 and >=50% vs <50% decides Ending 1 vs Ending 2!)
@@ -500,6 +504,7 @@ public class InsanityManager : MonoBehaviour
 
         if (BlackwaterLoopManager.Instance != null)
         {
+            BlackwaterLoopManager.Instance.StopActiveVoyage();
             BlackwaterLoopManager.Instance.currentPhase = BlackwaterLoopManager.DayPhase.Phase3_Harbor;
         }
 
@@ -622,6 +627,13 @@ public class InsanityManager : MonoBehaviour
         catchesToday = 0;
         currentDay++;
         currentPhase = DailyPhase.Morning_FreeRoam;
+
+        // Clear zero-sanity peak lock and restore resting Sanity overnight so the player NEVER wakes up
+        // on Day 4 or Day 5 soft-locked at 0% Sanity or stuck with stale "Night Ambush" state!
+        peakReached = false;
+        float targetSanity = Mathf.Clamp(Mathf.Max(SanityPercent + sleepSanityRestore, minWakeUpSanity), 0f, maxInsanity);
+        insanity = Mathf.Clamp(maxInsanity - targetSanity, 0f, maxInsanity);
+
         RollTargetCatchesForCurrentDay();
         BlackwaterLoopManager.Instance?.ResetDailyFlags();
         SyncBlackwaterLoopDayAndSanity();
@@ -1302,13 +1314,14 @@ public class InsanityManager : MonoBehaviour
         OnInsanityChanged?.Invoke(insanity);
         UpdateUI();
 
-        if (!peakReached && insanity >= maxInsanity)
+        if (insanity >= maxInsanity)
         {
-            peakReached = true;
-            OnPeakInsanityReached?.Invoke();
-            if (IsLastDay && !bossDefeated)
+            if (IsLastDay && !bossDefeated && !peaceRestored)
             {
                 // Ending 3 Condition: Letting Sanity hit 0% on Day 5 immediately triggers "Consumed by the Deep"
+                peakReached = true;
+                OnPeakInsanityReached?.Invoke();
+                BlackwaterLoopManager.Instance?.StopActiveVoyage();
                 if (enemySpawner != null) enemySpawner.ClearAllEnemies();
                 if (BlackwaterLoopManager.Instance != null)
                 {
@@ -1319,8 +1332,10 @@ public class InsanityManager : MonoBehaviour
                     GameFlowManager.Instance?.TriggerConsumedByTheDeepEnding("ENDING 3: CONSUMED BY THE DEEP", null);
                 }
             }
-            else if (!IsLastDay)
+            else if (!peakReached && !IsLastDay)
             {
+                peakReached = true;
+                OnPeakInsanityReached?.Invoke();
                 BlackwaterLoopManager.Instance?.HandleZeroSanityFromManager();
             }
         }
@@ -1792,7 +1807,7 @@ public class InsanityManager : MonoBehaviour
         {
             DeadweightHUD.Instance?.SetObjective("THE DEEP BITE: The water falls dead silent... Cast your line into the black water!");
         }
-        else if (!peakReached)
+        else
         {
             string sanityTag = HasSanityLoss ? $" — {Mathf.RoundToInt(SanityPercent)}% Sanity" : "";
             switch (currentPhase)

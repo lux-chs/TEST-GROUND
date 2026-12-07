@@ -66,6 +66,10 @@ public class FishingController : MonoBehaviour
     [SerializeField] private float fishResistanceStrength = 2.0f;
     [SerializeField] private float catchPullUpDelay = 0.25f;
     [SerializeField] private float caughtFishDisplayDuration = 1.15f;
+    [Tooltip("Seconds a hooked fish can be left unattended (not reeling during calm windows) before it breaks free.")]
+    [SerializeField] private float unattendedEscapeDuration = 4.5f;
+    [Tooltip("Extra drift-away speed while the player leaves the line slack during a calm window.")]
+    [SerializeField] private float slackDriftAwaySpeed = 1.25f;
 
     [Header("Dynamic Fishing Line")]
     [SerializeField] private int lineSegmentCount = 20;
@@ -116,6 +120,8 @@ public class FishingController : MonoBehaviour
     private FishRarity hookedRarity = FishRarity.Common;
     private float hookedDifficulty = 1.0f;
     private float mythicHaulProgress;
+    private float unattendedEscapeTimer;
+    private bool showedEscapeWarning;
 
     private bool showingIdlePrompt;
     private bool catchInProgress;
@@ -523,6 +529,8 @@ public class FishingController : MonoBehaviour
         {
             // HOOK SET! Begin the fish fight (or heavy Boss / Mythic struggle) along the water surface
             currentState = FishingState.Reeling;
+            unattendedEscapeTimer = 0f;
+            showedEscapeWarning = false;
             currentTension = isBossHooked ? 22f : (hookedRarity == FishRarity.Mythic ? 24f : (hookedRarity == FishRarity.Rare ? 16f : 12f));
             bossHaulProgress = isBossHooked ? 0.06f : 0f;
             mythicHaulProgress = hookedRarity == FishRarity.Mythic ? 0.06f : 0f;
@@ -611,6 +619,9 @@ public class FishingController : MonoBehaviour
 
         if (holdingReel)
         {
+            unattendedEscapeTimer = Mathf.Max(0f, unattendedEscapeTimer - Time.deltaTime * 2.5f);
+            if (unattendedEscapeTimer <= 0.5f) showedEscapeWarning = false;
+
             float baseTensionRate = isFishThrashing ? thrashTensionRate : calmTensionRate;
             float rarityTensionMult = isRare ? Mathf.Lerp(1.18f, 1.38f, (diff - 1.4f) / 0.6f) : 1.0f;
             currentTension += baseTensionRate * rarityTensionMult * gearTensionMult * Time.deltaTime;
@@ -647,15 +658,40 @@ public class FishingController : MonoBehaviour
         {
             currentTension = Mathf.Max(0f, currentTension - tensionDecayRate * Time.deltaTime);
 
-            // While thrashing and player eases off, heavier/rarer fish pull harder back out along the water
+            // Track slack/unattended time: counts up fast during calm windows, slowly during thrash ease-off
+            float escapeRate = isFishThrashing ? 0.25f : 1.0f;
+            unattendedEscapeTimer += Time.deltaTime * escapeRate;
+
+            float escapeLimit = isRare ? Mathf.Max(3.2f, unattendedEscapeDuration - 0.5f) : unattendedEscapeDuration;
+            if (!showedEscapeWarning && unattendedEscapeTimer >= escapeLimit * 0.55f)
+            {
+                showedEscapeWarning = true;
+                DeadweightHUD.Instance?.ShowNotification("Hold [LMB] to reel! The fish is slipping off the hook!", 2.0f);
+            }
+
+            // While unattended or thrashing, the fish swims away so catch progress visibly decays
             float currentDist = Vector3.Distance(
                 GetHorizontalRefPoint(),
                 new Vector3(activeBobber.Position.x, 0f, activeBobber.Position.z));
             float maxRunDist = initialHookDistance + (isRare ? 4.2f : 3.0f);
-            float driftSpeed = isFishThrashing && currentDist < maxRunDist
+            float driftSpeed = isFishThrashing
                 ? thrashDriftBackSpeed * (isRare ? 1.45f : 1.0f)
-                : 0.15f;
+                : slackDriftAwaySpeed * (isRare ? 1.25f : 1.0f);
             activeBobber.DriftAway(awayDir, driftSpeed, lateralPull * 0.65f);
+
+            float newDist = Vector3.Distance(
+                GetHorizontalRefPoint(),
+                new Vector3(activeBobber.Position.x, 0f, activeBobber.Position.z));
+            if (unattendedEscapeTimer >= escapeLimit || (unattendedEscapeTimer >= 1.8f && newDist >= maxRunDist))
+            {
+                DeadweightHUD.Instance?.ShowNotification(
+                    isRare
+                        ? "<color=#4AB8FF>The line went slack — the Rare fish escaped!</color>"
+                        : "The line went slack — the fish escaped!",
+                    2.8f);
+                ResetFishing();
+                return;
+            }
         }
 
         float distNow = Vector3.Distance(
@@ -704,6 +740,9 @@ public class FishingController : MonoBehaviour
 
         if (holdingReel)
         {
+            unattendedEscapeTimer = Mathf.Max(0f, unattendedEscapeTimer - Time.deltaTime * 2.5f);
+            if (unattendedEscapeTimer <= 0.5f) showedEscapeWarning = false;
+
             float baseRate = isFishThrashing
                 ? (thrashTensionRate * Mathf.Lerp(1.42f, 1.78f, (diff - 2.2f) / 1.2f))
                 : (calmTensionRate * 1.48f);
@@ -741,23 +780,42 @@ public class FishingController : MonoBehaviour
         {
             currentTension = Mathf.Max(0f, currentTension - (tensionDecayRate * 0.82f) * Time.deltaTime);
 
+            float escapeRate = isFishThrashing ? 0.25f : 1.0f;
+            unattendedEscapeTimer += Time.deltaTime * escapeRate;
+            float escapeLimit = Mathf.Max(3.2f, unattendedEscapeDuration - 0.5f);
+            if (!showedEscapeWarning && unattendedEscapeTimer >= escapeLimit * 0.55f)
+            {
+                showedEscapeWarning = true;
+                DeadweightHUD.Instance?.ShowNotification("<color=#FFB830>Reel it in! The Mythic catch is breaking free!</color>", 2.0f);
+            }
+
             float currentDist = Vector3.Distance(
                 GetHorizontalRefPoint(),
                 new Vector3(activeBobber.Position.x, 0f, activeBobber.Position.z));
             float maxRunDist = Mathf.Max(initialHookDistance + 6.5f, 18f);
+            float minFloor = unattendedEscapeTimer >= 1.5f ? 0f : 0.01f;
 
             if (isFishThrashing)
             {
                 // Violent underwater pullback drags away hard during Mythic surges!
                 float slipMult = (2f - Mathf.Clamp(gearReelMult, 0.9f, 1.45f));
-                mythicHaulProgress = Mathf.Max(0.01f, mythicHaulProgress - (0.095f * levMult * slipMult) * Time.deltaTime);
+                mythicHaulProgress = Mathf.Max(minFloor, mythicHaulProgress - (0.095f * levMult * slipMult) * Time.deltaTime);
                 float dragSpeed = currentDist < maxRunDist ? (thrashDriftBackSpeed * 2.4f * levMult) : 0.25f;
                 activeBobber.DriftAway(awayDir, dragSpeed, lateralPull * 0.9f);
             }
             else
             {
-                mythicHaulProgress = Mathf.Max(0.01f, mythicHaulProgress - (0.018f * levMult) * Time.deltaTime);
-                activeBobber.DriftAway(awayDir, 0.28f, lateralPull * 0.45f);
+                mythicHaulProgress = Mathf.Max(minFloor, mythicHaulProgress - (0.065f * levMult) * Time.deltaTime);
+                activeBobber.DriftAway(awayDir, slackDriftAwaySpeed * 1.1f, lateralPull * 0.45f);
+            }
+
+            if (unattendedEscapeTimer >= escapeLimit || (unattendedEscapeTimer >= 1.5f && mythicHaulProgress <= 0f))
+            {
+                DeadweightHUD.Instance?.ShowNotification(
+                    "<color=#FFB830>The line went slack — the Mythic catch broke free into the deep!</color>",
+                    3.0f);
+                ResetFishing();
+                return;
             }
         }
 
@@ -853,6 +911,9 @@ public class FishingController : MonoBehaviour
 
         if (holdingReel)
         {
+            unattendedEscapeTimer = Mathf.Max(0f, unattendedEscapeTimer - Time.deltaTime * 2.5f);
+            if (unattendedEscapeTimer <= 0.5f) showedEscapeWarning = false;
+
             float tensionRate = isFishThrashing ? (thrashTensionRate * 1.28f) : (calmTensionRate * 1.35f);
             currentTension += tensionRate * Time.deltaTime;
 
@@ -893,6 +954,11 @@ public class FishingController : MonoBehaviour
         {
             currentTension = Mathf.Max(0f, currentTension - (tensionDecayRate * 0.86f) * Time.deltaTime);
 
+            float escapeRate = isFishThrashing ? 0.25f : 1.0f;
+            unattendedEscapeTimer += Time.deltaTime * escapeRate;
+            float bossEscapeLimit = unattendedEscapeDuration + 1.0f;
+            float minFloor = unattendedEscapeTimer >= 1.8f ? 0f : 0.02f;
+
             float currentDist = Vector3.Distance(
                 GetHorizontalRefPoint(),
                 new Vector3(activeBobber.Position.x, 0f, activeBobber.Position.z));
@@ -901,14 +967,23 @@ public class FishingController : MonoBehaviour
             if (isFishThrashing)
             {
                 // Violent underwater pullback drags line back out if you're easing off during a surge
-                bossHaulProgress = Mathf.Max(0.02f, bossHaulProgress - (0.082f * decayFactor) * Time.deltaTime);
+                bossHaulProgress = Mathf.Max(minFloor, bossHaulProgress - (0.082f * decayFactor) * Time.deltaTime);
                 float dragSpeed = currentDist < maxRunDist ? (thrashDriftBackSpeed * 2.25f * decayFactor) : 0.25f;
                 activeBobber.DriftAway(awayDir, dragSpeed, lateralPull * 0.85f);
             }
             else
             {
-                bossHaulProgress = Mathf.Max(0.02f, bossHaulProgress - (0.015f * decayFactor) * Time.deltaTime);
-                activeBobber.DriftAway(awayDir, 0.22f, lateralPull * 0.40f);
+                bossHaulProgress = Mathf.Max(minFloor, bossHaulProgress - (0.055f * decayFactor) * Time.deltaTime);
+                activeBobber.DriftAway(awayDir, slackDriftAwaySpeed, lateralPull * 0.40f);
+            }
+
+            if (unattendedEscapeTimer >= bossEscapeLimit || (unattendedEscapeTimer >= 1.8f && bossHaulProgress <= 0f))
+            {
+                DeadweightHUD.Instance?.ShowNotification(
+                    "Whatever was down there slipped back into the deep... Cast again!",
+                    3.0f);
+                ResetFishing();
+                return;
             }
         }
 
@@ -1295,6 +1370,8 @@ public class FishingController : MonoBehaviour
         indicatorUI?.Hide();
         currentState = FishingState.Casting;
         catchInProgress = false;
+        unattendedEscapeTimer = 0f;
+        showedEscapeWarning = false;
         castFlightTimer = 0f;
 
         if (castCoroutine != null) StopCoroutine(castCoroutine);
@@ -1612,6 +1689,8 @@ public class FishingController : MonoBehaviour
         }
 
         catchInProgress = false;
+        unattendedEscapeTimer = 0f;
+        showedEscapeWarning = false;
         if (activeCatchPreview != null)
         {
             Destroy(activeCatchPreview);

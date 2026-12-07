@@ -10,16 +10,25 @@ public class BasementVolume : MonoBehaviour
 {
     public Transform safeSpawnPoint;
     public float minSafeY = -20f;
-    [Tooltip("Keep Basement3D always visible so the player can see straight down the stairs when opening the door.")]
-    public bool alwaysKeepBasementVisible = true;
+    [Tooltip("Keep Basement3D always visible even when the shed door is closed (disabled by default to prevent see-through ground/walls).")]
+    public bool alwaysKeepBasementVisible = false;
 
     private readonly List<Collider> ignoredGrounds = new List<Collider>();
     private Collider playerCollider;
     private Transform trackedPlayer;
+    private BasementDoor cachedDoor;
     private int insideCount;
     private bool groundCollisionIgnored;
+    private bool forceIgnoreActive;
     private Transform basementVisualRoot;
     private bool basementVisualsVisible = true;
+
+    private bool IsDoorOpenOrCutsceneActive()
+    {
+        if (forceIgnoreActive) return true;
+        if (cachedDoor == null) cachedDoor = FindAnyObjectByType<BasementDoor>();
+        return cachedDoor == null || cachedDoor.IsOpen || cachedDoor.IsCutscenePlaying;
+    }
 
     void Start()
     {
@@ -42,15 +51,24 @@ public class BasementVolume : MonoBehaviour
         }
     }
 
+    public void RefreshVisibilityForDoorState()
+    {
+        if (cachedDoor == null) cachedDoor = FindAnyObjectByType<BasementDoor>();
+        if (cachedDoor != null && !cachedDoor.IsOpen && !cachedDoor.IsCutscenePlaying)
+        {
+            forceIgnoreActive = false;
+        }
+        UpdateBasementVisibility(force: true);
+    }
+
     private void UpdateBasementVisibility(bool force = false, bool forceVisible = false)
     {
         CacheBasementVisualRoot();
         if (basementVisualRoot == null) return;
 
-        bool shouldBeVisible = alwaysKeepBasementVisible
-            || forceVisible
-            || insideCount > 0
-            || (trackedPlayer != null && trackedPlayer.position.y <= -0.25f);
+        // Keep underground Basement3D hidden while the locked cellar shed door is closed
+        // so underground stairs/walls never show through the exterior ground or shed wall.
+        bool shouldBeVisible = forceVisible || IsDoorOpenOrCutsceneActive();
 
         if (!force && shouldBeVisible == basementVisualsVisible) return;
 
@@ -74,6 +92,7 @@ public class BasementVolume : MonoBehaviour
     public void ForceIgnoreGroundForPlayer(Transform playerRoot)
     {
         if (playerRoot == null) return;
+        forceIgnoreActive = true;
         trackedPlayer = playerRoot;
         if (playerCollider == null)
         {
@@ -98,10 +117,11 @@ public class BasementVolume : MonoBehaviour
             }
         }
 
-        // Keep exterior ground collision disabled anytime the player is inside any stairwell/basement trigger
-        // OR physically below ground level (prevents ever hitting the invisible Plane mid-staircase).
-        bool underground = trackedPlayer != null && trackedPlayer.position.y < -0.18f;
-        bool shouldIgnore = insideCount > 0 || underground;
+        // Only disable exterior ground collision when the basement door is actually open/in-cutscene
+        // so walking near the locked shed door can NEVER drop the player beneath the terrain!
+        bool doorAllowsEntry = IsDoorOpenOrCutsceneActive();
+        bool underground = doorAllowsEntry && trackedPlayer != null && trackedPlayer.position.y < -0.18f;
+        bool shouldIgnore = doorAllowsEntry && (insideCount > 0 || underground);
         if (playerCollider != null && shouldIgnore != groundCollisionIgnored)
         {
             SetGroundCollisionIgnored(shouldIgnore);
@@ -140,7 +160,7 @@ public class BasementVolume : MonoBehaviour
         }
 
         insideCount++;
-        if (playerCollider != null && !groundCollisionIgnored)
+        if (IsDoorOpenOrCutsceneActive() && playerCollider != null && !groundCollisionIgnored)
         {
             SetGroundCollisionIgnored(true);
         }

@@ -43,10 +43,26 @@ public class EnemySpawner : MonoBehaviour
     private static bool cachedCabinBoundsValid;
     private static Bounds cachedCabinBounds;
 
+    /// <summary>
+    /// The Cabin House safe zone has been removed — enemies can spawn while you are in the house
+    /// and pursue you inside through the Main Door. Only the deep underground basement remains excluded.
+    /// </summary>
     public static bool IsPositionInCabinSafeZone(Vector3 worldPos, float extraPadding = 5.5f)
     {
-        // Underground basement is always a safe sanctuary
-        if (worldPos.y < -0.5f) return true;
+        return worldPos.y < -1.2f;
+    }
+
+    /// <summary>
+    /// Used solely when picking enemy SPAWN points so enemies materialize outside the house walls
+    /// and must approach and enter through the Main Door instead of spawning inside furniture/walls.
+    /// </summary>
+    public static bool IsPositionInsideCabinSpawnExclusion(Vector3 worldPos, float extraPadding = 2.5f)
+    {
+        if (worldPos.y < -1.2f) return true;
+        if (CabinNavigationGrid.HasValidGrid)
+        {
+            return CabinNavigationGrid.IsPositionInsideCabinFootprint(worldPos, extraPadding);
+        }
 
         Bounds b = GetCabinSafeBounds(extraPadding);
         return worldPos.x >= b.min.x && worldPos.x <= b.max.x
@@ -102,6 +118,7 @@ public class EnemySpawner : MonoBehaviour
     void Start()
     {
         cachedCabinBoundsValid = false;
+        CabinNavigationGrid.Invalidate();
         if (playerTransform == null)
         {
             BasicBehaviour player = FindAnyObjectByType<BasicBehaviour>();
@@ -149,8 +166,8 @@ public class EnemySpawner : MonoBehaviour
             return;
         }
 
-        // Never spawn enemies while player is safely inside/at the Cabin House
-        if (IsPositionInCabinSafeZone(playerTransform.position, cabinSafePadding)) return;
+        // Only pause spawning while player is deep underground in the basement (house is NO LONGER a safe zone)
+        if (playerTransform.position.y < -1.2f) return;
 
         // Pause timed spawns while player is mid-bite, reeling a fish, or reeling the Boss (calm before the storm)
         if (playerFishing != null && (playerFishing.CurrentState == FishingController.FishingState.Hooked
@@ -168,15 +185,15 @@ public class EnemySpawner : MonoBehaviour
         CleanupDeadReferences();
 
         // Day 2 (or any time before the player has obtained the gun on Day 3):
-        // NEVER spawn lethal combat enemies — only optional harmless jumpscare apparitions (zero HP damage)
+        // NEVER spawn swimming monsters or combat enemies — trigger a sudden, fast on-screen jumpscare flash (0 HP damage)
         if (!CanSpawnCombatEnemies(day))
         {
             if (day == 2 && enableDay2JumpscareApparitions
                 && insanityMgr.insanity >= day2JumpscareMinInsanity
-                && activeEnemies.Count == 0
+                && !Day2ScreenJumpscare.IsPlaying
                 && Time.time >= nextDay2JumpscareTime)
             {
-                SpawnJumpscareApparition();
+                TriggerDay2OnScreenJumpscare();
                 nextDay2JumpscareTime = Time.time + Random.Range(day2JumpscareIntervalMin, day2JumpscareIntervalMax);
             }
             return;
@@ -214,7 +231,7 @@ public class EnemySpawner : MonoBehaviour
     public void OnCatchTriggered(float currentInsanity)
     {
         if (playerTransform == null) return;
-        if (IsPositionInCabinSafeZone(playerTransform.position, cabinSafePadding)) return;
+        if (playerTransform.position.y < -1.2f) return;
 
         InsanityManager mgr = InsanityManager.Instance;
         if (mgr == null || mgr.IsBossActive || mgr.IsBossDefeated || mgr.IsBossCatchReady) return;
@@ -226,16 +243,16 @@ public class EnemySpawner : MonoBehaviour
 
         CleanupDeadReferences();
 
-        // Day 2 (no gun yet): NEVER spawn combat enemies — small chance of a harmless jumpscare apparition (0 HP loss)
+        // Day 2 (no gun yet): NEVER spawn swimming/combat enemies — chance of a fast on-screen jumpscare (0 HP loss)
         if (!CanSpawnCombatEnemies(day))
         {
             if (day == 2 && enableDay2JumpscareApparitions
                 && currentInsanity >= day2JumpscareMinInsanity
-                && activeEnemies.Count == 0
+                && !Day2ScreenJumpscare.IsPlaying
                 && Time.time >= nextCatchSpawnTime
-                && Random.value < 0.35f)
+                && Random.value < 0.42f)
             {
-                SpawnJumpscareApparition();
+                TriggerDay2OnScreenJumpscare();
                 nextCatchSpawnTime = Time.time + day2JumpscareCatchCooldown;
                 nextDay2JumpscareTime = Mathf.Max(nextDay2JumpscareTime, Time.time + day2JumpscareIntervalMin);
             }
@@ -364,40 +381,37 @@ public class EnemySpawner : MonoBehaviour
     }
 
     /// <summary>
-    /// Spawns a harmless Day 2 apparition that emerges near the player/boat, pops out to jumpscare,
-    /// and vanishes immediately with ZERO decrease in player health.
+    /// Fires the sudden Day 2 full-screen horror jumpscare (0.45–0.65s zoom punch + camera shake + stinger)
+    /// without spawning any swimming monster or starting a combat encounter.
+    /// </summary>
+    public void TriggerDay2OnScreenJumpscare(float duration = -1f, string customWhisper = null, float intensity = 1.0f)
+    {
+        float chosenDuration = duration > 0f ? duration : Random.Range(0.46f, 0.66f);
+        Day2ScreenJumpscare.Trigger(chosenDuration, customWhisper, intensity);
+    }
+
+    /// <summary>
+    /// Compatibility wrapper: redirects any legacy Day 2 apparition calls to the fast on-screen
+    /// jumpscare so a swimming monster is NEVER spawned in the water on Day 2.
     /// </summary>
     public ShadowEnemy SpawnJumpscareApparition(float maxLifetime = 4.6f)
     {
-        Vector3 spawnPos = ChooseJumpscareSpawnPosition(out bool spawnedInWater);
-        GameObject enemyObj = enemyPrefab != null
-            ? Instantiate(enemyPrefab, spawnPos, Quaternion.identity)
-            : CreatePlaceholderShadowEnemy(spawnPos);
-
-        ShadowEnemy enemy = enemyObj.GetComponent<ShadowEnemy>();
-        if (enemy == null) enemy = enemyObj.AddComponent<ShadowEnemy>();
-
-        enemy.ConfigureAsJumpscareApparition(maxLifetime);
-        if (spawnedInWater)
-        {
-            enemy.InitializeInWater(emergeFromBeneath: true);
-        }
-
-        enemy.OnDied += HandleEnemyDied;
-        activeEnemies.Add(enemy);
-        return enemy;
+        TriggerDay2OnScreenJumpscare();
+        return null;
     }
 
     public ShadowEnemy SpawnEnemy(bool isInvisibleVariant = false)
     {
-        // Safety guard: never spawn lethal combat enemies during Day 1/2 if gun is locked
+        // Safety guard: never spawn swimming/lethal enemies during Day 1/2 if gun is locked
         int currentDay = InsanityManager.Instance != null ? InsanityManager.Instance.currentDay : 3;
         bool gunUnlocked = BlackwaterLoopManager.Instance == null || BlackwaterLoopManager.Instance.gunUnlocked;
         if (currentDay <= 2 && !gunUnlocked)
         {
-            return currentDay == 2 && enableDay2JumpscareApparitions
-                ? SpawnJumpscareApparition()
-                : null;
+            if (currentDay == 2 && enableDay2JumpscareApparitions)
+            {
+                TriggerDay2OnScreenJumpscare();
+            }
+            return null;
         }
 
         Vector3 spawnPos = ChooseSpawnPosition(out bool spawnedInWater);
@@ -509,7 +523,7 @@ public class EnemySpawner : MonoBehaviour
             {
                 Transform best = shorelineSpawnPoints[Random.Range(0, shorelineSpawnPoints.Count)];
                 if (best == null) continue;
-                if (IsPositionInCabinSafeZone(best.position, cabinSafePadding)) continue;
+                if (IsPositionInsideCabinSpawnExclusion(best.position, 2.5f)) continue;
                 if (playerTransform != null && Vector3.Distance(best.position, playerTransform.position) < minDist) continue;
 
                 if (TryResolveGroundedSpawnPoint(best.position, out Vector3 grounded, out bool inWater))
@@ -530,11 +544,11 @@ public class EnemySpawner : MonoBehaviour
             Vector3 candidate = origin + new Vector3(Mathf.Cos(angle) * dist, 0f, Mathf.Sin(angle) * dist);
             candidate.x = Mathf.Clamp(candidate.x, -112f, 112f);
             candidate.z = Mathf.Clamp(candidate.z, -112f, 140f);
-            if (IsPositionInCabinSafeZone(candidate, cabinSafePadding)) continue;
+            if (IsPositionInsideCabinSpawnExclusion(candidate, 2.5f)) continue;
 
             if (TryResolveGroundedSpawnPoint(candidate, out Vector3 resolved, out bool inWater))
             {
-                if (!IsPositionInCabinSafeZone(resolved, cabinSafePadding)
+                if (!IsPositionInsideCabinSpawnExclusion(resolved, 2.5f)
                     && Vector2.Distance(new Vector2(resolved.x, resolved.z), new Vector2(origin.x, origin.z)) >= minDist)
                 {
                     spawnedInWater = inWater;
@@ -543,8 +557,12 @@ public class EnemySpawner : MonoBehaviour
             }
         }
 
-        // Safe dry fallback down the east shoreline away from the Cabin House
+        // Dry exterior fallback outside the Cabin House so enemy approaches via the Main Door
         Vector3 safeShore = new Vector3(Mathf.Max(24f, origin.x + minLandR), 0.04f, Mathf.Min(5.2f, origin.z));
+        if (IsPositionInsideCabinSpawnExclusion(safeShore, 2.5f))
+        {
+            safeShore = new Vector3(Mathf.Clamp(origin.x - minLandR, -96f, 96f), 0.04f, Mathf.Min(5.2f, origin.z));
+        }
         if (TryResolveGroundedSpawnPoint(safeShore, out Vector3 resolvedFallback, out bool fallbackWater))
         {
             spawnedInWater = fallbackWater;
@@ -594,7 +612,7 @@ public class EnemySpawner : MonoBehaviour
             float yaw = Random.Range(-65f, 65f);
             float dist = Random.Range(9.5f, 14.5f);
             Vector3 candidate = origin + (Quaternion.Euler(0f, yaw, 0f) * forwardRef) * dist;
-            if (IsPositionInCabinSafeZone(candidate, cabinSafePadding)) continue;
+            if (IsPositionInsideCabinSpawnExclusion(candidate, 2.5f)) continue;
 
             if (TryResolveGroundedSpawnPoint(candidate, out Vector3 resolved, out bool inWater))
             {

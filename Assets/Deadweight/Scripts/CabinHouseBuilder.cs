@@ -17,7 +17,7 @@ public static class CabinHouseBuilder
 {
     public const string CabinMarkerName = "FurnishedCabin_Root";
     public const string BasementMarkerName = "Basement3D_Root";
-    public const string VersionMarkerName = "CabinAsset_V8_WestShedCutsceneBasement";
+    public const string VersionMarkerName = "CabinAsset_V9_WestShedCutsceneFixed";
 
     private const string ResourcesCabinPath = "Deadweight/FurnishedCabin_Full";
     private const string ResourcesBasementPath = "Deadweight/Basement_3D";

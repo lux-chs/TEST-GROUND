@@ -21,6 +21,25 @@ public class SwingDoor : MonoBehaviour
 
     public bool IsOpen => isOpen;
 
+    public bool ContainsCollider(Collider col)
+    {
+        if (col == null) return false;
+        if (col.gameObject == gameObject) return true;
+        for (int i = 0; i < leafColliders.Count; i++)
+        {
+            if (leafColliders[i] == col) return true;
+        }
+        return doorPivot != null && col.transform.IsChildOf(doorPivot);
+    }
+
+    public bool OpenByEnemy()
+    {
+        if (isOpen) return false;
+        isOpen = true;
+        ApplyLeafColliderState();
+        return true;
+    }
+
     void Reset()
     {
         Collider col = GetComponent<Collider>();

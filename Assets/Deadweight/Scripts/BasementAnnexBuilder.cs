@@ -562,11 +562,11 @@ public static class BasementAnnexBuilder
         CreateWorldMappedBox(parent, "Shed_EntrySlatePad",
             new Vector3(shedMidX, cabin.groundY - 0.015f, outerMaxZ + padDepth * 0.5f - 0.05f),
             new Vector3(shedW + 0.35f, 0.04f, padDepth),
-            Quaternion.identity, slateMat, 0.45f, addCollider: false);
+            Quaternion.identity, slateMat, 0.45f, addCollider: true);
         CreateWorldMappedBox(parent, "Shed_DoorThreshold",
             new Vector3((doorMinX + doorMaxX) * 0.5f, cabin.groundY - 0.01f, doorPlaneZ + wallT * 0.5f),
             new Vector3(doorW + 0.14f, 0.03f, wallT + 0.14f),
-            Quaternion.identity, slateMat, 0.6f, addCollider: false);
+            Quaternion.identity, slateMat, 0.6f, addCollider: true);
 
         // ── 5. Single Clean Locked Shed Entrance Door (BasementDoor!) ────────
         BasementDoor entranceDoor = BuildLockedShedEntranceDoor(
@@ -655,15 +655,15 @@ public static class BasementAnnexBuilder
         CreateWorldMappedBox(doorRoot.transform, "ShedDoor_FrameLeft",
             new Vector3(doorMinX + frameT * 0.5f, floorY + doorH * 0.5f, doorZ - wallT * 0.10f),
             new Vector3(frameT, doorH, frameDepth),
-            Quaternion.identity, trimMat, 0.6f, addCollider: false);
+            Quaternion.identity, trimMat, 0.6f, addCollider: true);
         CreateWorldMappedBox(doorRoot.transform, "ShedDoor_FrameRight",
             new Vector3(doorMaxX - frameT * 0.5f, floorY + doorH * 0.5f, doorZ - wallT * 0.10f),
             new Vector3(frameT, doorH, frameDepth),
-            Quaternion.identity, trimMat, 0.6f, addCollider: false);
+            Quaternion.identity, trimMat, 0.6f, addCollider: true);
         CreateWorldMappedBox(doorRoot.transform, "ShedDoor_FrameTop",
             new Vector3(centerX, doorTopY - frameT * 0.5f, doorZ - wallT * 0.10f),
             new Vector3(doorW + 0.12f, frameT + 0.03f, frameDepth + 0.04f),
-            Quaternion.identity, trimMat, 0.6f, addCollider: false);
+            Quaternion.identity, trimMat, 0.6f, addCollider: true);
 
         // Hinge pivot on the East (+X) jamb, swinging OUTWARD (+Z) by +108 deg when unlocked
         float leafW = doorW - frameT * 2f - 0.02f;
@@ -863,12 +863,12 @@ public static class BasementAnnexBuilder
 
         // Cutscene focal & camera viewpoints for Phase 3 reveal pan
         Transform f1 = CreateMarker(keepsakeRoot.transform, "Focus_WifeCoatAndPhotos", tableCenter + new Vector3(-0.15f, 1.05f, -0.45f));
-        Transform f2 = CreateMarker(keepsakeRoot.transform, "Focus_ChildrensToys", toyCenter + new Vector3(0.45f, 0.28f, 0.05f));
-        Transform f3 = CreateMarker(keepsakeRoot.transform, "Focus_FullMemorial", baseCenter + new Vector3(-0.1f, 0.85f, -0.1f));
+        Transform f2 = CreateMarker(keepsakeRoot.transform, "Focus_ChildrensToys", toyCenter + new Vector3(0.42f, 0.28f, 0.02f));
+        Transform f3 = CreateMarker(keepsakeRoot.transform, "Focus_FullMemorial", baseCenter + new Vector3(-0.15f, 0.85f, -0.15f));
 
-        Transform c1 = CreateMarker(keepsakeRoot.transform, "Cam_WifeCoatAndPhotos", tableCenter + new Vector3(1.55f, 1.35f, -0.25f));
-        Transform c2 = CreateMarker(keepsakeRoot.transform, "Cam_ChildrensToys", toyCenter + new Vector3(1.65f, 0.95f, 0.55f));
-        Transform c3 = CreateMarker(keepsakeRoot.transform, "Cam_FullMemorial", baseCenter + new Vector3(2.85f, 1.55f, 0.25f));
+        Transform c1 = CreateMarker(keepsakeRoot.transform, "Cam_WifeCoatAndPhotos", tableCenter + new Vector3(1.85f, 1.38f, -0.35f));
+        Transform c2 = CreateMarker(keepsakeRoot.transform, "Cam_ChildrensToys", toyCenter + new Vector3(1.70f, 1.02f, 0.60f));
+        Transform c3 = CreateMarker(keepsakeRoot.transform, "Cam_FullMemorial", baseCenter + new Vector3(2.45f, 1.48f, 0.40f));
 
         focusPoints = new[] { f1, f2, f3 };
         camPoints = new[] { c1, c2, c3 };
@@ -890,23 +890,30 @@ public static class BasementAnnexBuilder
         wpRoot.transform.SetParent(parent, false);
 
         float stairMidX = (interiorMinX + interiorMaxX) * 0.5f;
+        float doorMinX = interiorMinX + (18.92f - 18.64f) * baseScale;
+        float doorMaxX = interiorMinX + (20.93f - 18.64f) * baseScale;
+        float doorCenterX = (doorMinX + doorMaxX) * 0.5f;
+        float topStairEntryX = Mathf.Lerp(doorCenterX, stairMidX, 0.45f);
+
         float midLandingY = floorY - (7.80f - 3.91f) * baseScale;
+        float upperBotZ = interiorMinZ + (4.01f - 0.25f) * baseScale;
         float midLandingZ = interiorMinZ + 2.00f * baseScale;
-        float lowerBotX = interiorMinX - (18.64f - 14.40f) * baseScale;
+        float lowerBotX = interiorMinX - (18.64f - 14.70f) * baseScale;
 
         Vector3 hallStandPos = basementInst != null
-            ? basementInst.transform.TransformPoint(new Vector3(-10.5f, 0f, 0.2f))
-            : new Vector3(lowerBotX - 2.4f, basementFloorY, midLandingZ);
+            ? basementInst.transform.TransformPoint(new Vector3(-12.0f, 0f, 0.65f))
+            : new Vector3(lowerBotX - 1.5f, basementFloorY, midLandingZ);
         hallStandPos.y = basementFloorY;
 
-        Transform wp0 = CreateMarker(wpRoot.transform, "WP_0_DoorThreshold", new Vector3(stairMidX, floorY, doorPlaneZ + 0.55f));
-        Transform wp1 = CreateMarker(wpRoot.transform, "WP_1_TopOfStairs", new Vector3(stairMidX, floorY, stairTopZ + 0.05f));
+        Transform wp0 = CreateMarker(wpRoot.transform, "WP_0_DoorThreshold", new Vector3(doorCenterX, floorY, doorPlaneZ + 0.85f));
+        Transform wp1 = CreateMarker(wpRoot.transform, "WP_1_TopOfStairs", new Vector3(topStairEntryX, floorY, stairTopZ + 0.05f));
+        Transform wp1b = CreateMarker(wpRoot.transform, "WP_1b_UpperStairsBottom", new Vector3(stairMidX, midLandingY, upperBotZ));
         Transform wp2 = CreateMarker(wpRoot.transform, "WP_2_MidLanding", new Vector3(stairMidX, midLandingY, midLandingZ));
-        Transform wp3 = CreateMarker(wpRoot.transform, "WP_3_LowerStepsStart", new Vector3(interiorMinX + 0.10f, midLandingY, midLandingZ));
+        Transform wp3 = CreateMarker(wpRoot.transform, "WP_3_LowerStepsStart", new Vector3(interiorMinX + 0.06f, midLandingY, midLandingZ));
         Transform wp4 = CreateMarker(wpRoot.transform, "WP_4_BasementEntry", new Vector3(lowerBotX, basementFloorY, midLandingZ));
         Transform wp5 = CreateMarker(wpRoot.transform, "WP_5_MemorialLook", hallStandPos);
 
-        return new[] { wp0, wp1, wp2, wp3, wp4, wp5 };
+        return new[] { wp0, wp1, wp1b, wp2, wp3, wp4, wp5 };
     }
 
     private static Transform CreateMarker(Transform parent, string name, Vector3 worldPos)
@@ -1155,13 +1162,15 @@ public static class BasementAnnexBuilder
 
         // Recompute live world-space stairwell opening from Basement3D_Root's current position/rotation
         // so moving or rotating the house/basement in the Scene View always carves the hole in the right spot.
+        // Note: With Basement3D_Root rotated 180 deg around Y, native X = -18.64 is interiorMinX (West shed wall)
+        // and native X = -22.64 is interiorMaxX (East shed wall) — strictly inside the cellar shed footprint.
         if (basementObj != null)
         {
             Transform bt = basementObj.transform;
             Vector3 c0 = bt.TransformPoint(new Vector3(-18.64f, 7.80f, 4.01f));
-            Vector3 c1 = bt.TransformPoint(new Vector3(-14.64f, 7.80f, 4.01f));
+            Vector3 c1 = bt.TransformPoint(new Vector3(-22.64f, 7.80f, 4.01f));
             Vector3 c2 = bt.TransformPoint(new Vector3(-18.64f, 7.80f, -3.64f));
-            Vector3 c3 = bt.TransformPoint(new Vector3(-14.64f, 7.80f, -3.64f));
+            Vector3 c3 = bt.TransformPoint(new Vector3(-22.64f, 7.80f, -3.64f));
 
             cutout.holeMinX = Mathf.Min(Mathf.Min(c0.x, c1.x), Mathf.Min(c2.x, c3.x)) + 0.02f;
             cutout.holeMaxX = Mathf.Max(Mathf.Max(c0.x, c1.x), Mathf.Max(c2.x, c3.x)) - 0.02f;
@@ -1195,6 +1204,13 @@ public static class BasementAnnexBuilder
                     Renderer rend = mf.GetComponent<Renderer>();
                     if (rend == null || !rend.enabled) continue;
 
+                    // Reset Shore_GroundUnderlay back to a clean uncarved plane before carving so any
+                    // previously misaligned hole (e.g. outside the West shed wall) is completely healed.
+                    if (mf.gameObject.name == "Shore_GroundUnderlay")
+                    {
+                        RestoreUncarvedPlaneMesh(mf);
+                    }
+
                     Bounds rb = rend.bounds;
                     if (rb.max.x < minX || rb.min.x > maxX || rb.max.z < minZ || rb.min.z > maxZ) continue;
 
@@ -1210,9 +1226,29 @@ public static class BasementAnnexBuilder
             MeshFilter pmf = rootPlane.GetComponent<MeshFilter>();
             if (pr != null && pr.enabled && pmf != null && pmf.sharedMesh != null)
             {
+                RestoreUncarvedPlaneMesh(pmf);
                 CarveRectHoleOutOfMeshFilter(pmf, minX, maxX, minZ, maxZ);
             }
         }
+    }
+
+    private static void RestoreUncarvedPlaneMesh(MeshFilter mf)
+    {
+        if (mf == null) return;
+        Mesh builtinPlane = Resources.GetBuiltinResource<Mesh>("New-Plane.fbx");
+        if (builtinPlane != null)
+        {
+            mf.sharedMesh = builtinPlane;
+            return;
+        }
+
+        GameObject tmp = GameObject.CreatePrimitive(PrimitiveType.Plane);
+        MeshFilter tmpMf = tmp.GetComponent<MeshFilter>();
+        if (tmpMf != null && tmpMf.sharedMesh != null)
+        {
+            mf.sharedMesh = tmpMf.sharedMesh;
+        }
+        Object.DestroyImmediate(tmp);
     }
 
     private struct ClipVert

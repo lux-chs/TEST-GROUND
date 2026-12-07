@@ -459,15 +459,13 @@ public class BlackwaterLoopManager : MonoBehaviour
             return;
         }
 
-        // Day 1-2 (before gun is obtained on Day 3): harmless jumpscare pop-out with ZERO HP decrease!
+        // Day 1-2 (before gun is obtained on Day 3): sudden fast on-screen jumpscare with ZERO HP loss and NO swimming enemy!
         if (day <= 2 || !gunUnlockedFlag)
         {
-            DeadweightHUD.Instance?.TriggerJumpscareFlash(0.88f);
-            DeadweightHUD.Instance?.ShowNotification(
-                "0% SANITY! A SHADOW SURGED OUT OF THE BLACK WATER!\nNo wound... just terror. Return to Blackwater Harbor!",
-                4.0f);
-            EnemySpawner spawner = FindAnyObjectByType<EnemySpawner>();
-            spawner?.SpawnJumpscareApparition(3.2f);
+            Day2ScreenJumpscare.Trigger(
+                duration: 0.62f,
+                customWhisper: "0% SANITY! SOMETHING FLASHED RIGHT IN FRONT OF YOU!\nNo wound... just terror. Return to Blackwater Harbor!",
+                intensity: 1.15f);
             BeginPhase2Voyage(fromJumpscare: true);
             return;
         }
@@ -479,17 +477,27 @@ public class BlackwaterLoopManager : MonoBehaviour
         BeginPhase2Voyage(fromJumpscare: true);
     }
 
+    public void StopActiveVoyage()
+    {
+        if (voyageCoroutine != null)
+        {
+            StopCoroutine(voyageCoroutine);
+            voyageCoroutine = null;
+        }
+    }
+
     public void BeginPhase2Voyage(bool fromJumpscare)
     {
         if (currentPhase != DayPhase.Phase1_Fishing) return;
         currentPhase = DayPhase.Phase2_VoyageBack;
-        if (voyageCoroutine != null) StopCoroutine(voyageCoroutine);
+        StopActiveVoyage();
         voyageCoroutine = StartCoroutine(VoyageBackRoutine(fromJumpscare));
     }
 
     private IEnumerator VoyageBackRoutine(bool fromJumpscare)
     {
         int day = InsanityManager.Instance != null ? InsanityManager.Instance.currentDay : currentDay;
+        int startDay = day;
         EnemySpawner spawner = FindAnyObjectByType<EnemySpawner>();
 
         if (day <= 1)
@@ -499,18 +507,15 @@ public class BlackwaterLoopManager : MonoBehaviour
         }
         else if (day == 2 || !gunUnlockedFlag)
         {
-            // Day 2: Tense return with harmless jumpscare apparitions only (ZERO health decrease)
-            DeadweightHUD.Instance?.SetObjective("Night Voyage: Shadows circle your boat in the dark water...");
-            if (spawner != null && spawner.enableDay2JumpscareApparitions)
+            // Day 2: Tense return with NO swimming chase — optional single fast on-screen jumpscare flash only
+            if (spawner != null) spawner.ClearAllEnemies();
+            DeadweightHUD.Instance?.SetObjective("Night Voyage: Something watches from the dark water — Return to Blackwater Harbor!");
+            yield return new WaitForSeconds(1.8f);
+            if (!fromJumpscare && spawner != null && spawner.enableDay2JumpscareApparitions && sanity < 75f)
             {
-                spawner.SpawnJumpscareApparition(4.0f);
+                Day2ScreenJumpscare.Trigger(0.54f, null, 1.0f);
             }
-            yield return new WaitForSeconds(2.4f);
-            if (spawner != null && spawner.enableDay2JumpscareApparitions && (fromJumpscare || sanity < 65f))
-            {
-                spawner.SpawnJumpscareApparition(3.2f);
-            }
-            yield return new WaitForSeconds(2.6f);
+            yield return new WaitForSeconds(2.2f);
             if (spawner != null) spawner.ClearAllEnemies();
         }
         else
@@ -551,6 +556,13 @@ public class BlackwaterLoopManager : MonoBehaviour
 
                 while (timer > 0f)
                 {
+                    if ((InsanityManager.Instance != null && InsanityManager.Instance.currentDay != startDay)
+                        || (GameFlowManager.Instance != null && !GameFlowManager.Instance.IsGameplayActive))
+                    {
+                        voyageCoroutine = null;
+                        yield break;
+                    }
+
                     if (spawner != null && spawned < monsterCount && nextWaveSpawnTimer <= 0f && timer > 4.0f)
                     {
                         spawner.SpawnEnemy();
@@ -560,7 +572,7 @@ public class BlackwaterLoopManager : MonoBehaviour
 
                     timer -= Time.deltaTime;
                     nextWaveSpawnTimer -= Time.deltaTime;
-                    DeadweightHUD.Instance?.SetObjective($"Night Ambush: Survive the Voyage Back! ({Mathf.CeilToInt(timer)}s)");
+                    DeadweightHUD.Instance?.SetObjective($"Night Ambush: Survive the Voyage Back! ({Mathf.Max(0, Mathf.CeilToInt(timer))}s)");
                     yield return null;
                 }
 
@@ -568,6 +580,11 @@ public class BlackwaterLoopManager : MonoBehaviour
             }
         }
 
+        voyageCoroutine = null;
+        if (InsanityManager.Instance != null && InsanityManager.Instance.currentDay != startDay)
+        {
+            yield break;
+        }
         EnterPhase3Harbor(fromJumpscare);
     }
 
@@ -641,6 +658,7 @@ public class BlackwaterLoopManager : MonoBehaviour
 
     public void ResetDailyFlags()
     {
+        StopActiveVoyage();
         jumpscaredToday = false;
         blessingUsedToday = false;
         currentPhase = DayPhase.Phase1_Fishing;
@@ -684,6 +702,7 @@ public class BlackwaterLoopManager : MonoBehaviour
 
     public void TriggerEnding3_OneOfTheDeep()
     {
+        StopActiveVoyage();
         GameFlowManager.Instance?.TriggerConsumedByTheDeepEnding(
             "ENDING 3: CONSUMED BY THE DEEP",
             "Your boat drifts back to the pier at dawn, engine dead, hull scarred. The tackle box is empty, and your gun lies rusted on the floorboards. There is no sign of you.\n\n" +

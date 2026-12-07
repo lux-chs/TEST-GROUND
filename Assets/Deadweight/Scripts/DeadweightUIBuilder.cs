@@ -530,11 +530,11 @@ public static class DeadweightUIBuilder
         if (flowMgr != null)
         {
             flowMgr.pausePanel = pausePanel;
-            flowMgr.resumeButton = CreateButton(pausePanel.transform, "ResumeBtn", "RESUME GAME [Esc / P]", new Vector2(0.5f, 0.72f), new Vector2(420f, 52f), new Color(0.20f, 0.45f, 0.30f, 1f), 21);
-            flowMgr.pauseAchievementsButton = CreateButton(pausePanel.transform, "PauseAchievementsBtn", "ACHIEVEMENTS", new Vector2(0.5f, 0.57f), new Vector2(420f, 52f), new Color(0.32f, 0.25f, 0.14f, 1f), 20);
-            flowMgr.pauseSettingsButton = CreateButton(pausePanel.transform, "PauseSettingsBtn", "SETTINGS & CONTROLS", new Vector2(0.5f, 0.43f), new Vector2(420f, 52f), new Color(0.18f, 0.25f, 0.34f, 1f), 20);
-            flowMgr.pauseLobbyButton = CreateButton(pausePanel.transform, "PauseLobbyBtn", "RETURN TO MAIN MENU", new Vector2(0.5f, 0.29f), new Vector2(420f, 52f), new Color(0.45f, 0.25f, 0.16f, 1f), 20);
-            flowMgr.pauseQuitButton = CreateButton(pausePanel.transform, "PauseQuitBtn", "QUIT GAME", new Vector2(0.5f, 0.15f), new Vector2(420f, 52f), new Color(0.22f, 0.14f, 0.16f, 1f), 20);
+            flowMgr.resumeButton = CreateButton(pausePanel.transform, "ResumeBtn", "RESUME GAME [Esc / P]", new Vector2(0.5f, 0.75f), new Vector2(420f, 50f), new Color(0.20f, 0.45f, 0.30f, 1f), 21);
+            flowMgr.pauseAchievementsButton = CreateButton(pausePanel.transform, "PauseAchievementsBtn", "ACHIEVEMENTS", new Vector2(0.5f, 0.60f), new Vector2(420f, 50f), new Color(0.32f, 0.25f, 0.14f, 1f), 20);
+            flowMgr.pauseSettingsButton = CreateButton(pausePanel.transform, "PauseSettingsBtn", "SETTINGS & CONTROLS", new Vector2(0.5f, 0.45f), new Vector2(420f, 50f), new Color(0.18f, 0.25f, 0.34f, 1f), 20);
+            flowMgr.pauseLobbyButton = CreateButton(pausePanel.transform, "PauseLobbyBtn", "RETURN TO MAIN MENU", new Vector2(0.5f, 0.30f), new Vector2(420f, 50f), new Color(0.45f, 0.25f, 0.16f, 1f), 20);
+            flowMgr.pauseQuitButton = CreateButton(pausePanel.transform, "PauseQuitBtn", "QUIT GAME", new Vector2(0.5f, 0.15f), new Vector2(420f, 50f), new Color(0.22f, 0.14f, 0.16f, 1f), 20);
             flowMgr.WirePauseButtons();
         }
         pausePanel.SetActive(false);
@@ -930,8 +930,10 @@ public static class DeadweightUIBuilder
         }
 
         GameObject existingHouse = GameObject.Find("Cabin_House");
+        Vector3 houseOrigin = new Vector3(-14f, 0f, -18f);
         if (existingHouse != null && !CabinHouseBuilder.IsUsingRealAssets(existingHouse))
         {
+            houseOrigin = existingHouse.transform.position;
             SafeDestroyGameObject(existingHouse);
             existingHouse = null;
         }
@@ -939,7 +941,7 @@ public static class DeadweightUIBuilder
         if (existingHouse == null)
         {
             // Position FurnishedCabin + 3D Basement cleanly inland from the harbor shoreline
-            CabinHouseBuilder.BuildOrRebuildHouse(new Vector3(-14f, 0f, -18f), removeLegacyRootWalls: false);
+            CabinHouseBuilder.BuildOrRebuildHouse(houseOrigin, removeLegacyRootWalls: false);
         }
         else
         {

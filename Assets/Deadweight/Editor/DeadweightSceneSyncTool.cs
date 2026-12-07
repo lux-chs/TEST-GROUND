@@ -11,7 +11,7 @@ using UnityEngine.SceneManagement;
 [InitializeOnLoad]
 public static class DeadweightSceneSyncTool
 {
-    private const string SessionKey = "Deadweight_EditModeSync_V9_BoundsAnchoredNpcAndPaths";
+    private const string SessionKey = "Deadweight_EditModeSync_V10_BasementDoorAndCutsceneFix";
 
     static DeadweightSceneSyncTool()
     {

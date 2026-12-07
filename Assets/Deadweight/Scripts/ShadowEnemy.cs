@@ -16,6 +16,7 @@ public class ShadowEnemy : MonoBehaviour, IDamageable
 
     public static readonly List<ShadowEnemy> ActiveEnemies = new List<ShadowEnemy>();
     private static float lastBoatBoardWarningTime = -10f;
+    private static float lastCabinDoorBreachNotifyTime = -10f;
     private static int nextBoardingSlotSeed;
     private static AudioClip cachedProceduralJumpscareClip;
 
@@ -75,6 +76,14 @@ public class ShadowEnemy : MonoBehaviour, IDamageable
     private float stuckCheckTimer;
     private float committedSteerTimer;
     private Vector3 committedSteerDir;
+
+    // Cabin doorway & furniture A* navigation state
+    private readonly List<Vector3> cabinPathWaypoints = new List<Vector3>(32);
+    private int cabinPathIndex;
+    private float nextCabinRepathTime;
+    private float doorOpenPauseUntil;
+    private static readonly RaycastHit[] obstacleRayBuffer = new RaycastHit[24];
+    private static readonly Collider[] obstacleOverlapBuffer = new Collider[24];
 
     // Boat boarding state (tracked in boat local space WITHOUT parenting, so RifleShooter never ignores us)
     private BoatController boardedBoat;
@@ -301,14 +310,23 @@ public class ShadowEnemy : MonoBehaviour, IDamageable
             return;
         }
 
-        // Cabin House is a safe sanctuary — shadows cannot chase or attack inside the house
-        if (EnemySpawner.IsPositionInCabinSafeZone(targetPlayer.position, extraPadding: 1.5f))
+        // Pause while player is deep underground in the basement or in the sleep-bed sequence
+        // (Cabin House is NO LONGER a safe zone — enemies enter through the Main Door!)
+        bool inBedSeq = InsanityManager.Instance != null && InsanityManager.Instance.IsBedSequenceActive;
+        if (targetPlayer.position.y < -1.2f || inBedSeq)
         {
             if (isJumpscareApparition)
             {
                 TriggerHarmlessJumpscareAndVanish(closeRangePop: false);
                 return;
             }
+            SetAnimatorFloat("Speed", 0f);
+            UpdateSwimRippleRing(active: movementState == MovementState.Swimming);
+            return;
+        }
+
+        if (Time.time < doorOpenPauseUntil)
+        {
             SetAnimatorFloat("Speed", 0f);
             UpdateSwimRippleRing(active: movementState == MovementState.Swimming);
             return;
@@ -354,17 +372,13 @@ public class ShadowEnemy : MonoBehaviour, IDamageable
         BoatController activeBoat = BoatController.ActiveBoat;
         bool playerOnBoat = activeBoat != null && activeBoat.IsPlayerAboard;
 
-        Vector3 targetPoint = playerOnBoat ? activeBoat.transform.position : targetPlayer.position;
-        Vector3 toTarget = targetPoint - transform.position;
-        toTarget.y = 0f;
-        float horizDist = toTarget.magnitude;
-
         Vector3 toPlayer = targetPlayer.position - transform.position;
         float playerHorizDist = new Vector2(toPlayer.x, toPlayer.z).magnitude;
         float playerVertDist = Mathf.Abs(targetPlayer.position.y - transform.position.y);
 
-        // Day 2 harmless jumpscare trigger on land
-        if (isJumpscareApparition && playerHorizDist <= jumpscareTriggerDistance && playerVertDist <= 2.2f)
+        // Day 2 harmless jumpscare trigger on land (only if not separated by a solid wall)
+        if (isJumpscareApparition && playerHorizDist <= jumpscareTriggerDistance && playerVertDist <= 2.2f
+            && !IsWallBetween(transform.position, targetPlayer.position))
         {
             TriggerHarmlessJumpscareAndVanish(closeRangePop: true);
             return;
@@ -374,14 +388,16 @@ public class ShadowEnemy : MonoBehaviour, IDamageable
         currentPitchTilt = Mathf.Lerp(currentPitchTilt, 0f, Time.deltaTime * 8f);
         currentRollTilt = Mathf.Lerp(currentRollTilt, 0f, Time.deltaTime * 8f);
 
-        if (horizDist > 0.05f)
+        // Cannot attack a player who is aboard a boat from land, OR through a solid wall/closed door!
+        if (!playerOnBoat && playerHorizDist <= attackRange && playerVertDist <= 1.35f
+            && !IsWallBetween(transform.position, targetPlayer.position))
         {
-            RotateTowardDirection(toTarget.normalized, currentPitchTilt, currentRollTilt);
-        }
-
-        // Cannot attack a player who is aboard a boat from land — must enter water, swim, and climb aboard!
-        if (!playerOnBoat && playerHorizDist <= attackRange && playerVertDist <= 1.35f)
-        {
+            if (playerHorizDist > 0.05f)
+            {
+                Vector3 facePlayer = toPlayer;
+                facePlayer.y = 0f;
+                RotateTowardDirection(facePlayer.normalized, currentPitchTilt, currentRollTilt);
+            }
             SetAnimatorFloat("Speed", 0f);
             SetAnimatorBool("IsSwimming", false);
             if (Time.time >= nextAttackTime)
@@ -391,61 +407,166 @@ public class ShadowEnemy : MonoBehaviour, IDamageable
             return;
         }
 
-        if (horizDist > 0.1f)
+        // Resolve navigation target: route around Cabin_House exterior walls, strictly through the Main Door,
+        // and cleanly around interior walls and ALL furniture (sofas, beds, tables, chairs, counters, etc.).
+        Vector3 targetPoint = playerOnBoat ? activeBoat.transform.position : targetPlayer.position;
+        bool usingCabinNavPath = false;
+
+        if (!playerOnBoat && CabinNavigationGrid.HasValidGrid)
+        {
+            bool playerInCabin = CabinNavigationGrid.IsPositionInsideCabinFootprint(targetPlayer.position, 0.35f);
+            bool enemyInCabin = CabinNavigationGrid.IsPositionInsideCabinFootprint(transform.position, 0.35f);
+            bool enemyInGrid = CabinNavigationGrid.IsPositionInGridBounds(transform.position, 0.05f);
+            bool playerInGrid = CabinNavigationGrid.IsPositionInGridBounds(targetPlayer.position, 0.05f);
+
+            if (!enemyInGrid && playerInCabin && CabinNavigationGrid.HasMainDoor)
+            {
+                // Far outside the cabin while player is inside -> head straight to the Main Door porch approach
+                targetPoint = CabinNavigationGrid.MainDoorOutsideApproachWorld;
+                cabinPathWaypoints.Clear();
+                cabinPathIndex = 0;
+            }
+            else if (enemyInGrid && (playerInCabin || enemyInCabin || playerInGrid))
+            {
+                // Inside the cabin navigation zone -> compute/follow A* path through Main Door & around furniture
+                Vector3 navGoal = playerInGrid
+                    ? targetPlayer.position
+                    : (CabinNavigationGrid.HasMainDoor ? CabinNavigationGrid.MainDoorOutsideApproachWorld : targetPlayer.position);
+
+                if (Time.time >= nextCabinRepathTime || cabinPathWaypoints.Count == 0 || cabinPathIndex >= cabinPathWaypoints.Count)
+                {
+                    if (CabinNavigationGrid.TryFindPath(transform.position, navGoal, cabinPathWaypoints))
+                    {
+                        cabinPathIndex = 0;
+                    }
+                    else
+                    {
+                        cabinPathWaypoints.Clear();
+                        cabinPathIndex = 0;
+                    }
+                    nextCabinRepathTime = Time.time + 0.32f;
+                }
+
+                // Advance reached waypoints
+                while (cabinPathIndex < cabinPathWaypoints.Count)
+                {
+                    Vector3 wp = cabinPathWaypoints[cabinPathIndex];
+                    float wpDist = Vector2.Distance(
+                        new Vector2(transform.position.x, transform.position.z),
+                        new Vector2(wp.x, wp.z));
+                    if (wpDist <= 0.36f)
+                    {
+                        cabinPathIndex++;
+                    }
+                    else
+                    {
+                        break;
+                    }
+                }
+
+                if (cabinPathIndex < cabinPathWaypoints.Count)
+                {
+                    targetPoint = cabinPathWaypoints[cabinPathIndex];
+                    usingCabinNavPath = true;
+                }
+                else if (playerInCabin && !enemyInCabin && CabinNavigationGrid.HasMainDoor)
+                {
+                    targetPoint = CabinNavigationGrid.MainDoorCenterWorld;
+                }
+            }
+            else
+            {
+                cabinPathWaypoints.Clear();
+                cabinPathIndex = 0;
+            }
+        }
+
+        Vector3 toTarget = targetPoint - transform.position;
+        toTarget.y = 0f;
+        float horizDist = toTarget.magnitude;
+
+        if (horizDist > 0.05f)
+        {
+            RotateTowardDirection(toTarget.normalized, currentPitchTilt, currentRollTilt);
+        }
+
+        if (horizDist > 0.08f)
         {
             Vector3 desiredDir = toTarget.normalized;
-            float stepDist = moveSpeed * Time.deltaTime;
+            float stepDist = Mathf.Min(moveSpeed * Time.deltaTime, usingCabinNavPath ? horizDist + 0.08f : moveSpeed * Time.deltaTime);
 
-            // Solid obstacle collision & smooth multi-ray steering around tree trunks, walls, and fences
-            Vector3 moveDir = ResolveLandObstacleSteering(desiredDir, stepDist, out bool blockedStraight);
+            // Open closed Main Door or interior cabin door smoothly when reaching the threshold
+            if (!playerOnBoat && CabinNavigationGrid.HasValidGrid
+                && CabinNavigationGrid.IsPositionInGridBounds(transform.position, -1.5f))
+            {
+                if (CabinNavigationGrid.TryOpenClosedDoorNear(transform.position, desiredDir, 1.55f, out bool wasMainDoor))
+                {
+                    doorOpenPauseUntil = Time.time + 0.38f;
+                    SetAnimatorFloat("Speed", 0f);
+                    if (wasMainDoor && !isJumpscareApparition && Time.time - lastCabinDoorBreachNotifyTime >= 6.0f)
+                    {
+                        lastCabinDoorBreachNotifyTime = Time.time;
+                        DeadweightHUD.Instance?.ShowNotification("The front door swung open—something entered the cabin!", 2.8f);
+                    }
+                    return;
+                }
+            }
+
+            // Follow exact A* cabin waypoints inside/around the house; use reactive steering in open harbor/woods
+            bool blockedStraight = false;
+            Vector3 moveDir;
+            if (usingCabinNavPath)
+            {
+                moveDir = desiredDir;
+                blockedStraight = IsPathBlockedBySolidObstacle(transform.position, desiredDir, Mathf.Max(0.45f, stepDist + 0.28f), out _);
+            }
+            else
+            {
+                moveDir = ResolveLandObstacleSteering(desiredDir, stepDist, out blockedStraight);
+            }
+
             if (moveDir.sqrMagnitude > 0.001f)
             {
                 RotateTowardDirection(moveDir, currentPitchTilt, currentRollTilt);
             }
 
             Vector3 nextPos = transform.position + moveDir * stepDist;
+            bool canMove = CanEnemyMoveTo(transform.position, nextPos, out Vector3 blockerNormal);
 
-            // Final short safety check so enemy physically collides with tree trunks/walls and never clips through
-            if (IsPathBlockedBySolidObstacle(transform.position, moveDir, stepDist + 0.36f, out Vector3 blockerNormal))
+            // Strict anti-penetration guard: NEVER pass through walls, closed doors, or furniture!
+            if (!canMove)
             {
                 Vector3 slideDir = Vector3.ProjectOnPlane(moveDir, blockerNormal);
                 slideDir.y = 0f;
-                if (slideDir.sqrMagnitude > 0.01f && !IsPathBlockedBySolidObstacle(transform.position, slideDir.normalized, stepDist + 0.32f, out _))
+                bool slid = false;
+
+                if (slideDir.sqrMagnitude > 0.01f)
                 {
-                    nextPos = transform.position + slideDir.normalized * (stepDist * 0.85f);
+                    Vector3 slideCandidate = transform.position + slideDir.normalized * (stepDist * 0.78f);
+                    if (CanEnemyMoveTo(transform.position, slideCandidate, out _))
+                    {
+                        nextPos = slideCandidate;
+                        slid = true;
+                    }
                 }
-                else
+
+                if (!slid)
                 {
-                    // Push cleanly off the obstacle normal and flip strafe bias so enemy never wedges
-                    nextPos = transform.position + new Vector3(blockerNormal.x, 0f, blockerNormal.z).normalized * (stepDist * 0.5f);
+                    // Stay strictly outside the wall/furniture and force immediate repath / strafe flip
                     obstacleStrafeSign = -obstacleStrafeSign;
                     committedSteerTimer = 0f;
-                }
-            }
-
-            if (EnemySpawner.IsPositionInCabinSafeZone(nextPos, extraPadding: 1.5f))
-            {
-                // Steer around the Cabin safe zone perimeter instead of freezing in place
-                Vector3 tangent = Vector3.Cross(Vector3.up, desiredDir).normalized * obstacleStrafeSign;
-                Vector3 altPos = transform.position + tangent * stepDist;
-                if (!EnemySpawner.IsPositionInCabinSafeZone(altPos, extraPadding: 1.5f)
-                    && !IsPathBlockedBySolidObstacle(transform.position, tangent, stepDist + 0.45f, out _))
-                {
-                    nextPos = altPos;
-                }
-                else
-                {
+                    nextCabinRepathTime = 0f;
                     SetAnimatorFloat("Speed", 0f);
                     return;
                 }
             }
 
             float waveY = BlackwaterWaterPhysics.SampleWaveHeight(nextPos);
-            bool hasDryGround = TrySampleDryGround(nextPos, transform.position.y + 1.15f, out float groundY, out _);
+            bool hasDryGround = TrySampleDryGround(nextPos, transform.position.y + 0.50f, out float groundY, out _);
 
             if (hasDryGround && groundY > waveY + 0.04f)
             {
-                // Stay smoothly grounded on dry terrain or wooden pier planks
+                // Stay smoothly grounded on dry terrain, cabin floor, or wooden pier planks
                 nextPos.y = Mathf.Lerp(transform.position.y, groundY + groundSnapOffset, 1f - Mathf.Exp(-18f * Time.deltaTime));
                 transform.position = nextPos;
                 SetAnimatorFloat("Speed", 1f);
@@ -466,9 +587,9 @@ public class ShadowEnemy : MonoBehaviour, IDamageable
                 SetAnimatorBool("IsSwimming", false);
             }
 
-            // Anti-stuck watchdog: if horizontal progress stalls against corners/trees, flip side & commit clear escape ray
+            // Anti-stuck watchdog: if horizontal progress stalls against corners/furniture/trees, force repath & flip bias
             stuckCheckTimer += Time.deltaTime;
-            if (stuckCheckTimer >= 1.25f)
+            if (stuckCheckTimer >= 1.0f)
             {
                 float movedHoriz = Vector2.Distance(
                     new Vector2(transform.position.x, transform.position.z),
@@ -476,11 +597,15 @@ public class ShadowEnemy : MonoBehaviour, IDamageable
                 stuckCheckPos = transform.position;
                 stuckCheckTimer = 0f;
 
-                if (movedHoriz < 0.28f && (blockedStraight || horizDist > attackRange + 0.5f))
+                if (movedHoriz < 0.24f && (blockedStraight || playerHorizDist > attackRange + 0.4f))
                 {
                     obstacleStrafeSign = -obstacleStrafeSign;
-                    committedSteerDir = FindClearestEscapeDirection(desiredDir);
-                    committedSteerTimer = 1.1f;
+                    nextCabinRepathTime = 0f;
+                    if (!usingCabinNavPath)
+                    {
+                        committedSteerDir = FindClearestEscapeDirection(desiredDir);
+                        committedSteerTimer = 1.0f;
+                    }
                 }
             }
         }
@@ -556,27 +681,68 @@ public class ShadowEnemy : MonoBehaviour, IDamageable
     private bool IsPathBlockedBySolidObstacle(Vector3 origin, Vector3 horizDir, float distance, out Vector3 blockerNormal)
     {
         blockerNormal = -horizDir;
-        Vector3 p1 = origin + Vector3.up * 0.48f;
-        Vector3 p2 = origin + Vector3.up * 1.65f;
-        const float radius = 0.40f;
+        horizDir.y = 0f;
+        if (horizDir.sqrMagnitude < 0.0001f) return false;
+        horizDir.Normalize();
 
+        // 1. Check solid cabin furniture OBBs (includes dining chairs, tables, sofas, beds, counters)
+        Vector3 endProbe = origin + horizDir * Mathf.Min(distance, 1.35f);
+        if (CabinNavigationGrid.DoesSegmentHitCabinFurniture(origin, endProbe, 0.24f))
+        {
+            blockerNormal = -horizDir;
+            return true;
+        }
+
+        // 2. Multi-height horizontal raycasts catch paper-thin MeshCollider walls, windowsills,
+        //    closed doors, and low furniture (coffee tables, beds, sofas) without normal.y bypass!
         int waterLayer = LayerMask.NameToLayer("Water");
-        RaycastHit[] hits = Physics.CapsuleCastAll(p1, p2, radius, horizDir, distance, ~0, QueryTriggerInteraction.Ignore);
-        if (hits == null || hits.Length == 0) return false;
+        float rayDist = distance + 0.22f;
+        float[] probeHeights = { 0.34f, 0.78f, 1.36f };
+        Vector3 perp = Vector3.Cross(Vector3.up, horizDir).normalized * 0.19f;
 
         float bestDist = float.MaxValue;
         bool blocked = false;
 
+        for (int hi = 0; hi < probeHeights.Length; hi++)
+        {
+            float y = origin.y + probeHeights[hi];
+            Vector3 baseOrigin = new Vector3(origin.x, y, origin.z);
+            for (int side = -1; side <= 1; side++)
+            {
+                Vector3 rayOrigin = side == 0 ? baseOrigin : (baseOrigin + perp * side);
+                int hitCount = Physics.RaycastNonAlloc(rayOrigin, horizDir, obstacleRayBuffer, rayDist, ~0, QueryTriggerInteraction.Ignore);
+                for (int i = 0; i < hitCount; i++)
+                {
+                    RaycastHit h = obstacleRayBuffer[i];
+                    if (!IsColliderSolidBlocker(h.collider, origin.y, waterLayer, out bool isFurniture)) continue;
+                    // Allow walkable floor/ramps ONLY when not furniture and below knee height
+                    if (!isFurniture && h.normal.y > 0.65f && h.point.y <= origin.y + 0.28f) continue;
+
+                    if (h.distance < bestDist)
+                    {
+                        bestDist = h.distance;
+                        blockerNormal = h.normal;
+                        blocked = true;
+                    }
+                }
+            }
+        }
+
+        if (blocked) return true;
+
+        // 3. CapsuleCast sweep for wider props (tree trunks, fence posts, building pillars)
+        Vector3 p1 = origin + Vector3.up * 0.56f;
+        Vector3 p2 = origin + Vector3.up * 1.56f;
+        const float radius = 0.26f;
+
+        RaycastHit[] hits = Physics.CapsuleCastAll(p1, p2, radius, horizDir, distance, ~0, QueryTriggerInteraction.Ignore);
+        if (hits == null || hits.Length == 0) return false;
+
         for (int i = 0; i < hits.Length; i++)
         {
             RaycastHit h = hits[i];
-            if (h.collider == null) continue;
-            if (h.collider.transform.IsChildOf(transform)) continue;
-            if (waterLayer >= 0 && h.collider.gameObject.layer == waterLayer) continue;
-            if (h.collider.GetComponentInParent<BasicBehaviour>() != null) continue;
-            if (h.collider.GetComponentInParent<ShadowEnemy>() != null) continue;
-            // Ignore flat/walkable ground, ramps, and low steps (normal.y > 0.60)
-            if (h.normal.y > 0.60f) continue;
+            if (!IsColliderSolidBlocker(h.collider, origin.y, waterLayer, out bool isFurniture)) continue;
+            if (!isFurniture && h.normal.y > 0.65f && h.point.y <= origin.y + 0.28f) continue;
 
             if (h.distance < bestDist)
             {
@@ -587,6 +753,112 @@ public class ShadowEnemy : MonoBehaviour, IDamageable
         }
 
         return blocked;
+    }
+
+    private bool CanEnemyMoveTo(Vector3 fromPos, Vector3 toPos, out Vector3 blockerNormal)
+    {
+        blockerNormal = (fromPos - toPos);
+        blockerNormal.y = 0f;
+        if (blockerNormal.sqrMagnitude > 0.0001f) blockerNormal.Normalize();
+        else blockerNormal = -transform.forward;
+
+        Vector3 delta = toPos - fromPos;
+        delta.y = 0f;
+        float dist = delta.magnitude;
+        if (dist < 0.0005f) return true;
+        Vector3 dir = delta / dist;
+
+        // 1. Strict furniture OBB check (blocks ALL cabin furniture including chairs & table footprints,
+        //    with 2cm hysteresis relative to CabinNavigationGrid's 0.24m bake radius so waypoints never snag)
+        if (CabinNavigationGrid.IsBlockedByCabinFurniture(toPos, 0.22f)
+            || CabinNavigationGrid.DoesSegmentHitCabinFurniture(fromPos, toPos, 0.21f))
+        {
+            return false;
+        }
+
+        int waterLayer = LayerMask.NameToLayer("Water");
+
+        // 2. Multi-height segment raycast from current position through destination + body radius
+        float rayLen = dist + 0.24f;
+        float[] heights = { 0.34f, 0.78f, 1.36f };
+        Vector3 perp = Vector3.Cross(Vector3.up, dir).normalized * 0.18f;
+        for (int hi = 0; hi < heights.Length; hi++)
+        {
+            Vector3 oCenter = new Vector3(fromPos.x, fromPos.y + heights[hi], fromPos.z);
+            for (int side = -1; side <= 1; side++)
+            {
+                Vector3 ro = side == 0 ? oCenter : (oCenter + perp * side);
+                int count = Physics.RaycastNonAlloc(ro, dir, obstacleRayBuffer, rayLen, ~0, QueryTriggerInteraction.Ignore);
+                for (int i = 0; i < count; i++)
+                {
+                    RaycastHit h = obstacleRayBuffer[i];
+                    if (!IsColliderSolidBlocker(h.collider, fromPos.y, waterLayer, out bool isFurniture)) continue;
+                    if (!isFurniture && h.normal.y > 0.65f && h.point.y <= fromPos.y + 0.28f) continue;
+                    blockerNormal = h.normal;
+                    return false;
+                }
+            }
+        }
+
+        // 3. Destination capsule overlap check so enemy never lands inside any solid wall or furniture collider
+        Vector3 capBottom = new Vector3(toPos.x, toPos.y + 0.56f, toPos.z);
+        Vector3 capTop = new Vector3(toPos.x, toPos.y + 1.56f, toPos.z);
+        int overlapCount = Physics.OverlapCapsuleNonAlloc(capBottom, capTop, 0.23f, obstacleOverlapBuffer, ~0, QueryTriggerInteraction.Ignore);
+        for (int i = 0; i < overlapCount; i++)
+        {
+            Collider c = obstacleOverlapBuffer[i];
+            if (!IsColliderSolidBlocker(c, toPos.y, waterLayer, out _)) continue;
+            return false;
+        }
+
+        return true;
+    }
+
+    private bool IsWallBetween(Vector3 fromPos, Vector3 toPos)
+    {
+        Vector3 a = new Vector3(fromPos.x, fromPos.y + 1.15f, fromPos.z);
+        Vector3 b = new Vector3(toPos.x, toPos.y + 1.15f, toPos.z);
+        Vector3 delta = b - a;
+        float dist = delta.magnitude;
+        if (dist < 0.05f) return false;
+        Vector3 dir = delta / dist;
+
+        int waterLayer = LayerMask.NameToLayer("Water");
+        int count = Physics.RaycastNonAlloc(a, dir, obstacleRayBuffer, dist, ~0, QueryTriggerInteraction.Ignore);
+        for (int i = 0; i < count; i++)
+        {
+            RaycastHit h = obstacleRayBuffer[i];
+            if (!IsColliderSolidBlocker(h.collider, fromPos.y, waterLayer, out bool isFurniture)) continue;
+            // Walls and closed doors block attacks across them; low waist-height furniture does not block chest-level swing
+            if (isFurniture && h.collider.bounds.max.y < fromPos.y + 1.25f) continue;
+            return true;
+        }
+        return false;
+    }
+
+    private bool IsColliderSolidBlocker(Collider col, float footY, int waterLayer, out bool isFurniture)
+    {
+        isFurniture = false;
+        if (col == null || !col.enabled || col.isTrigger) return false;
+        if (col.transform.IsChildOf(transform)) return false;
+        if (waterLayer >= 0 && col.gameObject.layer == waterLayer) return false;
+        if (col.GetComponentInParent<BasicBehaviour>() != null) return false;
+        if (col.GetComponentInParent<ShadowEnemy>() != null) return false;
+        if (col.GetComponentInParent<BossEnemy>() != null) return false;
+        if (col.GetComponentInParent<BoatController>() != null) return false;
+
+        string n = col.gameObject.name.ToLowerInvariant();
+        if (n == "plane" || n.Contains("groundcollider") || n.Contains("safetyfloor") || n.Contains("walkablefloorsafety"))
+        {
+            return false;
+        }
+
+        Bounds b = col.bounds;
+        if (b.max.y <= footY + 0.14f) return false;
+        if (b.min.y >= footY + 1.95f) return false;
+
+        isFurniture = CabinNavigationGrid.IsFurnitureCollider(col);
+        return true;
     }
 
     // -------------------------------------------------------------------------
@@ -1238,6 +1510,8 @@ public class ShadowEnemy : MonoBehaviour, IDamageable
             if (hit.collider.GetComponentInParent<ShadowEnemy>() != null) continue;
             if (hit.collider.GetComponentInParent<BossEnemy>() != null) continue;
             if (hit.collider.GetComponentInParent<BoatController>() != null) continue;
+            if (CabinNavigationGrid.IsFurnitureCollider(hit.collider)) continue;
+            if (CabinNavigationGrid.IsDoorLeafCollider(hit.collider)) continue;
             if (waterLayer >= 0 && hit.collider.gameObject.layer == waterLayer) continue;
             if (hit.collider.gameObject.name.IndexOf("Water", System.StringComparison.OrdinalIgnoreCase) >= 0) continue;
             if (hit.normal.y < 0.45f) continue;

@@ -121,7 +121,8 @@ public class ObjectiveDirectionalIndicator : MonoBehaviour
             || (CutsceneDialogueManager.Instance != null && CutsceneDialogueManager.Instance.IsPlaying)
             || (GraveEpilogueCutscene.Instance != null && GraveEpilogueCutscene.Instance.IsPlaying)
             || (LeviathanAmbushCutscene.Instance != null && LeviathanAmbushCutscene.Instance.IsPlaying)
-            || (InsanityManager.Instance != null && InsanityManager.Instance.IsBedSequenceActive);
+            || (InsanityManager.Instance != null && InsanityManager.Instance.IsBedSequenceActive)
+            || (cachedBasementDoor != null && cachedBasementDoor.IsCutscenePlaying);
 
         Camera cam = Camera.main;
         if (hideAll || cam == null)

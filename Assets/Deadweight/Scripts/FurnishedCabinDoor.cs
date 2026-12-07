@@ -17,6 +17,109 @@ public class FurnishedCabinDoor : MonoBehaviour
     private bool isOpen;
     private bool playerInRange;
 
+    public bool IsOpen => isOpen;
+
+    public bool IsMainFrontDoor
+    {
+        get
+        {
+            if (!string.IsNullOrEmpty(doorLabel) &&
+                doorLabel.IndexOf("Front", System.StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return true;
+            }
+
+            Transform doorRoot = doorAnimator != null ? doorAnimator.transform : transform.parent;
+            if (doorRoot != null &&
+                doorRoot.name.IndexOf("Double", System.StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return true;
+            }
+
+            return false;
+        }
+    }
+
+    public Transform DoorRoot => doorAnimator != null ? doorAnimator.transform : (transform.parent != null ? transform.parent : transform);
+
+    public IReadOnlyList<Collider> LeafColliders
+    {
+        get
+        {
+            if (leafColliders.Count == 0) CacheLeafColliders();
+            return leafColliders;
+        }
+    }
+
+    public bool ContainsCollider(Collider col)
+    {
+        if (col == null) return false;
+        if (col.gameObject == gameObject) return true;
+        if (leafColliders.Count == 0) CacheLeafColliders();
+        for (int i = 0; i < leafColliders.Count; i++)
+        {
+            if (leafColliders[i] == col) return true;
+        }
+        Transform root = DoorRoot;
+        return root != null && col.transform.IsChildOf(root);
+    }
+
+    public Vector3 GetDoorWorldCenter()
+    {
+        Transform root = DoorRoot;
+        if (root != null)
+        {
+            Renderer[] rends = root.GetComponentsInChildren<Renderer>(true);
+            bool hasBounds = false;
+            Bounds combined = default;
+            for (int i = 0; i < rends.Length; i++)
+            {
+                if (rends[i] == null) continue;
+                if (!hasBounds)
+                {
+                    combined = rends[i].bounds;
+                    hasBounds = true;
+                }
+                else
+                {
+                    combined.Encapsulate(rends[i].bounds);
+                }
+            }
+            if (hasBounds) return combined.center;
+        }
+        return transform.position;
+    }
+
+    public bool OpenByEnemy()
+    {
+        if (isOpen) return false;
+        SetOpen(true);
+        return true;
+    }
+
+    public void SetOpen(bool open)
+    {
+        if (isOpen == open)
+        {
+            ApplyLeafColliderState();
+            return;
+        }
+
+        isOpen = open;
+        if (doorAnimator != null)
+        {
+            if (!doorAnimator.enabled) doorAnimator.enabled = true;
+            if (openBoolParams.Count == 0) DiscoverBoolParameters();
+
+            foreach (string param in openBoolParams)
+            {
+                doorAnimator.SetBool(param, isOpen);
+            }
+        }
+
+        ApplyLeafColliderState();
+    }
+
     void Reset()
     {
         Collider col = GetComponent<Collider>();
@@ -72,18 +175,7 @@ public class FurnishedCabinDoor : MonoBehaviour
 
     public void ToggleDoor()
     {
-        isOpen = !isOpen;
-        if (doorAnimator == null) return;
-
-        if (!doorAnimator.enabled) doorAnimator.enabled = true;
-        if (openBoolParams.Count == 0) DiscoverBoolParameters();
-
-        foreach (string param in openBoolParams)
-        {
-            doorAnimator.SetBool(param, isOpen);
-        }
-
-        ApplyLeafColliderState();
+        SetOpen(!isOpen);
     }
 
     private void CacheLeafColliders()

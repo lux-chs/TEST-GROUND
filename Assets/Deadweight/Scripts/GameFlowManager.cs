@@ -60,7 +60,11 @@ public class GameFlowManager : MonoBehaviour
 
     public void WirePauseButtons()
     {
+        ResolvePausePanelAndButtons();
         EnsurePauseAchievementsButton();
+        LayoutPauseButtonsEvenly();
+        EnsurePauseCanvasAndRaycaster();
+
         BindPauseBtn(resumeButton, ResumeFromPause);
         BindPauseBtn(pauseAchievementsButton, () => DeadweightAchievementUI.GetOrCreate()?.OpenFromMenuPanel(pausePanel));
         BindPauseBtn(pauseSettingsButton, () => DeadweightMenuLobby.Instance?.OpenSettingsFromPause());
@@ -68,43 +72,114 @@ public class GameFlowManager : MonoBehaviour
         BindPauseBtn(pauseQuitButton, () => DeadweightMenuLobby.Instance?.QuitGame());
     }
 
+    private void ResolvePausePanelAndButtons()
+    {
+        if (pausePanel == null)
+        {
+            DeadweightHUD hud = DeadweightHUD.Instance ?? FindAnyObjectByType<DeadweightHUD>();
+            if (hud != null)
+            {
+                Transform found = hud.transform.Find("PausePanel");
+                if (found != null) pausePanel = found.gameObject;
+            }
+        }
+        if (pausePanel == null) return;
+
+        Transform p = pausePanel.transform;
+        if (resumeButton == null) resumeButton = FindChildButton(p, "ResumeBtn");
+        if (pauseAchievementsButton == null) pauseAchievementsButton = FindChildButton(p, "PauseAchievementsBtn");
+        if (pauseSettingsButton == null) pauseSettingsButton = FindChildButton(p, "PauseSettingsBtn");
+        if (pauseLobbyButton == null) pauseLobbyButton = FindChildButton(p, "PauseLobbyBtn");
+        if (pauseQuitButton == null) pauseQuitButton = FindChildButton(p, "PauseQuitBtn");
+    }
+
+    private static Button FindChildButton(Transform parent, string childName)
+    {
+        if (parent == null) return null;
+        Transform t = parent.Find(childName);
+        return t != null ? t.GetComponent<Button>() : null;
+    }
+
     private void EnsurePauseAchievementsButton()
     {
         if (pausePanel == null || pauseAchievementsButton != null) return;
-        Transform existing = pausePanel.transform.Find("PauseAchievementsBtn");
-        if (existing != null)
-        {
-            pauseAchievementsButton = existing.GetComponent<Button>();
-            return;
-        }
-
-        // Re-space existing pause buttons cleanly to fit Achievements
-        SetButtonAnchorY(resumeButton, 0.72f);
         pauseAchievementsButton = DeadweightUIBuilder.CreateButton(
             pausePanel.transform, "PauseAchievementsBtn", "ACHIEVEMENTS",
-            new Vector2(0.5f, 0.57f), new Vector2(420f, 52f), new Color(0.32f, 0.25f, 0.14f, 1f), 20);
-        SetButtonAnchorY(pauseSettingsButton, 0.43f);
-        SetButtonAnchorY(pauseLobbyButton, 0.29f);
-        SetButtonAnchorY(pauseQuitButton, 0.15f);
+            new Vector2(0.5f, 0.60f), new Vector2(420f, 50f), new Color(0.32f, 0.25f, 0.14f, 1f), 20);
     }
 
-    private static void SetButtonAnchorY(Button btn, float anchorY)
+    private void LayoutPauseButtonsEvenly()
+    {
+        SetButtonLayout(resumeButton, 0.75f, 50f);
+        SetButtonLayout(pauseAchievementsButton, 0.60f, 50f);
+        SetButtonLayout(pauseSettingsButton, 0.45f, 50f);
+        SetButtonLayout(pauseLobbyButton, 0.30f, 50f);
+        SetButtonLayout(pauseQuitButton, 0.15f, 50f);
+    }
+
+    private static void SetButtonLayout(Button btn, float anchorY, float height)
     {
         if (btn == null) return;
         RectTransform rt = btn.GetComponent<RectTransform>();
         if (rt == null) return;
-        rt.anchorMin = new Vector2(rt.anchorMin.x, anchorY);
-        rt.anchorMax = new Vector2(rt.anchorMax.x, anchorY);
-        rt.anchoredPosition = new Vector2(rt.anchoredPosition.x, 0f);
+        rt.anchorMin = new Vector2(0.5f, anchorY);
+        rt.anchorMax = new Vector2(0.5f, anchorY);
+        rt.pivot = new Vector2(0.5f, 0.5f);
+        rt.anchoredPosition = Vector2.zero;
+        rt.sizeDelta = new Vector2(rt.sizeDelta.x > 10f ? rt.sizeDelta.x : 420f, height);
+    }
+
+    private void EnsurePauseCanvasAndRaycaster()
+    {
+        if (pausePanel == null) return;
+
+        // Give PausePanel its own sorting override + GraphicRaycaster above HUD (10) & Lobby (50), below Achievements (95)
+        Canvas pauseCanvas = pausePanel.GetComponent<Canvas>();
+        if (pauseCanvas == null) pauseCanvas = pausePanel.AddComponent<Canvas>();
+        pauseCanvas.overrideSorting = true;
+        pauseCanvas.sortingOrder = 80;
+
+        GraphicRaycaster raycaster = pausePanel.GetComponent<GraphicRaycaster>();
+        if (raycaster == null) raycaster = pausePanel.AddComponent<GraphicRaycaster>();
+        raycaster.enabled = true;
+
+        // Ensure no CanvasGroup on PausePanel or its parents blocks interaction
+        CanvasGroup cg = pausePanel.GetComponent<CanvasGroup>();
+        if (cg != null)
+        {
+            cg.interactable = true;
+            cg.blocksRaycasts = true;
+        }
+
+        // Guarantee non-interactive full-screen HUD overlays never swallow raycasts
+        if (DeadweightHUD.Instance != null && DeadweightHUD.Instance.vignetteOverlay != null)
+        {
+            DeadweightHUD.Instance.vignetteOverlay.raycastTarget = false;
+        }
+
+        pausePanel.transform.SetAsLastSibling();
     }
 
     private static void BindPauseBtn(Button btn, UnityEngine.Events.UnityAction action)
     {
         if (btn == null) return;
-        if (btn.GetComponent<UIButtonHoverFX>() == null)
+        btn.interactable = true;
+        Image img = btn.GetComponent<Image>();
+        if (img != null) img.raycastTarget = true;
+
+        // Keep button label text from intercepting raycasts unnecessarily
+        foreach (Graphic g in btn.GetComponentsInChildren<Graphic>(true))
         {
-            UIButtonHoverFX fx = btn.gameObject.AddComponent<UIButtonHoverFX>();
-            Image img = btn.GetComponent<Image>();
+            if (g != null && g.gameObject != btn.gameObject)
+            {
+                g.raycastTarget = false;
+            }
+        }
+
+        UIButtonHoverFX fx = btn.GetComponent<UIButtonHoverFX>();
+        if (fx == null)
+        {
+            fx = btn.gameObject.AddComponent<UIButtonHoverFX>();
             if (img != null) fx.baseColor = img.color;
         }
         btn.onClick.RemoveAllListeners();
@@ -273,9 +348,15 @@ public class GameFlowManager : MonoBehaviour
 
         if (currentState == GameState.Playing)
         {
+            DeadweightUIBuilder.EnsureEventSystemReady();
             currentState = GameState.Paused;
             Time.timeScale = 0f;
-            if (pausePanel != null) pausePanel.SetActive(true);
+            ResolvePausePanelAndButtons();
+            if (pausePanel != null)
+            {
+                pausePanel.SetActive(true);
+            }
+            WirePauseButtons();
             UnlockCursor();
         }
         else if (currentState == GameState.Paused)
