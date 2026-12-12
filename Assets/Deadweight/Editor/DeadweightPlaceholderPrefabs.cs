@@ -188,16 +188,71 @@ public static class DeadweightPlaceholderPrefabs
         }
     }
 
-    private static void CreateWifeBossPrefab()
+    public static void CreateWifeBossPrefab()
     {
+        EnsureFolder("Assets/Deadweight", "Prefabs");
+        EnsureFolder("Assets", "Resources");
+        EnsureFolder("Assets/Resources", "Deadweight");
+
         GameObject root = new GameObject("Wife_Boss_Placeholder");
-        CreatePart("Body", PrimitiveType.Capsule, root.transform, new Vector3(0f, 1f, 0f), new Vector3(0.95f, 1.05f, 0.95f), new Color(0.15f, 0.14f, 0.18f));
-        CreatePart("Veil", PrimitiveType.Cube, root.transform, new Vector3(0f, 1.65f, -0.1f), new Vector3(0.7f, 0.9f, 0.5f), new Color(0.65f, 0.68f, 0.75f));
+
+        GameObject wifeModel = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Deadweight/Models/Characters/TheWife.fbx");
+        if (wifeModel != null)
+        {
+            GameObject instance = (GameObject)PrefabUtility.InstantiatePrefab(wifeModel, root.transform);
+            if (instance == null) instance = Object.Instantiate(wifeModel, root.transform);
+            instance.name = "CharacterModel";
+            instance.transform.localPosition = Vector3.zero;
+            instance.transform.localRotation = Quaternion.identity;
+            instance.transform.localScale = Vector3.one;
+
+            foreach (Collider c in instance.GetComponentsInChildren<Collider>(true))
+            {
+                if (!PrefabUtility.IsPartOfPrefabInstance(c)) Object.DestroyImmediate(c);
+                else c.enabled = false;
+            }
+            foreach (Rigidbody rb in instance.GetComponentsInChildren<Rigidbody>(true))
+            {
+                if (!PrefabUtility.IsPartOfPrefabInstance(rb)) Object.DestroyImmediate(rb);
+            }
+
+            Material wifeMat = AssetDatabase.LoadAssetAtPath<Material>("Assets/Deadweight/Materials/Characters/Mat_TheWife.mat");
+            if (wifeMat != null)
+            {
+                foreach (Renderer r in instance.GetComponentsInChildren<Renderer>(true))
+                {
+                    if (!(r is MeshRenderer) && !(r is SkinnedMeshRenderer)) continue;
+                    int count = Mathf.Max(1, r.sharedMaterials != null ? r.sharedMaterials.Length : 1);
+                    Material[] mats = new Material[count];
+                    for (int i = 0; i < count; i++) mats[i] = wifeMat;
+                    r.sharedMaterials = mats;
+                }
+            }
+
+            Animator anim = instance.GetComponent<Animator>();
+            if (anim == null) anim = instance.AddComponent<Animator>();
+            RuntimeAnimatorController bossCtrl = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>("Assets/Deadweight/Animations/WifeBoss_Idle.controller");
+            if (bossCtrl == null) bossCtrl = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>("Assets/Deadweight/Animations/NPC_Idle.controller");
+            if (bossCtrl != null) anim.runtimeAnimatorController = bossCtrl;
+            anim.applyRootMotion = false;
+            anim.cullingMode = AnimatorCullingMode.CullUpdateTransforms;
+        }
+        else
+        {
+            CreatePart("Body", PrimitiveType.Capsule, root.transform, new Vector3(0f, 1f, 0f), new Vector3(0.95f, 1.05f, 0.95f), new Color(0.15f, 0.14f, 0.18f));
+            CreatePart("Veil", PrimitiveType.Cube, root.transform, new Vector3(0f, 1.65f, -0.1f), new Vector3(0.7f, 0.9f, 0.5f), new Color(0.65f, 0.68f, 0.75f));
+        }
+
         var col = root.AddComponent<CapsuleCollider>();
-        col.center = new Vector3(0f, 1f, 0f);
-        col.height = 2f;
+        col.center = new Vector3(0f, 0.96f, 0f);
+        col.radius = 0.42f;
+        col.height = 1.92f;
         root.AddComponent<BossEnemy>();
-        SaveAsPrefab(root, "Wife_Boss_Placeholder");
+
+        string prefabPath = $"{PrefabFolder}/Wife_Boss_Placeholder.prefab";
+        PrefabUtility.SaveAsPrefabAsset(root, prefabPath);
+        PrefabUtility.SaveAsPrefabAsset(root, "Assets/Resources/Deadweight/Wife_Boss.prefab");
+        Object.DestroyImmediate(root);
     }
 
     private static void CreateFlowersPrefab()

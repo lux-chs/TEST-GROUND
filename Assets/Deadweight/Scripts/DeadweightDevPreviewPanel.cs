@@ -51,13 +51,20 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
 
     private GameObject canvasRoot;
     private GameObject panelRoot;
+    private CanvasGroup panelCanvasGroup;
     private GameObject miniBadgeRoot;
     private TextMeshProUGUI statusLabel;
     private TextMeshProUGUI freeCamButtonLabel;
     private TextMeshProUGUI parkCamButtonLabel;
     private TextMeshProUGUI timeScaleLabel;
+    private GameObject cutscenesListRoot;
+    private GameObject animationsListRoot;
+    private Image cutscenesTabBg;
+    private Image animationsTabBg;
+    private ScrollRect scenarioScrollRect;
 
     private bool isPanelOpen;
+    private bool hiddenDuringCutscene;
     private bool isFreeCamActive;
     private bool isFreeCamParked; // True = camera stays frozen at angle while player moves
     private bool hasManualFreeCamPlacement;
@@ -145,13 +152,31 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
 
     private void Update()
     {
-        // F9 can only CLOSE the panel. Opening is done from Settings > DEVELOPER PANEL (password).
-        if (isPanelOpen && Input.GetKeyDown(KeyCode.F9))
+        // Temporarily hide the Dev Panel while a cinematic cutscene plays, then automatically show it again afterward.
+        // The panel ONLY actually closes when the user explicitly clicks the CLOSE button.
+        bool cutscenePlaying = IsCinematicCutscenePlaying();
+        if (isPanelOpen && cutscenePlaying)
         {
-            SetPanelOpen(false);
+            if (!hiddenDuringCutscene)
+            {
+                hiddenDuringCutscene = true;
+                ApplyPanelVisibility(visible: false);
+            }
+            return;
+        }
+        else if (hiddenDuringCutscene)
+        {
+            hiddenDuringCutscene = false;
+            if (isPanelOpen)
+            {
+                ApplyPanelVisibility(visible: true);
+                Cursor.lockState = CursorLockMode.None;
+                Cursor.visible = true;
+                UpdateLiveStatusReadout();
+            }
         }
 
-        // Free Cam hotkeys ONLY work while the Developer Panel is open
+        // Free Cam hotkeys ONLY work while the Developer Panel is open & visible
         if (isPanelOpen)
         {
             if (Input.GetKeyDown(KeyCode.F10))
@@ -162,12 +187,6 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
             if (isFreeCamActive && Input.GetKeyDown(KeyCode.F11))
             {
                 ToggleParkFreeCam();
-            }
-
-            if (Input.GetKeyDown(KeyCode.Escape) && BlackwaterInputGuard.TryConsumeEscape())
-            {
-                SetPanelOpen(false);
-                return;
             }
         }
         else if (isFreeCamActive)
@@ -187,10 +206,35 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
         }
     }
 
+    private bool IsCinematicCutscenePlaying()
+    {
+        if (BlackwaterIntroUI.Instance != null && BlackwaterIntroUI.Instance.IsPlaying) return true;
+        if (CutsceneDialogueManager.Instance != null && CutsceneDialogueManager.Instance.IsPlayingCutscene) return true;
+        if (GraveEpilogueCutscene.Instance != null && GraveEpilogueCutscene.Instance.IsPlaying) return true;
+        if (LeviathanAmbushCutscene.Instance != null && LeviathanAmbushCutscene.Instance.IsPlaying) return true;
+        if (ItemUnlockCutscene.Instance != null && ItemUnlockCutscene.Instance.IsPlaying) return true;
+        if (BasementDoor.IsAnyCutscenePlaying) return true;
+        if (BlackwaterInputGuard.IsCameraTransitionActive) return true;
+        return false;
+    }
+
+    private void ApplyPanelVisibility(bool visible)
+    {
+        if (panelRoot == null) return;
+        if (panelCanvasGroup == null)
+        {
+            panelCanvasGroup = panelRoot.GetComponent<CanvasGroup>();
+            if (panelCanvasGroup == null) panelCanvasGroup = panelRoot.AddComponent<CanvasGroup>();
+        }
+        panelCanvasGroup.alpha = visible ? 1f : 0f;
+        panelCanvasGroup.blocksRaycasts = visible;
+        panelCanvasGroup.interactable = visible;
+    }
+
     private void LateUpdate()
     {
         // Strictly lock Main Camera at the developer's placed Free Cam transform (never follows player)
-        if (isPanelOpen && isFreeCamActive)
+        if (isPanelOpen && !hiddenDuringCutscene && isFreeCamActive)
         {
             Camera cam = Camera.main;
             if (cam != null)
@@ -205,14 +249,22 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
     public void SetPanelOpen(bool open)
     {
         isPanelOpen = open;
-        if (panelRoot != null) panelRoot.SetActive(open);
+        hiddenDuringCutscene = open && IsCinematicCutscenePlaying();
+        if (panelRoot != null)
+        {
+            panelRoot.SetActive(open);
+            ApplyPanelVisibility(open && !hiddenDuringCutscene);
+        }
         if (miniBadgeRoot != null) miniBadgeRoot.SetActive(false); // On-screen dev button is hidden; access via Settings only
 
         if (open)
         {
-            Cursor.lockState = CursorLockMode.None;
-            Cursor.visible = true;
-            UpdateLiveStatusReadout();
+            if (!hiddenDuringCutscene)
+            {
+                Cursor.lockState = CursorLockMode.None;
+                Cursor.visible = true;
+                UpdateLiveStatusReadout();
+            }
         }
         else
         {
@@ -374,8 +426,8 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
         if (player == null) return;
 
         HotbarManager hotbar = FindAnyObjectByType<HotbarManager>();
-        BoatController boat = BoatController.ActiveBoat ?? FindAnyObjectByType<BoatController>();
-        InsanityManager insanity = InsanityManager.Instance ?? FindAnyObjectByType<InsanityManager>();
+        BoatController boat = BoatController.ActiveBoat != null ? BoatController.ActiveBoat : FindAnyObjectByType<BoatController>();
+        InsanityManager insanity = InsanityManager.Instance != null ? InsanityManager.Instance : FindAnyObjectByType<InsanityManager>();
         PlayerWaterSwimming swim = player.GetComponent<PlayerWaterSwimming>();
 
         // Ensure boat is disembarked before teleporting on-foot scenarios
@@ -512,7 +564,6 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
 
             case PreviewScenario.CutsceneOpeningIntro:
                 SetFreeCamActive(false);
-                SetPanelOpen(false);
                 if (BlackwaterIntroUI.Instance != null)
                 {
                     BlackwaterIntroUI.Instance.PlayIntroSequence(() =>
@@ -529,19 +580,31 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
             case PreviewScenario.CutsceneBossTruth:
                 TeleportPlayerSafely(player, new Vector3(0f, 0.56f, 10.5f), Vector3.forward);
                 SetFreeCamActive(false);
-                SetPanelOpen(false);
                 BossEnemy boss = FindAnyObjectByType<BossEnemy>();
                 if (boss == null)
                 {
-                    GameObject bossObj = new GameObject("DevPreview_WifeBoss");
-                    bossObj.transform.position = new Vector3(0f, 0.56f, 15.0f);
-                    bossObj.transform.rotation = Quaternion.Euler(0f, 180f, 0f);
-                    GameObject visual = GameObject.CreatePrimitive(PrimitiveType.Capsule);
-                    visual.name = "BossVisual";
-                    visual.transform.SetParent(bossObj.transform, false);
-                    visual.transform.localPosition = new Vector3(0f, 1.0f, 0f);
-                    Destroy(visual.GetComponent<Collider>());
-                    boss = bossObj.AddComponent<BossEnemy>();
+                    GameObject bossPrefab = InsanityManager.Instance != null && InsanityManager.Instance.bossPrefab != null
+                        ? InsanityManager.Instance.bossPrefab
+                        : Resources.Load<GameObject>("Deadweight/Wife_Boss");
+                    GameObject bossObj;
+                    if (bossPrefab != null)
+                    {
+                        bossObj = Instantiate(bossPrefab, new Vector3(0f, 0.56f, 15.0f), Quaternion.Euler(0f, 180f, 0f));
+                        bossObj.name = "DevPreview_WifeBoss";
+                    }
+                    else
+                    {
+                        bossObj = new GameObject("DevPreview_WifeBoss");
+                        bossObj.transform.position = new Vector3(0f, 0.56f, 15.0f);
+                        bossObj.transform.rotation = Quaternion.Euler(0f, 180f, 0f);
+                        GameObject visual = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+                        visual.name = "BossVisual";
+                        visual.transform.SetParent(bossObj.transform, false);
+                        visual.transform.localPosition = new Vector3(0f, 1.0f, 0f);
+                        Destroy(visual.GetComponent<Collider>());
+                    }
+                    boss = bossObj.GetComponent<BossEnemy>();
+                    if (boss == null) boss = bossObj.AddComponent<BossEnemy>();
                 }
                 if (CutsceneDialogueManager.Instance != null)
                 {
@@ -556,7 +619,6 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
             case PreviewScenario.CutsceneBasementDoorUnlocked:
                 BasementDoor shedDoor = FindAnyObjectByType<BasementDoor>();
                 SetFreeCamActive(false);
-                SetPanelOpen(false);
                 if (shedDoor != null)
                 {
                     shedDoor.ResetForDevPreview(unlocked: true);
@@ -573,7 +635,6 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
             case PreviewScenario.CutsceneBasementDescent:
                 BasementDoor descentDoor = FindAnyObjectByType<BasementDoor>();
                 SetFreeCamActive(false);
-                SetPanelOpen(false);
                 if (descentDoor != null)
                 {
                     descentDoor.PlayCutsceneFromDevPreview();
@@ -587,7 +648,6 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
             case PreviewScenario.CutsceneGraveEpilogue:
                 BasementDoor epilogueDoor = FindAnyObjectByType<BasementDoor>();
                 SetFreeCamActive(false);
-                SetPanelOpen(false);
                 Transform graveCam = epilogueDoor != null ? epilogueDoor.graveCameraViewPoint : null;
                 if (graveCam == null)
                 {
@@ -608,7 +668,6 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
 
             case PreviewScenario.CutsceneEnding2PillsLie:
                 SetFreeCamActive(false);
-                SetPanelOpen(false);
                 if (BlackwaterLoopManager.Instance != null)
                 {
                     BlackwaterLoopManager.Instance.TriggerEnding2_ThePillsLie();
@@ -621,7 +680,6 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
 
             case PreviewScenario.CutsceneEnding3ConsumedByDeep:
                 SetFreeCamActive(false);
-                SetPanelOpen(false);
                 if (BlackwaterLoopManager.Instance != null)
                 {
                     BlackwaterLoopManager.Instance.TriggerEnding3_OneOfTheDeep();
@@ -637,7 +695,6 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
                     Transform pete = FindHarborNpcTransform(HarborNPC.NPCRole.RustyPete_Gunsmith);
                     TeleportNearNpc(player, pete, new Vector3(-34.0f, 0.08f, 1.5f));
                     SetFreeCamActive(false);
-                    SetPanelOpen(false);
                     BlackwaterLoopManager.Instance?.UnlockGunFromStory(pete, playCutscene: false);
                     ItemUnlockCutscene.PlayRifleUnlock(pete);
                 }
@@ -648,7 +705,6 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
                     Transform barnaby = FindHarborNpcTransform(HarborNPC.NPCRole.Barnaby_Shopkeeper);
                     TeleportNearNpc(player, barnaby, new Vector3(22.0f, 0.08f, -2.5f));
                     SetFreeCamActive(false);
-                    SetPanelOpen(false);
                     BlackwaterLoopManager.Instance?.UnlockPillsFromStory(barnaby, playCutscene: false);
                     ItemUnlockCutscene.PlaySanityPillsUnlock(barnaby);
                 }
@@ -659,7 +715,6 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
                     Transform mara = FindHarborNpcTransform(HarborNPC.NPCRole.SisterMara_Lighthouse);
                     TeleportNearNpc(player, mara, new Vector3(44.0f, 0.08f, 2.0f));
                     SetFreeCamActive(false);
-                    SetPanelOpen(false);
                     BlackwaterLoopManager.Instance?.UnlockSpotlightFromStory(mara, playCutscene: false);
                     ItemUnlockCutscene.PlaySpotlightUnlock(mara, onMidIgnite: () =>
                     {
@@ -671,7 +726,6 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
             case PreviewScenario.CutsceneUnlockGearUpgrade:
                 TeleportPlayerSafely(player, new Vector3(0f, 0.56f, 10.5f), Vector3.forward);
                 SetFreeCamActive(false);
-                SetPanelOpen(false);
                 ItemUnlockCutscene.PlayGearUpgradeUnlock(
                     "Fiberglass Rod",
                     "25% faster bites & +1 reel power per tap.",
@@ -682,7 +736,6 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
                 {
                     TeleportPlayerSafely(player, new Vector3(0f, 0.56f, 13.4f), Vector3.forward);
                     SetFreeCamActive(false);
-                    SetPanelOpen(false);
                     string[] mythicIds = { "Glowfin", "CrystalCarp", "Mistcat", "Leviathan" };
                     string pickId = mythicIds[mythicPreviewCycleIndex % mythicIds.Length];
                     mythicPreviewCycleIndex++;
@@ -695,7 +748,6 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
             case PreviewScenario.CutsceneLeviathanAmbush:
                 TeleportPlayerSafely(player, new Vector3(0f, 0.56f, 13.4f), Vector3.forward);
                 SetFreeCamActive(false);
-                SetPanelOpen(false);
                 LeviathanAmbushCutscene.PlayAmbush(player, new Vector3(0f, -0.15f, 23.0f), 840.0f);
                 break;
         }
@@ -771,7 +823,8 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
                 pRb.isKinematic = false;
                 pRb.useGravity = true;
             }
-            Animator pAnim = pTf.GetComponent<Animator>() ?? pTf.GetComponentInChildren<Animator>();
+            Animator pAnim = pTf.GetComponent<Animator>();
+            if (pAnim == null) pAnim = pTf.GetComponentInChildren<Animator>();
             if (pAnim != null) pAnim.applyRootMotion = true;
             BasicBehaviour pBb = pTf.GetComponent<BasicBehaviour>();
             if (pBb != null) pBb.enabled = true;
@@ -1038,6 +1091,7 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
 
         Image bg = panelRoot.AddComponent<Image>();
         BlackwaterUITheme.ApplySlicedSprite(bg, BlackwaterUITheme.Window ?? BlackwaterUITheme.Panel, new Color(0.32f, 0.36f, 0.44f, 0.95f));
+        panelCanvasGroup = panelRoot.AddComponent<CanvasGroup>();
 
         VerticalLayoutGroup rootVlg = panelRoot.AddComponent<VerticalLayoutGroup>();
         rootVlg.padding = new RectOffset(12, 12, 12, 12);
@@ -1047,11 +1101,11 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
         rootVlg.childForceExpandWidth = true;
         rootVlg.childForceExpandHeight = false;
 
-        // Header + Close
+        // Header + Explicit Close button (the ONLY way to close the panel)
         GameObject headerRow = CreateRow(panelRoot.transform, "HeaderRow", 32f, 6f);
         TextMeshProUGUI title = CreateLayoutText(headerRow.transform, "Title", "DEVELOPER PREVIEW", 17f, FontStyles.Bold, new Color(0.96f, 0.88f, 0.64f), 220f, 32f);
         title.alignment = TextAlignmentOptions.Left;
-        CreateActionButton(headerRow.transform, "CLOSE [F9]", new Color(0.55f, 0.20f, 0.22f, 1f), 108f, 32f, () => SetPanelOpen(false));
+        CreateActionButton(headerRow.transform, "CLOSE", new Color(0.58f, 0.18f, 0.20f, 1f), 96f, 32f, () => SetPanelOpen(false));
 
         // Live Animator & Camera status readout
         GameObject statusBox = new GameObject("StatusBox");
@@ -1088,8 +1142,10 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
         CreateActionButton(speedRow.transform, "1.0x", new Color(0.20f, 0.42f, 0.30f, 1f), 0f, 28f, () => SetDevTimeScale(1f), flex: 1f);
         CreateFullButton(panelRoot.transform, "REPLAY CURRENT SCENARIO", new Color(0.42f, 0.32f, 0.16f, 1f), 30f, ReplayLastScenario);
 
-        // SCENARIOS SCROLL LIST (fills all remaining height cleanly!)
-        CreateSectionHeader(panelRoot.transform, "JUMP TO ANIMATION / SCENE");
+        // SEPARATED TABS: [CUTSCENES] vs [ANIMATIONS & SCENES]
+        GameObject tabRow = CreateRow(panelRoot.transform, "CategoryTabsRow", 34f, 6f);
+        cutscenesTabBg = CreateTabButton(tabRow.transform, "CUTSCENES", () => SelectCategoryTab(cutscenes: true));
+        animationsTabBg = CreateTabButton(tabRow.transform, "ANIMATIONS", () => SelectCategoryTab(cutscenes: false));
 
         GameObject scrollObj = new GameObject("ScenarioScroll");
         scrollObj.transform.SetParent(panelRoot.transform, false);
@@ -1099,10 +1155,10 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
         Image scrollBg = scrollObj.AddComponent<Image>();
         scrollBg.color = new Color(0.05f, 0.07f, 0.10f, 0.78f);
         scrollObj.AddComponent<RectMask2D>();
-        ScrollRect sr = scrollObj.AddComponent<ScrollRect>();
-        sr.horizontal = false;
-        sr.vertical = true;
-        sr.scrollSensitivity = 28f;
+        scenarioScrollRect = scrollObj.AddComponent<ScrollRect>();
+        scenarioScrollRect.horizontal = false;
+        scenarioScrollRect.vertical = true;
+        scenarioScrollRect.scrollSensitivity = 28f;
 
         GameObject content = new GameObject("Content");
         content.transform.SetParent(scrollObj.transform, false);
@@ -1121,45 +1177,122 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
         cvlg.childForceExpandHeight = false;
         ContentSizeFitter csf = content.AddComponent<ContentSizeFitter>();
         csf.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
-        sr.content = crt;
+        scenarioScrollRect.content = crt;
 
-        var scenarios = new List<(string label, PreviewScenario id, Color col)>
+        // Container 1: CUTSCENES TAB
+        cutscenesListRoot = CreateTabListContainer(content.transform, "CutscenesList");
+        CreateSectionHeader(cutscenesListRoot.transform, "STORY CUTSCENES");
+        AddScenarioButtons(cutscenesListRoot.transform, new List<(string label, PreviewScenario id, Color col)>
         {
-            // Cutscenes (top of list for quick observation!)
-            ("Cutscene: Day 3 Rifle Unlock (Rusty Pete)", PreviewScenario.CutsceneUnlockRifle, new Color(0.54f, 0.24f, 0.20f, 1f)),
-            ("Cutscene: Day 3 Sanity Pills (Barnaby)", PreviewScenario.CutsceneUnlockSanityPills, new Color(0.18f, 0.44f, 0.34f, 1f)),
-            ("Cutscene: Day 3 Boat Spotlight (Mara)", PreviewScenario.CutsceneUnlockBoatSpotlight, new Color(0.46f, 0.38f, 0.16f, 1f)),
-            ("Cutscene: Gear Upgrade Showcase", PreviewScenario.CutsceneUnlockGearUpgrade, new Color(0.24f, 0.38f, 0.52f, 1f)),
-            ("Cutscene: Mythic Catch (Cycles 4 Mythics)", PreviewScenario.CutsceneMythicCatchShowcase, new Color(0.56f, 0.42f, 0.14f, 1f)),
-            ("Easter Egg: Leviathan Eats Player!", PreviewScenario.CutsceneLeviathanAmbush, new Color(0.62f, 0.22f, 0.12f, 1f)),
-            ("Cutscene: Basement Descent & Keepsakes", PreviewScenario.CutsceneBasementDescent, new Color(0.56f, 0.34f, 0.16f, 1f)),
-            ("Cutscene: Shed Door Unlocked ([E] to Open)", PreviewScenario.CutsceneBasementDoorUnlocked, new Color(0.48f, 0.30f, 0.18f, 1f)),
-            ("Cutscene: Boss Truth Revelation Dialogue", PreviewScenario.CutsceneBossTruth, new Color(0.46f, 0.20f, 0.36f, 1f)),
-            ("Cutscene: Opening Story Intro", PreviewScenario.CutsceneOpeningIntro, new Color(0.28f, 0.26f, 0.48f, 1f)),
-            ("Cutscene: Ending 1 — Clear Waters (Grave)", PreviewScenario.CutsceneGraveEpilogue, new Color(0.26f, 0.42f, 0.34f, 1f)),
-            ("Cutscene: Ending 2 — The Pill's Lie", PreviewScenario.CutsceneEnding2PillsLie, new Color(0.52f, 0.40f, 0.18f, 1f)),
-            ("Cutscene: Ending 3 — Consumed by the Deep", PreviewScenario.CutsceneEnding3ConsumedByDeep, new Color(0.46f, 0.16f, 0.20f, 1f)),
-            // Gameplay & Animation Previews
+            ("Opening Intro Cinematic (3D)", PreviewScenario.CutsceneOpeningIntro, new Color(0.28f, 0.26f, 0.52f, 1f)),
+            ("Post-Boss Backstory Flashback", PreviewScenario.CutsceneBossTruth, new Color(0.48f, 0.20f, 0.38f, 1f)),
+            ("Basement Descent & Keepsakes", PreviewScenario.CutsceneBasementDescent, new Color(0.56f, 0.34f, 0.16f, 1f)),
+            ("Shed Door Unlocked ([E] to Open)", PreviewScenario.CutsceneBasementDoorUnlocked, new Color(0.48f, 0.30f, 0.18f, 1f)),
+        });
+
+        CreateSectionHeader(cutscenesListRoot.transform, "DAY 3 UNLOCK CUTSCENES");
+        AddScenarioButtons(cutscenesListRoot.transform, new List<(string label, PreviewScenario id, Color col)>
+        {
+            ("Day 3 Rifle Unlock (Rusty Pete)", PreviewScenario.CutsceneUnlockRifle, new Color(0.54f, 0.24f, 0.20f, 1f)),
+            ("Day 3 Sanity Pills (Barnaby)", PreviewScenario.CutsceneUnlockSanityPills, new Color(0.18f, 0.44f, 0.34f, 1f)),
+            ("Day 3 Boat Spotlight (Mara)", PreviewScenario.CutsceneUnlockBoatSpotlight, new Color(0.46f, 0.38f, 0.16f, 1f)),
+            ("Gear Upgrade Showcase", PreviewScenario.CutsceneUnlockGearUpgrade, new Color(0.24f, 0.38f, 0.52f, 1f)),
+        });
+
+        CreateSectionHeader(cutscenesListRoot.transform, "ENDINGS & SPECIAL CUTSCENES");
+        AddScenarioButtons(cutscenesListRoot.transform, new List<(string label, PreviewScenario id, Color col)>
+        {
+            ("Ending 1 — Clear Waters (Grave)", PreviewScenario.CutsceneGraveEpilogue, new Color(0.26f, 0.42f, 0.34f, 1f)),
+            ("Ending 2 — The Pill's Lie", PreviewScenario.CutsceneEnding2PillsLie, new Color(0.52f, 0.40f, 0.18f, 1f)),
+            ("Ending 3 — Consumed by the Deep", PreviewScenario.CutsceneEnding3ConsumedByDeep, new Color(0.46f, 0.16f, 0.20f, 1f)),
+            ("Mythic Catch Showcase (Cycles 4)", PreviewScenario.CutsceneMythicCatchShowcase, new Color(0.56f, 0.42f, 0.14f, 1f)),
+            ("Easter Egg: Leviathan Ambush", PreviewScenario.CutsceneLeviathanAmbush, new Color(0.62f, 0.22f, 0.12f, 1f)),
+        });
+
+        // Container 2: ANIMATIONS & GAMEPLAY SCENES TAB
+        animationsListRoot = CreateTabListContainer(content.transform, "AnimationsList");
+        CreateSectionHeader(animationsListRoot.transform, "PLAYER ANIMATIONS");
+        AddScenarioButtons(animationsListRoot.transform, new List<(string label, PreviewScenario id, Color col)>
+        {
             ("Wake Up in Bed  (LayDown -> StandUp)", PreviewScenario.WakeUpInBed, new Color(0.24f, 0.40f, 0.50f, 1f)),
             ("Sleep -> Wake Up  (LieDown + StandUp)", PreviewScenario.SleepThenWakeUp, new Color(0.28f, 0.34f, 0.50f, 1f)),
             ("Pier Fishing  (Rod Grip / Cast / Reel)", PreviewScenario.PierFishing, new Color(0.18f, 0.42f, 0.44f, 1f)),
             ("Swimming Near Pier  (Tread / Swim)", PreviewScenario.SwimmingNearPier, new Color(0.16f, 0.44f, 0.54f, 1f)),
             ("Drowning Past Red Buoy  (Undertow)", PreviewScenario.DrowningPastBuoy, new Color(0.54f, 0.20f, 0.22f, 1f)),
+        });
+
+        CreateSectionHeader(animationsListRoot.transform, "GAMEPLAY & LOCATION PREVIEWS");
+        AddScenarioButtons(animationsListRoot.transform, new List<(string label, PreviewScenario id, Color col)>
+        {
             ("Boat Sailing & Dock Collisions", PreviewScenario.BoatSailingAndDock, new Color(0.22f, 0.38f, 0.46f, 1f)),
             ("Deep Water Boat Fishing (Buoy)", PreviewScenario.DeepWaterBoatFishing, new Color(0.20f, 0.34f, 0.46f, 1f)),
             ("Rifle Aim + Spawn Test Enemy", PreviewScenario.RifleAndTestEnemy, new Color(0.46f, 0.24f, 0.22f, 1f)),
             ("Harbor NPCs  (Barnaby / Pete / Mara)", PreviewScenario.HarborNpcs, new Color(0.32f, 0.34f, 0.24f, 1f)),
             ("Cabin Basement  (3D Underground)", PreviewScenario.CabinBasement, new Color(0.30f, 0.24f, 0.36f, 1f)),
             ("Reset & Heal Player on Pier", PreviewScenario.ResetToPierHealthy, new Color(0.22f, 0.40f, 0.26f, 1f)),
-        };
+        });
 
-        foreach (var item in scenarios)
+        SelectCategoryTab(cutscenes: true);
+        RefreshFreeCamButtonLabels();
+    }
+
+    private void SelectCategoryTab(bool cutscenes)
+    {
+        if (cutscenesListRoot != null) cutscenesListRoot.SetActive(cutscenes);
+        if (animationsListRoot != null) animationsListRoot.SetActive(!cutscenes);
+
+        Color activeCol = new Color(0.32f, 0.54f, 0.72f, 1f);
+        Color inactiveCol = new Color(0.18f, 0.22f, 0.28f, 0.92f);
+        if (cutscenesTabBg != null) cutscenesTabBg.color = cutscenes ? activeCol : inactiveCol;
+        if (animationsTabBg != null) animationsTabBg.color = !cutscenes ? activeCol : inactiveCol;
+
+        if (scenarioScrollRect != null)
+        {
+            scenarioScrollRect.verticalNormalizedPosition = 1f;
+        }
+    }
+
+    private static GameObject CreateTabListContainer(Transform parent, string name)
+    {
+        GameObject container = new GameObject(name);
+        container.transform.SetParent(parent, false);
+        VerticalLayoutGroup vlg = container.AddComponent<VerticalLayoutGroup>();
+        vlg.spacing = 5f;
+        vlg.childControlWidth = true;
+        vlg.childControlHeight = true;
+        vlg.childForceExpandWidth = true;
+        vlg.childForceExpandHeight = false;
+        ContentSizeFitter csf = container.AddComponent<ContentSizeFitter>();
+        csf.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+        return container;
+    }
+
+    private void AddScenarioButtons(Transform parent, List<(string label, PreviewScenario id, Color col)> list)
+    {
+        foreach (var item in list)
         {
             PreviewScenario captured = item.id;
-            CreateFullButton(content.transform, item.label, item.col, 33f, () => JumpToScenario(captured));
+            CreateFullButton(parent, item.label, item.col, 33f, () => JumpToScenario(captured));
         }
+    }
 
-        RefreshFreeCamButtonLabels();
+    private static Image CreateTabButton(Transform parent, string label, Action onClick)
+    {
+        GameObject obj = new GameObject("Tab_" + label);
+        obj.transform.SetParent(parent, false);
+        LayoutElement le = obj.AddComponent<LayoutElement>();
+        le.preferredHeight = 34f;
+        le.flexibleWidth = 1f;
+
+        Image img = obj.AddComponent<Image>();
+        img.color = new Color(0.24f, 0.30f, 0.38f, 1f);
+        Button btn = obj.AddComponent<Button>();
+        btn.targetGraphic = img;
+        btn.onClick.AddListener(() => onClick?.Invoke());
+
+        TextMeshProUGUI tmp = CreateText(obj.transform, "Label", label, 14f, TextAlignmentOptions.Center, Color.white);
+        tmp.fontStyle = FontStyles.Bold;
+        return img;
     }
 
     private static GameObject CreateRow(Transform parent, string name, float height, float spacing)

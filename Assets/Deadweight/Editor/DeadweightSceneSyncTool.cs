@@ -11,7 +11,7 @@ using UnityEngine.SceneManagement;
 [InitializeOnLoad]
 public static class DeadweightSceneSyncTool
 {
-    private const string SessionKey = "Deadweight_EditModeSync_V10_BasementDoorAndCutsceneFix";
+    private const string SessionKey = "Deadweight_EditModeSync_V11_OrigCharReplacement";
 
     static DeadweightSceneSyncTool()
     {
@@ -53,13 +53,15 @@ public static class DeadweightSceneSyncTool
         Selection.activeObject = null;
         ActiveEditorTracker.sharedTracker.ForceRebuild();
 
-        // Ensure Basement3D & Blackwater Town assets are up to date before syncing the scene
+        // Ensure Basement3D, Blackwater Town & Character assets are up to date before syncing the scene
         Basement3DAssetImporter.EnsureAssetsPrepared(forceRebuild: false);
         LowPolyEnvironmentAssetImporter.EnsureAssetsPrepared(forceRebuild: false);
         BlackwaterTownAssetImporter.EnsureAssetsPrepared(forceRebuild: false);
+        DeadweightCharacterAssetImporter.EnsureCharacterAssetsPrepared(forceReimport: false);
 
-        // Update NPC prefabs (adds Foreman Vance & updated Barnaby nameplate)
+        // Update NPC & Wife Boss prefabs using ORIG CHAR character models
         DeadweightPlaceholderPrefabs.CreateDistinctNpcPrefabs();
+        DeadweightPlaceholderPrefabs.CreateWifeBossPrefab();
 
         // Rebuild/update world props, scattered NPCs, Port Fish Box, pathways, horror materials, and UI
         DeadweightUIBuilder.EnsureEventSystemReady();

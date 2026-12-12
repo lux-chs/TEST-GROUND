@@ -74,12 +74,16 @@ public class DeadweightHUD : MonoBehaviour
     private Coroutine dayBannerCoroutine;
     private Coroutine endScreenRevealCoroutine;
     private Color notificationDefaultColor = new Color(0.56f, 0.62f, 0.68f, 0.94f);
-    private bool cachedNotificationDefaultColor;
+    private Sprite notificationDefaultSprite;
+    private Image.Type notificationDefaultImageType = Image.Type.Sliced;
+    private bool cachedNotificationDefaultStyle;
     private float targetVignetteAlpha;
     private float damageFlashAlpha;
     private float jumpscareFlashAlpha;
     private Color baseVignetteColor = new Color(0.45f, 0f, 0f, 0f);
     private bool tutorialElementsVisible = true;
+    private bool gameplayHudHiddenForCutscene;
+    private readonly System.Collections.Generic.List<CanvasGroup> cutsceneHiddenGroups = new System.Collections.Generic.List<CanvasGroup>();
 
     void Awake()
     {
@@ -112,6 +116,8 @@ public class DeadweightHUD : MonoBehaviour
         if (sleepOverlayRoot != null) sleepOverlayRoot.SetActive(false);
 
         ConfigureBottomLeftPromptAnchors();
+        ConfigureRestoredPanelPositions();
+        DeadweightUIBuilder.ApplyPsxThemeToExistingHotbar();
 
         if (dialogueContinueButton != null)
         {
@@ -160,6 +166,8 @@ public class DeadweightHUD : MonoBehaviour
 
     void Update()
     {
+        UpdateCutsceneHudSuppression();
+
         if (BlackwaterInputGuard.IsUiBlockingGameplay)
         {
             if (promptRoot != null && promptRoot.activeSelf) promptRoot.SetActive(false);
@@ -379,6 +387,8 @@ public class DeadweightHUD : MonoBehaviour
             if (!wasActive || changed)
             {
                 ConfigureBottomLeftPromptAnchors();
+        ConfigureRestoredPanelPositions();
+        DeadweightUIBuilder.ApplyPsxThemeToExistingHotbar();
                 FitBoxToText(promptRoot != null ? promptRoot.GetComponent<RectTransform>() : null, promptText, 280f, 680f, 40f, 44f, 18f);
                 RefreshBottomLeftPromptStack();
             }
@@ -398,6 +408,8 @@ public class DeadweightHUD : MonoBehaviour
         {
             pickupPromptText.text = message;
             ConfigureBottomLeftPromptAnchors();
+        ConfigureRestoredPanelPositions();
+        DeadweightUIBuilder.ApplyPsxThemeToExistingHotbar();
             FitBoxToText(pickupPromptRoot != null ? pickupPromptRoot.GetComponent<RectTransform>() : null, pickupPromptText, 240f, 540f, 38f, 40f, 16f);
             RefreshBottomLeftPromptStack();
         }
@@ -462,23 +474,164 @@ public class DeadweightHUD : MonoBehaviour
     {
         notificationRoot.SetActive(true);
         Image bg = notificationRoot.GetComponent<Image>();
-        if (bg != null)
+        if (bg != null && !cachedNotificationDefaultStyle)
         {
-            if (!cachedNotificationDefaultColor)
-            {
-                notificationDefaultColor = bg.color;
-                cachedNotificationDefaultColor = true;
-            }
-            bg.color = isError
-                ? new Color(0.42f, 0.10f, 0.12f, 0.97f)
-                : notificationDefaultColor;
+            notificationDefaultColor = bg.color;
+            notificationDefaultSprite = bg.sprite;
+            notificationDefaultImageType = bg.type;
+            cachedNotificationDefaultStyle = true;
         }
-        notificationText.text = message;
-        // Large, easy-to-read bottom dialogue box that shifts cleanly above active fishing/dialogue UI
-        FitBoxToText(notificationRoot.GetComponent<RectTransform>(), notificationText, 680f, 1180f, 84f, 64f, 32f);
-        UpdateNotificationVerticalPosition();
-        yield return new WaitForSecondsRealtime(duration);
+
+        UnityEngine.UI.Outline borderOutline = notificationRoot.GetComponent<UnityEngine.UI.Outline>();
+        Transform accentTr = notificationRoot.transform.Find("DialogueAccentBar");
+        Image accentImg = accentTr != null ? accentTr.GetComponent<Image>() : null;
+
+        string speaker = null;
+        string speechBody = null;
+        bool isDialogue = !isError && TryParseDialogueLine(message, out speaker, out speechBody);
+
+        if (isDialogue)
+        {
+            Color accentColor = GetSpeakerAccentColor(speaker);
+            string speakerHex = ColorUtility.ToHtmlStringRGB(accentColor);
+
+            // Distinct deep maritime slate-indigo dialogue box so speech stands apart from dark system banners
+            if (bg != null)
+            {
+                bg.sprite = null;
+                bg.type = Image.Type.Simple;
+                bg.color = new Color(0.09f, 0.15f, 0.24f, 0.96f);
+            }
+            if (borderOutline == null)
+            {
+                borderOutline = notificationRoot.AddComponent<UnityEngine.UI.Outline>();
+                borderOutline.effectDistance = new Vector2(2f, -2f);
+            }
+            borderOutline.effectColor = new Color(accentColor.r, accentColor.g, accentColor.b, 0.80f);
+            borderOutline.enabled = true;
+
+            if (accentTr != null)
+            {
+                accentTr.gameObject.SetActive(true);
+                if (accentImg != null) accentImg.color = accentColor;
+            }
+
+            string formatted = $"<b><color=#{speakerHex}>{speaker}:</color></b>  <color=#F8F3E6>{speechBody}</color>";
+            notificationText.text = formatted;
+            notificationText.maxVisibleCharacters = int.MaxValue;
+            FitBoxToText(notificationRoot.GetComponent<RectTransform>(), notificationText, 700f, 1180f, 88f, 68f, 36f);
+            UpdateNotificationVerticalPosition();
+
+            // Force mesh layout on full text before starting typewriter reveal so the box never resizes mid-type
+            notificationText.ForceMeshUpdate();
+            int totalVisible = notificationText.textInfo.characterCount;
+            if (totalVisible <= 0) totalVisible = speaker.Length + 3 + speechBody.Length;
+
+            int speakerPrefixChars = Mathf.Clamp(speaker.Length + 2, 0, totalVisible);
+            notificationText.maxVisibleCharacters = speakerPrefixChars;
+
+            // Smooth typewriter typing animation with natural punctuation cadence
+            const float charsPerSecond = 36f;
+            float charDelay = 1f / charsPerSecond;
+            TMP_CharacterInfo[] charInfos = notificationText.textInfo.characterInfo;
+            for (int c = speakerPrefixChars + 1; c <= totalVisible; c++)
+            {
+                notificationText.maxVisibleCharacters = c;
+                float stepWait = charDelay;
+                int infoIdx = c - 1;
+                if (charInfos != null && infoIdx >= 0 && infoIdx < charInfos.Length)
+                {
+                    char ch = charInfos[infoIdx].character;
+                    if (ch == '.' || ch == '!' || ch == '?' || ch == '—') stepWait += 0.13f;
+                    else if (ch == ',' || ch == ';') stepWait += 0.055f;
+                }
+                yield return new WaitForSecondsRealtime(stepWait);
+            }
+            notificationText.maxVisibleCharacters = int.MaxValue;
+
+            // Guarantee comfortable reading time AFTER the typewriter finishes
+            int bodyVisibleChars = Mathf.Max(1, totalVisible - speakerPrefixChars);
+            float postTypeReadTime = Mathf.Clamp(
+                Mathf.Max(duration * 0.65f, 2.5f + bodyVisibleChars * 0.028f),
+                2.8f,
+                6.8f);
+            yield return new WaitForSecondsRealtime(postTypeReadTime);
+        }
+        else
+        {
+            if (bg != null)
+            {
+                bg.sprite = notificationDefaultSprite;
+                bg.type = notificationDefaultImageType;
+                bg.color = isError
+                    ? new Color(0.42f, 0.10f, 0.12f, 0.97f)
+                    : notificationDefaultColor;
+            }
+            if (borderOutline != null) borderOutline.enabled = false;
+            if (accentTr != null) accentTr.gameObject.SetActive(false);
+
+            notificationText.text = message;
+            notificationText.maxVisibleCharacters = int.MaxValue;
+            FitBoxToText(notificationRoot.GetComponent<RectTransform>(), notificationText, 560f, 1140f, 76f, 60f, 28f);
+            UpdateNotificationVerticalPosition();
+            yield return new WaitForSecondsRealtime(duration);
+        }
+
         notificationRoot.SetActive(false);
+    }
+
+    private static bool TryParseDialogueLine(string rawMessage, out string speaker, out string speechBody)
+    {
+        speaker = null;
+        speechBody = null;
+        if (string.IsNullOrWhiteSpace(rawMessage)) return false;
+
+        string trimmed = rawMessage.Trim();
+        int colonIdx = trimmed.IndexOf(':');
+        if (colonIdx <= 1 || colonIdx > 28) return false;
+
+        string prefix = trimmed.Substring(0, colonIdx).Trim();
+        if (string.IsNullOrEmpty(prefix)) return false;
+        if (prefix.IndexOf('<') >= 0 || prefix.IndexOf('[') >= 0 || prefix.IndexOf('(') >= 0) return false;
+
+        // Exclude common system notification prefixes
+        string lower = prefix.ToLowerInvariant();
+        if (lower == "caught" || lower == "sold" || lower == "bought" || lower == "day" ||
+            lower == "quota" || lower == "tip" || lower == "warning" || lower == "note" ||
+            lower == "objective" || lower.StartsWith("day ") || lower.StartsWith("0%"))
+        {
+            return false;
+        }
+
+        string rest = trimmed.Substring(colonIdx + 1).Trim();
+        if (string.IsNullOrEmpty(rest)) return false;
+
+        bool isKnownSpeaker = lower.Contains("foreman") || lower.Contains("vance") ||
+                              lower.Contains("barnaby") || lower.Contains("pete") ||
+                              lower.Contains("mara") || lower.Contains("boy") ||
+                              lower.Contains("wife") || lower.Contains("fisherman") ||
+                              lower == "you";
+        bool isQuotedSpeech = rest.StartsWith("\"") || rest.StartsWith("“");
+
+        if (!isKnownSpeaker && !isQuotedSpeech) return false;
+
+        speaker = prefix;
+        speechBody = rest;
+        return true;
+    }
+
+    public static Color GetSpeakerAccentColor(string speaker)
+    {
+        if (string.IsNullOrWhiteSpace(speaker)) return new Color(0.95f, 0.79f, 0.45f, 1f);
+        string s = speaker.Trim().ToLowerInvariant();
+        if (s.Contains("foreman") || s.Contains("vance")) return new Color(0.96f, 0.76f, 0.34f, 1f);   // Warm Harbor Gold
+        if (s.Contains("barnaby")) return new Color(0.95f, 0.60f, 0.29f, 1f);                          // Warm Copper Amber
+        if (s.Contains("pete")) return new Color(0.94f, 0.45f, 0.35f, 1f);                             // Forge Rust Coral
+        if (s.Contains("mara")) return new Color(0.62f, 0.84f, 1.00f, 1f);                             // Moonlit Ice Blue
+        if (s.Contains("boy")) return new Color(0.49f, 0.88f, 0.83f, 1f);                              // Seafoam Aqua
+        if (s.Contains("wife")) return new Color(0.96f, 0.70f, 0.78f, 1f);                             // Ethereal Rose
+        if (s.Contains("fisherman") || s == "you") return new Color(0.55f, 0.88f, 0.64f, 1f);          // Seafoam Mint
+        return new Color(0.95f, 0.79f, 0.45f, 1f);
     }
 
     private void UpdateNotificationVerticalPosition()
@@ -487,7 +640,8 @@ public class DeadweightHUD : MonoBehaviour
         RectTransform notifRt = notificationRoot.GetComponent<RectTransform>();
         if (notifRt == null) return;
 
-        float targetY = 142f;
+        // Sits cleanly above the centered Hotbar (y=18..90) and ActiveItemBanner (y=98..128)
+        float targetY = 140f;
         if (FishingIndicatorUI.Instance != null && FishingIndicatorUI.Instance.IsVisible)
         {
             targetY = Mathf.Max(targetY, FishingIndicatorUI.Instance.CurrentTopEdgeY + 14f);
@@ -556,6 +710,48 @@ public class DeadweightHUD : MonoBehaviour
         }
     }
 
+    private void ConfigureRestoredPanelPositions()
+    {
+        // Keep Fish Box / Cash summary cleanly docked at Top-Right
+        if (bagSummaryText != null)
+        {
+            RectTransform bagRt = bagSummaryText.transform.parent as RectTransform;
+            if (bagRt != null && bagRt.name == "BagPanel")
+            {
+                bagRt.anchorMin = new Vector2(1f, 1f);
+                bagRt.anchorMax = new Vector2(1f, 1f);
+                bagRt.pivot = new Vector2(1f, 1f);
+                bagRt.anchoredPosition = new Vector2(-20f, -16f);
+            }
+        }
+
+        // Keep Ammo Card docked cleanly at Bottom-Right so Bottom-Center belongs to the centered Hotbar
+        if (ammoPanelRoot != null)
+        {
+            RectTransform ammoRt = ammoPanelRoot.GetComponent<RectTransform>();
+            if (ammoRt != null)
+            {
+                ammoRt.anchorMin = new Vector2(1f, 0f);
+                ammoRt.anchorMax = new Vector2(1f, 0f);
+                ammoRt.pivot = new Vector2(1f, 0f);
+                ammoRt.anchoredPosition = new Vector2(-20f, 24f);
+            }
+        }
+
+        // Keep ActiveItemBanner directly above the centered Hotbar
+        if (activeItemRoot != null)
+        {
+            RectTransform activeRt = activeItemRoot.GetComponent<RectTransform>();
+            if (activeRt != null)
+            {
+                activeRt.anchorMin = new Vector2(0.5f, 0f);
+                activeRt.anchorMax = new Vector2(0.5f, 0f);
+                activeRt.pivot = new Vector2(0.5f, 0f);
+                activeRt.anchoredPosition = new Vector2(0f, 98f);
+            }
+        }
+    }
+
     private void ConfigureBottomLeftPromptAnchors()
     {
         if (promptRoot != null)
@@ -563,9 +759,9 @@ public class DeadweightHUD : MonoBehaviour
             RectTransform rt = promptRoot.GetComponent<RectTransform>();
             if (rt != null)
             {
-                rt.anchorMin = Vector2.zero;
-                rt.anchorMax = Vector2.zero;
-                rt.pivot = Vector2.zero;
+                rt.anchorMin = new Vector2(0f, 0f);
+                rt.anchorMax = new Vector2(0f, 0f);
+                rt.pivot = new Vector2(0f, 0f);
             }
         }
 
@@ -574,16 +770,16 @@ public class DeadweightHUD : MonoBehaviour
             RectTransform rt = pickupPromptRoot.GetComponent<RectTransform>();
             if (rt != null)
             {
-                rt.anchorMin = Vector2.zero;
-                rt.anchorMax = Vector2.zero;
-                rt.pivot = Vector2.zero;
+                rt.anchorMin = new Vector2(0f, 0f);
+                rt.anchorMax = new Vector2(0f, 0f);
+                rt.pivot = new Vector2(0f, 0f);
             }
         }
     }
 
     private void RefreshBottomLeftPromptStack()
     {
-        float cursorY = 20f;
+        float cursorY = 22f;
 
         if (promptRoot != null)
         {
@@ -614,15 +810,38 @@ public class DeadweightHUD : MonoBehaviour
         RectTransform objBox = objectiveText.transform.parent as RectTransform;
         if (objBox == null || objBox.name != "ObjectivePanel") return;
 
-        float cursorY = objBox.anchoredPosition.y - objBox.sizeDelta.y - 10f;
+        float objBottomY = objBox.anchoredPosition.y - objBox.sizeDelta.y;
+        float pillTopY = objBottomY - 8f;
+        float pillHeight = 26f;
+
+        // Immediately keep the top-center distance pill docked right below ObjectivePanel (even for 2+ wrapped lines)
+        Transform hudParent = objBox.parent;
+        if (hudParent != null)
+        {
+            ObjectiveDirectionalIndicator indicator = hudParent.GetComponent<ObjectiveDirectionalIndicator>();
+            if (indicator != null)
+            {
+                indicator.SyncDistancePillBelowObjectivePanel();
+            }
+            Transform pillTr = hudParent.Find("ObjectiveTrailDistancePill");
+            if (pillTr != null)
+            {
+                RectTransform pillRt = pillTr as RectTransform;
+                if (pillRt != null)
+                {
+                    pillRt.anchoredPosition = new Vector2(0f, pillTopY);
+                    pillHeight = Mathf.Max(26f, pillRt.sizeDelta.y);
+                }
+            }
+        }
 
         if (bossHealthRoot != null)
         {
             RectTransform bossRt = bossHealthRoot.GetComponent<RectTransform>();
             if (bossRt != null)
             {
-                // Leave 34px clearance above bossHealthRoot so bossNameText never overlaps objective panel
-                bossRt.anchoredPosition = new Vector2(bossRt.anchoredPosition.x, cursorY - 34f);
+                // Leave clean clearance below ObjectivePanel + ObjectiveTrailDistancePill so bossNameText never overlaps
+                bossRt.anchoredPosition = new Vector2(bossRt.anchoredPosition.x, pillTopY - pillHeight - 36f);
             }
         }
     }
@@ -696,9 +915,36 @@ public class DeadweightHUD : MonoBehaviour
 
     public void ShowDialogue(string speaker, string body, int index, int total, bool continueReady = true)
     {
-        if (dialogueRoot != null) dialogueRoot.SetActive(true);
-        if (dialogueSpeakerText != null) dialogueSpeakerText.text = speaker;
-        if (dialogueBodyText != null) dialogueBodyText.text = body;
+        Color accent = GetSpeakerAccentColor(speaker);
+        if (dialogueRoot != null)
+        {
+            dialogueRoot.SetActive(true);
+            Image bg = dialogueRoot.GetComponent<Image>();
+            if (bg != null)
+            {
+                bg.sprite = null;
+                bg.type = Image.Type.Simple;
+                bg.color = new Color(0.08f, 0.14f, 0.22f, 0.96f);
+            }
+            UnityEngine.UI.Outline outline = dialogueRoot.GetComponent<UnityEngine.UI.Outline>();
+            if (outline != null) outline.effectColor = new Color(accent.r, accent.g, accent.b, 0.82f);
+            Transform accentBar = dialogueRoot.transform.Find("DialogueAccentBar");
+            if (accentBar != null)
+            {
+                Image barImg = accentBar.GetComponent<Image>();
+                if (barImg != null) barImg.color = accent;
+            }
+        }
+        if (dialogueSpeakerText != null)
+        {
+            dialogueSpeakerText.text = speaker;
+            dialogueSpeakerText.color = accent;
+        }
+        if (dialogueBodyText != null)
+        {
+            dialogueBodyText.text = body;
+            dialogueBodyText.color = new Color(0.97f, 0.95f, 0.90f, 1f);
+        }
         SetDialogueContinueReady(continueReady, index, total);
     }
 
@@ -796,6 +1042,120 @@ public class DeadweightHUD : MonoBehaviour
             checkpointButton.interactable = true;
         }
         endScreenRevealCoroutine = null;
+    }
+
+    void LateUpdate()
+    {
+        UpdateCutsceneHudSuppression();
+    }
+
+    private void UpdateCutsceneHudSuppression()
+    {
+        bool inMenuOrLobby = GameFlowManager.Instance != null
+            && (GameFlowManager.Instance.CurrentState == GameFlowManager.GameState.MainMenu
+                || GameFlowManager.Instance.CurrentState == GameFlowManager.GameState.Lobby
+                || GameFlowManager.Instance.CurrentState == GameFlowManager.GameState.Ended);
+        bool hideForCutscene = BlackwaterInputGuard.IsCutsceneActive || inMenuOrLobby;
+
+        if (hideForCutscene)
+        {
+            RefreshCutsceneHiddenGroups();
+            for (int i = 0; i < cutsceneHiddenGroups.Count; i++)
+            {
+                CanvasGroup cg = cutsceneHiddenGroups[i];
+                if (cg == null) continue;
+                cg.alpha = 0f;
+                cg.blocksRaycasts = false;
+                cg.interactable = false;
+            }
+            gameplayHudHiddenForCutscene = true;
+        }
+        else if (gameplayHudHiddenForCutscene)
+        {
+            for (int i = 0; i < cutsceneHiddenGroups.Count; i++)
+            {
+                CanvasGroup cg = cutsceneHiddenGroups[i];
+                if (cg == null) continue;
+                cg.alpha = 1f;
+                cg.blocksRaycasts = true;
+                cg.interactable = true;
+            }
+            gameplayHudHiddenForCutscene = false;
+        }
+    }
+
+    private void RefreshCutsceneHiddenGroups()
+    {
+        cutsceneHiddenGroups.Clear();
+
+        // Top-Left Status Panel (Day, HP, Stamina, Sanity, Sanity Pills, HP Pills)
+        if (dayText != null && dayText.transform.parent != null && dayText.transform.parent != transform)
+            AddCutsceneGroup(dayText.transform.parent.gameObject);
+        else
+        {
+            Transform sp = transform.Find("StatusPanel");
+            if (sp != null) AddCutsceneGroup(sp.gameObject);
+        }
+
+        // Top-Center Objective Panel & Top-Right Bag/Cash Panel
+        if (objectiveText != null && objectiveText.transform.parent != null && objectiveText.transform.parent != transform)
+            AddCutsceneGroup(objectiveText.transform.parent.gameObject);
+        if (bagSummaryText != null && bagSummaryText.transform.parent != null && bagSummaryText.transform.parent != transform)
+            AddCutsceneGroup(bagSummaryText.transform.parent.gameObject);
+
+        // Combat, Fishing, Prompts, Active Item, Notifications, Boss Bar, Controls Strip
+        AddCutsceneGroup(activeItemRoot);
+        AddCutsceneGroup(ammoPanelRoot);
+        AddCutsceneGroup(promptRoot);
+        AddCutsceneGroup(pickupPromptRoot);
+        AddCutsceneGroup(controlsQuickStripRoot);
+        AddCutsceneGroup(fishingProgressRoot);
+        AddCutsceneGroup(bossHealthRoot);
+        AddCutsceneGroup(hitmarkerObj);
+        AddCutsceneGroup(notificationRoot);
+
+        // Fishing indicator UI (if present)
+        FishingIndicatorUI fishInd = FindAnyObjectByType<FishingIndicatorUI>();
+        if (fishInd != null) AddCutsceneGroup(fishInd.gameObject);
+
+        // Bottom Hotbar UI strip (hidden via CanvasGroup so HotbarManager scripts keep running cleanly)
+        HotbarManager hotbar = FindAnyObjectByType<HotbarManager>();
+        if (hotbar != null)
+        {
+            if (hotbar.transform.parent != null && hotbar.transform.parent.name.IndexOf("Hotbar", System.StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                AddCutsceneGroup(hotbar.transform.parent.gameObject);
+            }
+            else if (hotbar.slotRects != null && hotbar.slotRects.Length > 0 && hotbar.slotRects[0] != null)
+            {
+                Transform slotParent = hotbar.slotRects[0].parent;
+                if (slotParent != null && slotParent.GetComponent<Canvas>() == null)
+                {
+                    AddCutsceneGroup(slotParent.gameObject);
+                }
+                else
+                {
+                    for (int i = 0; i < hotbar.slotRects.Length; i++)
+                    {
+                        if (hotbar.slotRects[i] != null) AddCutsceneGroup(hotbar.slotRects[i].gameObject);
+                    }
+                    if (hotbar.selectionIndicator != null) AddCutsceneGroup(hotbar.selectionIndicator.gameObject);
+                }
+            }
+        }
+    }
+
+    private void AddCutsceneGroup(GameObject go)
+    {
+        if (go == null) return;
+        // Never suppress cutscene dialogue, intro, sleep overlay, or end screen!
+        if (go == dialogueRoot || go == sleepOverlayRoot || go == endScreenRoot || go == dayBannerRoot) return;
+        CanvasGroup cg = go.GetComponent<CanvasGroup>();
+        if (cg == null) cg = go.AddComponent<CanvasGroup>();
+        if (!cutsceneHiddenGroups.Contains(cg))
+        {
+            cutsceneHiddenGroups.Add(cg);
+        }
     }
 
     public void ShowDayBanner(int day, float holdDuration = 1.6f)

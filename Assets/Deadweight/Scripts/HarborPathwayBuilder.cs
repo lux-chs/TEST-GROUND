@@ -16,7 +16,7 @@ using UnityEditor;
 public static class HarborPathwayBuilder
 {
     public const string PathwaysRootName = "Blackwater_Pathways";
-    public const string VersionMarkerName = "Pathways_V5_ObstacleAwareLive";
+    public const string VersionMarkerName = "Pathways_V9_AlignedProportionalSigns";
 
     // Canonical NPC & landmark world positions
     public static readonly Vector3 PierCrossroadsPos = new Vector3(0f, 0f, 3.2f);
@@ -73,13 +73,16 @@ public static class HarborPathwayBuilder
         // 2. Place sparse, atmospheric emissive lantern posts along main arteries (ZERO realtime point lights -> high FPS!)
         BuildEmissiveTrailLanterns(rt, edges);
 
-        // 3. Directional wooden signposts aligned to the exchanged Church & Graveyard and Lighthouse Island
-        CreateSignpost(rt, "Sign_Crossroads", new Vector3(4.5f, 0f, 1.8f), 175f,
-            "← VANCE OFFICE • GUNSMITH\n← CHURCH • GRAVEYARD\nBARNABY'S STORE →");
-        CreateSignpost(rt, "Sign_PierLighthouse", new Vector3(-4.2f, 0f, 5.2f), 15f,
-            "LIGHTHOUSE ISLAND →\n<size=75%>Take Boat to Sister Mara</size>");
-        CreateSignpost(rt, "Sign_ChurchGraveFork", new Vector3(95.0f, 0f, -88.2f), 180f,
-            "← GRAVEYARD\nST. JUDE'S CHURCH →");
+        // 3. Directional wooden signposts (aligned to real world bearings: Upper arrow=+X, Lower arrow=+Z)
+        // Crossroads (yaw 152): Upper (+X) points straight to Barnaby's Store; Lower (+Z) points down main road to Vance/Gunsmith/Church
+        CreateSignpost(rt, "Sign_Crossroads", new Vector3(4.5f, 0f, 1.8f), 152f,
+            "BARNABY'S STORE||VANCE OFFICE • GUNSMITH\nCHURCH • GRAVEYARD");
+        // Pier & Lighthouse (yaw 322): Upper (+X) points straight to Pier & Boat; Lower (+Z) points straight across the bay to Lighthouse Island
+        CreateSignpost(rt, "Sign_PierLighthouse", new Vector3(-4.2f, 0f, 5.2f), 322f,
+            "PIER & BOAT||LIGHTHOUSE ISLAND\nSISTER MARA");
+        // Church & Graveyard Fork (yaw 135): Upper (+X) points SW to St. Jude's Church; Lower (+Z) points SE to Graveyard
+        CreateSignpost(rt, "Sign_ChurchGraveFork", new Vector3(95.0f, 0f, -84.0f), 135f,
+            "ST. JUDE'S CHURCH||GRAVEYARD");
 
 #if UNITY_EDITOR
         if (!Application.isPlaying)
@@ -547,36 +550,13 @@ public static class HarborPathwayBuilder
 
     private static void CreateSignpost(Transform parent, string name, Vector3 pos, float yaw, string label)
     {
-        GameObject root = new GameObject(name);
-        root.transform.SetParent(parent, false);
-        root.transform.SetPositionAndRotation(new Vector3(pos.x, 0f, pos.z), Quaternion.Euler(0f, yaw, 0f));
-
-        GameObject pole = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-        pole.name = "SignPole";
-        pole.transform.SetParent(root.transform, false);
-        pole.transform.localPosition = new Vector3(0f, 0.95f, 0f);
-        pole.transform.localScale = new Vector3(0.10f, 0.95f, 0.10f);
-        StripCollider(pole);
-        ConfigureStaticRenderer(pole, cachedPostWoodMat, castShadows: false);
-
-        GameObject board = GameObject.CreatePrimitive(PrimitiveType.Cube);
-        board.name = "SignBoard";
-        board.transform.SetParent(root.transform, false);
-        board.transform.localPosition = new Vector3(0f, 1.72f, 0f);
-        board.transform.localScale = new Vector3(1.55f, 0.62f, 0.08f);
-        StripCollider(board);
-        ConfigureStaticRenderer(board, cachedSignBoardMat, castShadows: false);
-
-        GameObject txtObj = new GameObject("SignText");
-        txtObj.transform.SetParent(root.transform, false);
-        txtObj.transform.localPosition = new Vector3(0f, 2.38f, 0f);
-        TextMeshPro tmp = txtObj.AddComponent<TextMeshPro>();
-        tmp.text = label;
-        tmp.fontSize = 2.1f;
-        tmp.alignment = TextAlignmentOptions.Center;
-        tmp.color = new Color(0.92f, 0.86f, 0.72f, 0.95f);
-        tmp.rectTransform.sizeDelta = new Vector2(4.4f, 1.4f);
-        txtObj.AddComponent<NpcNameplateBillboard>();
+        EngravedSignpostBuilder.CreateEngravedSignpost(
+            parent,
+            name,
+            new Vector3(pos.x, 0f, pos.z),
+            yaw,
+            label,
+            uniformScale: 1.0f);
     }
 
     private static void ClearFoliageAlongRoadGraph(List<RoadEdge> edges, List<(Vector3 pos, float radius)> junctions)

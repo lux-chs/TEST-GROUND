@@ -18,8 +18,34 @@ public class HarborNPC : MonoBehaviour
 
     public NPCRole role = NPCRole.Barnaby_Shopkeeper;
     private readonly HashSet<Collider> playerColliders = new HashSet<Collider>();
+    private Outline interactOutline;
+    private NpcOverheadInteractBadge overheadBadge;
     private bool PlayerInRange => playerColliders.Count > 0;
     private bool IsShopNpc => role == NPCRole.Barnaby_Shopkeeper || role == NPCRole.RustyPete_Gunsmith;
+
+    void Awake()
+    {
+        BlackwaterNpcFactory.EnsureSolidBodyColliderOnNpc(transform, role);
+        BlackwaterNpcFactory.AdaptNpcForInteriorStore(this);
+        Transform legacyNameplate = transform.Find("Nameplate");
+        if (legacyNameplate != null) legacyNameplate.gameObject.SetActive(false);
+
+        interactOutline = GetComponent<Outline>();
+        if (interactOutline == null) interactOutline = gameObject.AddComponent<Outline>();
+        interactOutline.OutlineColor = new Color(1.0f, 0.90f, 0.42f, 0.32f);
+        interactOutline.RefreshRenderers();
+        interactOutline.ShowOutline(false);
+
+        overheadBadge = NpcOverheadInteractBadge.AttachToNpc(transform, role);
+    }
+
+    System.Collections.IEnumerator Start()
+    {
+        BlackwaterNpcFactory.GroundSnapNpcToSurface(transform);
+        yield return null;
+        BlackwaterNpcFactory.GroundSnapNpcToSurface(transform);
+        if (interactOutline != null) interactOutline.RefreshRenderers();
+    }
 
     void Reset()
     {
@@ -29,10 +55,17 @@ public class HarborNPC : MonoBehaviour
 
     void Update()
     {
-        if (!PlayerInRange || BlackwaterInputGuard.IsUiBlockingGameplay) return;
-
-        // Avoid conflicting prompts while steering/riding the boat
-        if (BoatController.ActiveBoat != null && BoatController.ActiveBoat.IsPlayerAboard) return;
+        bool aboardBoat = BoatController.ActiveBoat != null && BoatController.ActiveBoat.IsPlayerAboard;
+        bool canInteract = PlayerInRange && !BlackwaterInputGuard.IsUiBlockingGameplay && !aboardBoat;
+        if (interactOutline != null && interactOutline.enabled != canInteract)
+        {
+            interactOutline.ShowOutline(canInteract);
+        }
+        if (overheadBadge != null)
+        {
+            overheadBadge.SetInInteractRange(canInteract);
+        }
+        if (!canInteract) return;
 
         InsanityManager mgr = InsanityManager.Instance;
         BlackwaterLoopManager loop = BlackwaterLoopManager.Instance;

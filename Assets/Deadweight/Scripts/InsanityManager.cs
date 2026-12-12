@@ -89,9 +89,9 @@ public class InsanityManager : MonoBehaviour
     public List<CatchEntry> hallucinationCatches = new List<CatchEntry>
     {
         new CatchEntry { displayName = "Severed Hand", flavorText = "A gold wedding band glints on the finger... Why did you pull this up?", minWeightKg = 1.5f, maxWeightKg = 3.2f },
-        new CatchEntry { displayName = "Child's Torn Sleeve & Arm", flavorText = "Your chest tightens. You couldn't save them in time.", minWeightKg = 3.5f, maxWeightKg = 7.5f },
-        new CatchEntry { displayName = "Bloodied Jawbone", flavorText = "Guilt whispers from the ripples—every catch feels heavier.", minWeightKg = 1.2f, maxWeightKg = 2.8f },
-        new CatchEntry { displayName = "Waterlogged Skull", flavorText = "Hollow eyes stare back at you. Is this what you've become?", minWeightKg = 5.5f, maxWeightKg = 12.0f }
+        new CatchEntry { displayName = "Still-Beating Heart", flavorText = "It pulses weakly on the hook, warm against the cold Blackwater mist.", minWeightKg = 1.2f, maxWeightKg = 2.8f },
+        new CatchEntry { displayName = "Waterlogged Brain", flavorText = "Memories you tried to drown stare back in pale, throbbing folds.", minWeightKg = 1.8f, maxWeightKg = 3.6f },
+        new CatchEntry { displayName = "Staring Eyeball", flavorText = "Its pupil twitches and locks onto yours. You couldn't save them in time.", minWeightKg = 0.8f, maxWeightKg = 2.2f }
     };
 
     private int totalCatches;
@@ -1445,8 +1445,9 @@ public class InsanityManager : MonoBehaviour
         breachPos.y = waveY;
 
         Vector3 underwaterStart = new Vector3(breachPos.x, waveY - 3.65f, breachPos.z);
-        GameObject bossObj = bossPrefab != null
-            ? Instantiate(bossPrefab, underwaterStart, Quaternion.identity)
+        GameObject resolvedBossPrefab = bossPrefab != null ? bossPrefab : Resources.Load<GameObject>("Deadweight/Wife_Boss");
+        GameObject bossObj = resolvedBossPrefab != null
+            ? Instantiate(resolvedBossPrefab, underwaterStart, Quaternion.identity)
             : CreatePlaceholderBoss(underwaterStart);
 
         BossEnemy boss = bossObj.GetComponent<BossEnemy>();
@@ -1548,12 +1549,14 @@ public class InsanityManager : MonoBehaviour
             : DeepLureFishCatalog.FindSpecies(!string.IsNullOrEmpty(entry.speciesId) ? entry.speciesId : entry.displayName);
 
         float realLengthMeters = DeepLureFishCatalog.ComputeTargetLengthMeters(spec, weightKg);
+        bool isGiantTrophy = !isHallucination && spec != null && (spec.IsLeviathan || realLengthMeters > 2.6f);
+        float previewLength = isGiantTrophy ? realLengthMeters : Mathf.Clamp(realLengthMeters, 0.28f, 1.15f);
         GameObject obj;
 
         if (entry.previewPrefab != null)
         {
             obj = Instantiate(entry.previewPrefab);
-            obj.transform.localScale = entry.previewPrefab.transform.localScale * Mathf.Max(0.25f, realLengthMeters);
+            obj.transform.localScale = entry.previewPrefab.transform.localScale * Mathf.Max(0.25f, previewLength);
         }
         else
         {
@@ -1561,18 +1564,16 @@ public class InsanityManager : MonoBehaviour
                 spec,
                 weightKg,
                 isHallucination,
-                overrideTargetLengthMeters: realLengthMeters,
-                buildArticulatedLeviathanJaws: spec != null && spec.IsLeviathan);
+                overrideTargetLengthMeters: previewLength,
+                buildArticulatedLeviathanJaws: spec != null && spec.IsLeviathan,
+                catchDisplayName: entry.displayName);
         }
 
         obj.name = $"CatchPreview_{entry.displayName}";
 
-        // Small & medium fish (<= 1.05 m) are held cleanly at accurate 1:1 scale near the player's hand.
-        // Large Rare / Mythic fish and the GIGANTIC Leviathan float heroically out in front of the player
-        // over the water/pier at full weight-accurate 1:1 size so their scale is unmistakable!
-        bool showFloatingTrophy = !isHallucination && realLengthMeters > 1.05f;
-
-        if (showFloatingTrophy && characterTransform != null)
+        // Hold all regular, uncommon, rare, and anomaly catches right up close in front of the Fisherman's hands.
+        // Only truly gigantic Leviathan / >2.6m trophies float slightly further out over the water.
+        if (isGiantTrophy && characterTransform != null)
         {
             Vector3 fwd = characterTransform.forward;
             fwd.y = 0f;
@@ -1582,11 +1583,10 @@ public class InsanityManager : MonoBehaviour
             bool isLeviathan = spec != null && spec.IsLeviathan;
             float forwardDist = isLeviathan
                 ? Mathf.Clamp(realLengthMeters * 0.92f + 2.0f, 6.2f, 10.5f)
-                : Mathf.Clamp(realLengthMeters * 0.72f + 1.15f, 1.8f, 4.2f);
-            float liftHeight = isLeviathan ? 2.6f : Mathf.Clamp(1.15f + realLengthMeters * 0.18f, 1.25f, 2.0f);
+                : Mathf.Clamp(realLengthMeters * 0.55f + 1.0f, 1.5f, 3.2f);
+            float liftHeight = isLeviathan ? 2.6f : 1.45f;
 
             Vector3 trophyPos = characterTransform.position + fwd * forwardDist + Vector3.up * liftHeight;
-            // Turn broadside so the player sees the full impressive length and silhouette!
             Quaternion broadsideRot = Quaternion.LookRotation(Vector3.Cross(Vector3.up, fwd).normalized, Vector3.up);
             obj.transform.SetPositionAndRotation(trophyPos, broadsideRot);
         }
@@ -1600,14 +1600,8 @@ public class InsanityManager : MonoBehaviour
                 fwd.Normalize();
                 Vector3 right = Vector3.Cross(Vector3.up, fwd).normalized;
 
-                // Place cleanly in front of the fisherman's hands/chest and ALWAYS upright (world +Y = dorsal up)
-                // so the humanoid RightHand bone twist can never lay the fish flat or clip it into the shoulder.
-                Vector3 holdPos = characterTransform.position + fwd * 0.68f + Vector3.up * 1.18f;
-                if (catchHoldPoint != null)
-                {
-                    holdPos = Vector3.Lerp(holdPos, catchHoldPoint.position + fwd * 0.24f + Vector3.up * 0.06f, 0.45f);
-                }
-
+                // Always present caught fish close in front of the Fisherman's chest/hands (never floating far away!)
+                Vector3 holdPos = characterTransform.position + fwd * 0.64f + Vector3.up * 1.18f;
                 Quaternion uprightBroadsideRot = Quaternion.LookRotation(right, Vector3.up);
                 obj.transform.SetParent(characterTransform, true);
                 obj.transform.SetPositionAndRotation(holdPos, uprightBroadsideRot);

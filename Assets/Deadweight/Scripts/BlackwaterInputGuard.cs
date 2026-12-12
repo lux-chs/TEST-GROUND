@@ -20,22 +20,35 @@ public static class BlackwaterInputGuard
     /// <summary>True during the Genshin-style Morning-to-Sunset sky pan or other scripted camera transitions.</summary>
     public static bool IsCameraTransitionActive { get; set; }
 
+    /// <summary>True whenever ANY cinematic cutscene, flashback, camera transition, or bed sequence is playing.</summary>
+    public static bool IsCutsceneActive
+    {
+        get
+        {
+            if (IsCameraTransitionActive) return true;
+            if (BlackwaterIntroUI.Instance != null && BlackwaterIntroUI.Instance.IsPlaying) return true;
+            if (CutsceneDialogueManager.Instance != null && CutsceneDialogueManager.Instance.IsPlayingCutscene) return true;
+            if (GraveEpilogueCutscene.Instance != null && GraveEpilogueCutscene.Instance.IsPlaying) return true;
+            if (LeviathanAmbushCutscene.Instance != null && LeviathanAmbushCutscene.Instance.IsPlaying) return true;
+            if (ItemUnlockCutscene.Instance != null && ItemUnlockCutscene.Instance.IsPlaying) return true;
+            if (BasementDoor.IsAnyCutscenePlaying) return true;
+            if (InsanityManager.Instance != null && InsanityManager.Instance.IsBedSequenceActive) return true;
+            return false;
+        }
+    }
+
     public static bool IsUiBlockingGameplay
     {
         get
         {
             if (IsDevFreeCamFlying) return true;
-            if (IsCameraTransitionActive) return true;
+            if (IsCutsceneActive) return true;
             if (Time.timeScale == 0f) return true;
-            if (BlackwaterIntroUI.Instance != null && BlackwaterIntroUI.Instance.IsPlaying) return true;
             if (DeadweightMenuLobby.Instance != null && DeadweightMenuLobby.Instance.IsAnyPanelOpen) return true;
             if (DeadweightInventoryUI.Instance != null && DeadweightInventoryUI.Instance.IsOpen) return true;
             if (PlayerInventoryUI.Instance != null && PlayerInventoryUI.Instance.IsOpen) return true;
             if (FishBoxUI.Instance != null && FishBoxUI.Instance.IsOpen) return true;
             if (DeadweightAchievementUI.Instance != null && DeadweightAchievementUI.Instance.IsOpen) return true;
-            if (CutsceneDialogueManager.Instance != null && CutsceneDialogueManager.Instance.IsPlayingCutscene) return true;
-            if (GraveEpilogueCutscene.Instance != null && GraveEpilogueCutscene.Instance.IsPlaying) return true;
-            if (LeviathanAmbushCutscene.Instance != null && LeviathanAmbushCutscene.Instance.IsPlaying) return true;
             if (GameFlowManager.Instance != null && !GameFlowManager.Instance.IsGameplayActive) return true;
             return false;
         }

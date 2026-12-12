@@ -753,7 +753,7 @@ public static class BlackwaterTownBuilder
         PlaceEmissiveLampost(lampost, gt, "Church_Lamp_L", ChurchPos + new Vector3(-4.2f, 0f, 13.2f), 0f, playerHeight * 2.2f);
         PlaceEmissiveLampost(lampost, gt, "Church_Lamp_R", ChurchPos + new Vector3(4.2f, 0f, 13.2f), 0f, playerHeight * 2.2f);
 
-        CreateBuildingSign(gt, "Sign_Church", ChurchPos + new Vector3(-5.8f, 0f, 14.5f), 165f, "ST. JUDE'S CHURCH\n<size=68%>Blackwater Parish</size>");
+        CreateBuildingSign(gt, "Sign_Church", ChurchPos + new Vector3(-5.8f, 0f, 14.5f), 90f, "ST. JUDE'S CHURCH||BLACKWATER PARISH");
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -1381,11 +1381,11 @@ public static class BlackwaterTownBuilder
                 if (angleDeg < 28f || angleDeg > 332f) continue;
 
                 float rad = angleDeg * Mathf.Deg2Rad;
-                float rx = LighthouseIslandCenter.x + Mathf.Cos(rad) * 13.0f;
-                float rz = LighthouseIslandCenter.z + Mathf.Sin(rad) * 10.2f;
+                float rx = LighthouseIslandCenter.x + Mathf.Cos(rad) * 12.2f;
+                float rz = LighthouseIslandCenter.z + Mathf.Sin(rad) * 9.5f;
                 GameObject rockPrefab = rocks[islandRng.Next(rocks.Length)];
-                float rockH = playerHeight * (1.15f + (float)islandRng.NextDouble() * 1.25f);
-                PlacePropByHeight(rockPrefab, it, $"IslandRock_{i}", new Vector3(rx, -0.35f, rz), (float)(islandRng.NextDouble() * 360.0), rockH, addCollider: true, castShadows: false);
+                float rockH = playerHeight * (1.45f + (float)islandRng.NextDouble() * 1.25f);
+                PlacePropByHeight(rockPrefab, it, $"IslandRock_{i}", new Vector3(rx, -0.85f, rz), (float)(islandRng.NextDouble() * 360.0), rockH, addCollider: true, castShadows: false);
             }
         }
 
@@ -1404,6 +1404,41 @@ public static class BlackwaterTownBuilder
         // Island Wooden Dock + emissive route buoys (no Point Lights on buoys for high FPS)
         BuildLighthouseIslandDock(it, dockWoodMat, pilingWoodMat, beaconGlowMat);
         BuildBoatRouteBuoys(it, buoyRedMat, beaconGlowMat);
+    }
+
+    public const string IslandRocksGroundedMarker = "IslandRocks_Grounded_V1";
+
+    /// <summary>
+    /// Grounds existing Lighthouse Island rocks deeply into the basalt cliff/seabed without rebuilding the town.
+    /// </summary>
+    public static void GroundExistingLighthouseIslandRocks()
+    {
+        GameObject island = GameObject.Find("Blackwater_LighthouseIsland");
+        if (island == null) return;
+        if (island.transform.Find(IslandRocksGroundedMarker) != null) return;
+
+        for (int i = 0; i < island.transform.childCount; i++)
+        {
+            Transform child = island.transform.GetChild(i);
+            if (child == null || !child.name.StartsWith("IslandRock_")) continue;
+
+            Renderer[] rends = child.GetComponentsInChildren<Renderer>(true);
+            if (rends == null || rends.Length == 0) continue;
+            Bounds b = rends[0].bounds;
+            for (int r = 1; r < rends.Length; r++)
+            {
+                if (rends[r] != null) b.Encapsulate(rends[r].bounds);
+            }
+
+            // Sink rock base deeply below waterline (-0.85m) and pull slightly inward onto the basalt skirt
+            Vector3 toCenter = new Vector3(LighthouseIslandCenter.x - b.center.x, 0f, LighthouseIslandCenter.z - b.center.z);
+            Vector3 inward = toCenter.sqrMagnitude > 0.01f ? toCenter.normalized * 0.75f : Vector3.zero;
+            float dy = -0.85f - b.min.y;
+            child.position += new Vector3(inward.x, dy, inward.z);
+        }
+
+        GameObject marker = new GameObject(IslandRocksGroundedMarker);
+        marker.transform.SetParent(island.transform, false);
     }
 
     private const string LighthouseVersionMarker = "Lighthouse_V5_SkyHighBeacon";
@@ -1730,7 +1765,7 @@ public static class BlackwaterTownBuilder
         StripColliders(bulb);
         SetMaterial(bulb, glowMat, castShadows: false);
 
-        CreateBuildingSign(dock.transform, "Sign_LighthouseIsland", LighthouseDockCenter + new Vector3(-3.8f, 0.18f, -2.1f), 90f, "LIGHTHOUSE ISLAND\n<size=68%>Sister Mara</size>");
+        CreateBuildingSign(dock.transform, "Sign_LighthouseIsland", LighthouseDockCenter + new Vector3(-3.8f, 0.18f, -2.1f), 215f, "LIGHTHOUSE ISLAND||SISTER MARA");
     }
 
     private static void BuildBoatRouteBuoys(Transform parent, Material buoyMat, Material glowMat)
@@ -2027,31 +2062,13 @@ public static class BlackwaterTownBuilder
 
     private static void CreateBuildingSign(Transform parent, string name, Vector3 pos, float yaw, string label)
     {
-        GameObject root = new GameObject(name);
-        root.transform.SetParent(parent, false);
-        root.transform.SetPositionAndRotation(pos, Quaternion.Euler(0f, yaw, 0f));
-
-        Material postMat = GetOrCreateColorMaterial("Blackwater_SignPostWood_Mat", new Color(0.20f, 0.14f, 0.09f, 1f), smoothness: 0.12f);
-        Material boardMat = GetOrCreateColorMaterial("Blackwater_SignBoard_Mat", new Color(0.11f, 0.09f, 0.07f, 1f), smoothness: 0.10f);
-
-        GameObject pole = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-        pole.name = "Post";
-        pole.transform.SetParent(root.transform, false);
-        pole.transform.localPosition = new Vector3(0f, 0.92f, 0f);
-        pole.transform.localScale = new Vector3(0.11f, 0.92f, 0.11f);
-        StripColliders(pole);
-        SetMaterial(pole, postMat, castShadows: false);
-
-        GameObject board = GameObject.CreatePrimitive(PrimitiveType.Cube);
-        board.name = "Board";
-        board.transform.SetParent(root.transform, false);
-        board.transform.localPosition = new Vector3(0f, 1.56f, 0f);
-        board.transform.localScale = new Vector3(2.2f, 0.72f, 0.09f);
-        StripColliders(board);
-        SetMaterial(board, boardMat, castShadows: false);
-
-        CreateSignText(board.transform, "LabelFront", label, new Vector3(0f, 0f, -0.58f), Quaternion.identity);
-        CreateSignText(board.transform, "LabelBack", label, new Vector3(0f, 0f, 0.58f), Quaternion.Euler(0f, 180f, 0f));
+        EngravedSignpostBuilder.CreateEngravedSignpost(
+            parent,
+            name,
+            pos,
+            yaw,
+            label,
+            uniformScale: 1.0f);
     }
 
     private static void CreateSignText(Transform board, string name, string text, Vector3 localPos, Quaternion localRot)

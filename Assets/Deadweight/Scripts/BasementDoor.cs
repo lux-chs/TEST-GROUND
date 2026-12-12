@@ -52,6 +52,7 @@ public class BasementDoor : MonoBehaviour
     private bool isUnlocked;
     private bool isOpen;
     private bool playerInRange;
+    private Outline interactOutline;
     private bool endingTriggered;
     private Coroutine activeCutsceneRoutine;
     private Quaternion closedRotation;
@@ -71,9 +72,17 @@ public class BasementDoor : MonoBehaviour
     private Animator cachedPlayerAnim;
     private bool savedPlayerAnimRootMotion;
 
+    public static BasementDoor Instance { get; private set; }
+    public static bool IsAnyCutscenePlaying => Instance != null && Instance.IsCutscenePlaying;
+
     public bool IsUnlocked => isUnlocked;
     public bool IsOpen => isOpen;
     public bool IsCutscenePlaying => activeCutsceneRoutine != null;
+
+    void Awake()
+    {
+        Instance = this;
+    }
 
     void Reset()
     {
@@ -120,6 +129,7 @@ public class BasementDoor : MonoBehaviour
 
     void OnDestroy()
     {
+        if (Instance == this) Instance = null;
         if (InsanityManager.Instance != null)
         {
             InsanityManager.Instance.OnTruthRevealed -= UnlockDoor;
@@ -131,6 +141,20 @@ public class BasementDoor : MonoBehaviour
         if (isOpen && doorPivot != null)
         {
             doorPivot.localRotation = Quaternion.Slerp(doorPivot.localRotation, openRotation, Time.deltaTime * openSpeed);
+        }
+
+        bool canHighlight = playerInRange && !endingTriggered && !isOpen && !BlackwaterInputGuard.IsUiBlockingGameplay;
+        if (interactOutline == null)
+        {
+            Transform targetTf = doorPivot != null ? doorPivot : transform;
+            interactOutline = targetTf.GetComponent<Outline>();
+            if (interactOutline == null) interactOutline = targetTf.gameObject.AddComponent<Outline>();
+            interactOutline.OutlineColor = new Color(1.0f, 0.90f, 0.42f, 0.36f);
+            interactOutline.ShowOutline(false);
+        }
+        if (interactOutline != null && interactOutline.enabled != canHighlight)
+        {
+            interactOutline.ShowOutline(canHighlight);
         }
 
         if (!playerInRange || endingTriggered || BlackwaterInputGuard.IsUiBlockingGameplay) return;
@@ -910,15 +934,28 @@ public class BasementDoor : MonoBehaviour
         if (transform.parent != null)
         {
             Transform shed = transform.parent;
-            EnsureSolidBoxCollider(shed.Find("Shed_DoorThreshold"));
-            EnsureSolidBoxCollider(shed.Find("Shed_EntrySlatePad"));
+            EnsureSolidBoxCollider(shed.Find("Shed_DoorThreshold"), zeroFriction: false);
+            EnsureSolidBoxCollider(shed.Find("Shed_EntrySlatePad"), zeroFriction: false);
             foreach (Transform child in shed)
             {
                 if (child == null) continue;
                 string n = child.name;
-                if (n.StartsWith("Shed_Wall_") || n.StartsWith("Shed_Plinth_"))
+                if (n.StartsWith("Shed_Wall_"))
                 {
-                    EnsureSolidBoxCollider(child);
+                    // Zero-friction vertical shed walls extended flush to ground so player slides smoothly and never snags
+                    EnsureSolidBoxCollider(child, zeroFriction: true);
+                    BoxCollider wallBc = child.GetComponent<BoxCollider>();
+                    if (wallBc != null && !n.Contains("Header") && wallBc.center.y > -0.05f)
+                    {
+                        wallBc.center = new Vector3(wallBc.center.x, wallBc.center.y - 0.14f, wallBc.center.z);
+                        wallBc.size = new Vector3(wallBc.size.x, wallBc.size.y + 0.28f, wallBc.size.z);
+                    }
+                }
+                else if (n.StartsWith("Shed_Plinth_"))
+                {
+                    // Keep ankle-level protruding plinths non-snagging (the flush vertical walls above handle blocking)
+                    Collider plinthCol = child.GetComponent<Collider>();
+                    if (plinthCol != null) plinthCol.enabled = false;
                 }
             }
         }
@@ -1076,18 +1113,49 @@ public class BasementDoor : MonoBehaviour
         exteriorGroundCutoutPatch.SetActive(!isOpen);
     }
 
-    private static void EnsureSolidBoxCollider(Transform target)
+#if UNITY_6000_0_OR_NEWER
+    private static PhysicsMaterial cachedSmoothWallMat;
+#else
+    private static PhysicMaterial cachedSmoothWallMat;
+#endif
+
+    private static void EnsureSolidBoxCollider(Transform target, bool zeroFriction = false)
     {
         if (target == null) return;
-        Collider existing = target.GetComponent<Collider>();
-        if (existing != null)
+        Collider col = target.GetComponent<Collider>();
+        if (col == null)
         {
-            existing.isTrigger = false;
-            existing.enabled = true;
-            return;
+            col = target.gameObject.AddComponent<BoxCollider>();
         }
-        BoxCollider bc = target.gameObject.AddComponent<BoxCollider>();
-        bc.isTrigger = false;
+        col.isTrigger = false;
+        col.enabled = true;
+
+        if (zeroFriction)
+        {
+            if (cachedSmoothWallMat == null)
+            {
+#if UNITY_6000_0_OR_NEWER
+                cachedSmoothWallMat = new PhysicsMaterial("ShedSmoothWall_ZeroFriction")
+                {
+                    staticFriction = 0f,
+                    dynamicFriction = 0f,
+                    bounciness = 0f,
+                    frictionCombine = PhysicsMaterialCombine.Minimum,
+                    bounceCombine = PhysicsMaterialCombine.Minimum
+                };
+#else
+                cachedSmoothWallMat = new PhysicMaterial("ShedSmoothWall_ZeroFriction")
+                {
+                    staticFriction = 0f,
+                    dynamicFriction = 0f,
+                    bounciness = 0f,
+                    frictionCombine = PhysicMaterialCombine.Minimum,
+                    bounceCombine = PhysicMaterialCombine.Minimum
+                };
+#endif
+            }
+            col.sharedMaterial = cachedSmoothWallMat;
+        }
     }
 
     private void CacheLeafColliders()
@@ -1133,6 +1201,7 @@ public class BasementDoor : MonoBehaviour
 
     private bool IsPlayerCollider(Collider other)
     {
+        if (other == null || other.isTrigger) return false;
         return other.CompareTag("Player") || other.GetComponentInParent<BasicBehaviour>() != null;
     }
 }

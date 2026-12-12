@@ -340,6 +340,10 @@ public class GameFlowManager : MonoBehaviour
         {
             LeviathanAmbushCutscene.Instance.ForceStopForDevPreview();
         }
+        if (CutsceneDialogueManager.Instance != null)
+        {
+            CutsceneDialogueManager.Instance.ForceStopForDevPreview();
+        }
     }
 
     public void TogglePause()

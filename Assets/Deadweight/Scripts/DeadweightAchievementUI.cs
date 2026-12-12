@@ -225,8 +225,9 @@ public class DeadweightAchievementUI : MonoBehaviour
             ShowToastContent(def);
             PlayUnlockChime();
 
-            Vector2 hiddenPos = new Vector2(-28f, 110f);
-            Vector2 shownPos = new Vector2(-28f, -26f);
+            // Slide in directly below the Top-Left Stat Bar (StatusPanel ends at y=-222)
+            Vector2 hiddenPos = new Vector2(-440f, -232f);
+            Vector2 shownPos = new Vector2(20f, -232f);
 
             toastRect.gameObject.SetActive(true);
             toastRect.anchoredPosition = hiddenPos;
@@ -594,11 +595,11 @@ public class DeadweightAchievementUI : MonoBehaviour
         GameObject toastObj = new GameObject("AchievementToast");
         toastObj.transform.SetParent(canvasTransform, false);
         toastRect = toastObj.AddComponent<RectTransform>();
-        toastRect.anchorMin = new Vector2(1f, 1f);
-        toastRect.anchorMax = new Vector2(1f, 1f);
-        toastRect.pivot = new Vector2(1f, 1f);
-        toastRect.sizeDelta = new Vector2(460f, 104f);
-        toastRect.anchoredPosition = new Vector2(-28f, 110f);
+        toastRect.anchorMin = new Vector2(0f, 1f);
+        toastRect.anchorMax = new Vector2(0f, 1f);
+        toastRect.pivot = new Vector2(0f, 1f);
+        toastRect.sizeDelta = new Vector2(416f, 104f);
+        toastRect.anchoredPosition = new Vector2(-440f, -232f);
 
         toastCanvasGroup = toastObj.AddComponent<CanvasGroup>();
         toastCanvasGroup.blocksRaycasts = false;

@@ -52,6 +52,7 @@ public class BossEnemy : MonoBehaviour, IDamageable
     private Color[] baseColors;
 
     // 2-Phase visual rig (Phase 1: Normal Ghost Form -> Phase 2: Wife's Face Reveal)
+    private bool hasCustomCharacterModel;
     private GameObject phase1GhostFormRoot;
     private GameObject phase2WifeFaceRoot;
     private Light bossFaceLight;
@@ -113,9 +114,19 @@ public class BossEnemy : MonoBehaviour, IDamageable
         baseColors = new Color[cachedRenderers.Length];
         for (int i = 0; i < cachedRenderers.Length; i++)
         {
-            if (cachedRenderers[i] != null && cachedRenderers[i].material.HasProperty("_Color"))
+            if (cachedRenderers[i] == null) continue;
+            Material mat = cachedRenderers[i].material;
+            if (mat.HasProperty("_BaseColor"))
             {
-                baseColors[i] = cachedRenderers[i].material.color;
+                baseColors[i] = mat.GetColor("_BaseColor");
+            }
+            else if (mat.HasProperty("_Color"))
+            {
+                baseColors[i] = mat.color;
+            }
+            else
+            {
+                baseColors[i] = Color.white;
             }
         }
     }
@@ -598,9 +609,11 @@ public class BossEnemy : MonoBehaviour, IDamageable
         Transform legacyVeil = transform.Find("Veil");
         if (legacyVeil != null) legacyVeil.gameObject.SetActive(false);
 
+        hasCustomCharacterModel = transform.Find("CharacterModel") != null || GetComponentInChildren<SkinnedMeshRenderer>(true) != null;
+
         // Determine head anchor height cleanly on either Humanoid rigs, placeholder Head, or Body capsule
         Transform anchorParent = transform;
-        Vector3 headLocalPos = new Vector3(0f, 2.25f, 0f);
+        Vector3 headLocalPos = new Vector3(0f, 1.72f, 0f);
 
         Transform existingHead = transform.Find("Head");
         if (animator != null && animator.isHuman)
@@ -631,7 +644,9 @@ public class BossEnemy : MonoBehaviour, IDamageable
             if (hasBounds)
             {
                 float topLocalY = transform.InverseTransformPoint(new Vector3(transform.position.x, b.max.y, transform.position.z)).y;
-                headLocalPos = new Vector3(0f, Mathf.Clamp(topLocalY + 0.24f, 1.85f, 2.85f), 0f);
+                headLocalPos = hasCustomCharacterModel
+                    ? new Vector3(0f, Mathf.Clamp(topLocalY - 0.14f, 1.45f, 2.25f), 0f)
+                    : new Vector3(0f, Mathf.Clamp(topLocalY + 0.24f, 1.85f, 2.85f), 0f);
             }
         }
 
@@ -639,6 +654,46 @@ public class BossEnemy : MonoBehaviour, IDamageable
         headPivot.transform.SetParent(anchorParent, false);
         headPivot.transform.localPosition = headLocalPos;
         headPivot.transform.localRotation = Quaternion.identity;
+
+        if (hasCustomCharacterModel)
+        {
+            // Real 3D TheWife character model:
+            // Keep headPivot directly under root (scale 1,1,1) at the head's local position so Mixamo 0.01 bone scale never distorts offsets.
+            Vector3 customHeadPos = new Vector3(0f, 1.62f, 0f);
+            if (animator != null && animator.isHuman)
+            {
+                Transform hb = animator.GetBoneTransform(HumanBodyBones.Head);
+                if (hb != null)
+                {
+                    customHeadPos = transform.InverseTransformPoint(hb.position);
+                }
+            }
+            headPivot.transform.SetParent(transform, false);
+            headPivot.transform.localPosition = customHeadPos;
+            headPivot.transform.localRotation = Quaternion.identity;
+
+            // Phase 1 adds eerie spectral eye glints & dark ghostly mist aura without hiding her silhouette under giant spheres.
+            // Phase 2 strips away the spectral shroud & dark tint to reveal her true 3D face brightly illuminated!
+            phase1GhostFormRoot = new GameObject("Phase1_GhostForm");
+            phase1GhostFormRoot.transform.SetParent(headPivot.transform, false);
+
+            Material modelGhostEyeMat = CreateBossMat("Boss_GhostEyes", new Color(0.75f, 0.94f, 1.0f, 1f), new Color(0.55f, 0.92f, 1.0f) * 2.6f);
+            Vector3 eyeSize = new Vector3(0.042f, 0.026f, 0.024f);
+            CreateBossPrimitive(phase1GhostFormRoot.transform, "GhostEye_L", PrimitiveType.Sphere, new Vector3(-0.048f, 0.055f, 0.115f), eyeSize, modelGhostEyeMat);
+            CreateBossPrimitive(phase1GhostFormRoot.transform, "GhostEye_R", PrimitiveType.Sphere, new Vector3(0.048f, 0.055f, 0.115f), eyeSize, modelGhostEyeMat);
+
+            phase2WifeFaceRoot = null;
+
+            GameObject modelLightObj = new GameObject("BossFaceAuraLight");
+            modelLightObj.transform.SetParent(transform, false);
+            modelLightObj.transform.localPosition = new Vector3(0f, customHeadPos.y + 0.05f, 0.85f);
+            bossFaceLight = modelLightObj.AddComponent<Light>();
+            bossFaceLight.type = LightType.Point;
+            bossFaceLight.range = 6.5f;
+
+            ApplyPhaseVisualState(revealWifeFace: false);
+            return;
+        }
 
         // ── PHASE 1: NORMAL GHOST FORM (shrouded hood, dark spectral mask, eerie glowing ghost eyes) ──
         phase1GhostFormRoot = new GameObject("Phase1_GhostForm");
@@ -733,16 +788,36 @@ public class BossEnemy : MonoBehaviour, IDamageable
             }
         }
 
-        // Shift body cloak tone slightly in Phase 2 toward her muted burgundy wool coat silhouette
-        Transform body = transform.Find("Body");
-        if (body != null)
+        if (hasCustomCharacterModel)
         {
-            Renderer bodyRend = body.GetComponent<Renderer>();
-            if (bodyRend != null)
+            // Phase 1: eerie dark-drowned spectral shroud tint; Phase 2: crisp natural color revealing her real face
+            Color modelTint = revealWifeFace ? Color.white : new Color(0.28f, 0.36f, 0.46f, 1f);
+            Color modelEmission = revealWifeFace ? new Color(0.08f, 0.07f, 0.10f) : new Color(0.04f, 0.14f, 0.20f);
+            Transform modelRoot = transform.Find("CharacterModel") ?? transform;
+            foreach (Renderer r in modelRoot.GetComponentsInChildren<Renderer>(true))
             {
-                Color target = revealWifeFace ? new Color(0.34f, 0.12f, 0.15f, 1f) : new Color(0.10f, 0.11f, 0.15f, 1f);
-                if (bodyRend.material.HasProperty("_BaseColor")) bodyRend.material.SetColor("_BaseColor", target);
-                if (bodyRend.material.HasProperty("_Color")) bodyRend.material.SetColor("_Color", target);
+                if (r == null || (!(r is SkinnedMeshRenderer) && !(r is MeshRenderer))) continue;
+                if (phase1GhostFormRoot != null && r.transform.IsChildOf(phase1GhostFormRoot.transform)) continue;
+                Material mat = r.material;
+                if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", modelTint);
+                if (mat.HasProperty("_Color")) mat.SetColor("_Color", modelTint);
+                mat.EnableKeyword("_EMISSION");
+                if (mat.HasProperty("_EmissionColor")) mat.SetColor("_EmissionColor", modelEmission);
+            }
+        }
+        else
+        {
+            // Shift primitive placeholder body cloak tone slightly in Phase 2 toward her muted burgundy wool coat silhouette
+            Transform body = transform.Find("Body");
+            if (body != null)
+            {
+                Renderer bodyRend = body.GetComponent<Renderer>();
+                if (bodyRend != null)
+                {
+                    Color target = revealWifeFace ? new Color(0.34f, 0.12f, 0.15f, 1f) : new Color(0.10f, 0.11f, 0.15f, 1f);
+                    if (bodyRend.material.HasProperty("_BaseColor")) bodyRend.material.SetColor("_BaseColor", target);
+                    if (bodyRend.material.HasProperty("_Color")) bodyRend.material.SetColor("_Color", target);
+                }
             }
         }
 
@@ -944,10 +1019,11 @@ public class BossEnemy : MonoBehaviour, IDamageable
         // Calm visual tint before dialogue
         foreach (Renderer r in cachedRenderers)
         {
-            if (r != null && r.material.HasProperty("_Color"))
-            {
-                r.material.color = new Color(0.82f, 0.85f, 0.9f);
-            }
+            if (r == null) continue;
+            Material mat = r.material;
+            Color calm = hasCustomCharacterModel ? Color.white : new Color(0.82f, 0.85f, 0.9f);
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", calm);
+            if (mat.HasProperty("_Color")) mat.SetColor("_Color", calm);
         }
 
         if (InsanityManager.Instance != null)
@@ -981,12 +1057,13 @@ public class BossEnemy : MonoBehaviour, IDamageable
 
     private IEnumerator HitFlashRoutine()
     {
+        Color flash = new Color(0.95f, 0.28f, 0.28f, 1f);
         for (int i = 0; i < cachedRenderers.Length; i++)
         {
-            if (cachedRenderers[i] != null && cachedRenderers[i].material.HasProperty("_Color"))
-            {
-                cachedRenderers[i].material.color = new Color(0.9f, 0.25f, 0.25f);
-            }
+            if (cachedRenderers[i] == null) continue;
+            Material mat = cachedRenderers[i].material;
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", flash);
+            if (mat.HasProperty("_Color")) mat.SetColor("_Color", flash);
         }
 
         yield return new WaitForSeconds(0.08f);
@@ -995,10 +1072,10 @@ public class BossEnemy : MonoBehaviour, IDamageable
         {
             for (int i = 0; i < cachedRenderers.Length; i++)
             {
-                if (cachedRenderers[i] != null && cachedRenderers[i].material.HasProperty("_Color"))
-                {
-                    cachedRenderers[i].material.color = baseColors[i];
-                }
+                if (cachedRenderers[i] == null) continue;
+                Material mat = cachedRenderers[i].material;
+                if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", baseColors[i]);
+                if (mat.HasProperty("_Color")) mat.SetColor("_Color", baseColors[i]);
             }
         }
     }

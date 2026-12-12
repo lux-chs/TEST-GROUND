@@ -1,6 +1,7 @@
 using UnityEngine;
 using UnityEngine.UI;
 
+[DefaultExecutionOrder(30)]
 public class HotbarManager : MonoBehaviour
 {
     [Header("Hotbar Configuration")]
@@ -20,9 +21,10 @@ public class HotbarManager : MonoBehaviour
     [SerializeField] private Vector3 rodGripSocketLocalEulerAngles;
     [Range(0f, 0.5f)]
     [Tooltip("Grip point as a fraction of rod length measured from the butt end.")]
-    [SerializeField] private float rodGripPointFromBase = 0.14f;
+    [SerializeField] private float rodGripPointFromBase = 0.17f;
 
     private ItemData[] slots;
+    private bool slotsInitialized;
     private int activeSlotIndex = 0;
     private GameObject currentEquippedInstance;
     private ItemData lockedRifleItem;
@@ -32,17 +34,29 @@ public class HotbarManager : MonoBehaviour
     private Vector3 currentRodLocalAxis = Vector3.forward;
     private float currentRodLength = 1.2f;
     private Vector3 currentRodGripPointInRod;
+    private Vector3 currentRodTipInRod;
     private Vector3 currentRodGripTargetInSocket;
     private Quaternion currentRodBaseRotation;
     private Quaternion currentRodToCanonicalRotation = Quaternion.identity;
+    private bool hasEquippedReelOffset;
+    private float currentRodReelForwardFromGrip = 0.10f;
+    private float currentRodReelDropFromShaft = 0.065f;
     private static Material cachedFishingRodMaterial;
     private BasicBehaviour playerBehaviour;
     private Animator playerAnimator;
     private FishingArmIK fishingArmIK;
+    private FishingController cachedFishingController;
     private Transform rightHandBone;
     private Transform rightMiddleBone;
     private Transform leftHandBone;
     private Transform leftMiddleBone;
+
+    public bool TryGetEquippedReelLocalOffsetFromGrip(out float forwardFromGrip, out float dropFromShaft)
+    {
+        forwardFromGrip = currentRodReelForwardFromGrip;
+        dropFromShaft = currentRodReelDropFromShaft;
+        return hasEquippedReelOffset && currentEquippedInstance != null;
+    }
 
     public ItemData ActiveItem => (slots != null && activeSlotIndex >= 0 && activeSlotIndex < slots.Length) ? slots[activeSlotIndex] : null;
     public GameObject CurrentEquippedInstance => currentEquippedInstance;
@@ -87,9 +101,11 @@ public class HotbarManager : MonoBehaviour
         {
             rodScale = 0.82f;
         }
-        if (Mathf.Abs(rodGripPointFromBase - 0.12f) < 0.005f)
+        if (Mathf.Abs(rodGripPointFromBase - 0.12f) < 0.005f
+            || Mathf.Abs(rodGripPointFromBase - 0.14f) < 0.005f
+            || Mathf.Abs(rodGripPointFromBase - 0.19f) < 0.005f)
         {
-            rodGripPointFromBase = 0.14f;
+            rodGripPointFromBase = 0.17f;
         }
         if ((rodLocalPosition - new Vector3(0f, 0.02f, 0.04f)).sqrMagnitude < 0.0001f)
         {
@@ -143,10 +159,35 @@ public class HotbarManager : MonoBehaviour
                 fishingArmIK = playerAnimator.gameObject.AddComponent<FishingArmIK>();
             }
         }
+
+        if (cachedFishingController == null)
+        {
+            if (playerBehaviour != null) cachedFishingController = playerBehaviour.GetComponent<FishingController>();
+            if (cachedFishingController == null) cachedFishingController = FindAnyObjectByType<FishingController>();
+        }
     }
 
     void Start()
     {
+        EnsureSlotsInitialized();
+        // Only default to empty Slot 0 if nothing (e.g. Lobby preview) has already equipped an item
+        if (currentEquippedInstance == null && activeSlotIndex == 0)
+        {
+            SelectSlot(0);
+        }
+        UpdateUI();
+    }
+
+    public void EnsureSlotsInitialized()
+    {
+        if (slotsInitialized) return;
+        slotsInitialized = true;
+
+        if (slots == null || slots.Length != slotCount)
+        {
+            slots = new ItemData[slotCount];
+        }
+
         if (startingItems != null && startingItems.Length > 0)
         {
             // Keep Slot 1 (index 0) empty on game start: if the scene still has legacy
@@ -168,8 +209,19 @@ public class HotbarManager : MonoBehaviour
             }
         }
         EnsureDefaultStartingItems();
-        SelectSlot(0);
-        UpdateUI();
+    }
+
+    /// <summary>
+    /// Keeps the equipped Fishing Rod aligned to the Fisherman's live hand IK pose during
+    /// Menu/Lobby previews when hotbar input is disabled (hotbar.enabled == false).
+    /// </summary>
+    public void RefreshEquippedPoseForPreview()
+    {
+        if (currentEquippedInstance != null && ActiveItem != null && ActiveItem.itemType == ItemType.FishingRod)
+        {
+            if (!currentEquippedInstance.activeSelf) currentEquippedInstance.SetActive(true);
+            AlignRodToForward();
+        }
     }
 
     private void EnsureDefaultStartingItems()
@@ -567,6 +619,7 @@ public class HotbarManager : MonoBehaviour
 
     public void SelectSlot(int index)
     {
+        EnsureSlotsInitialized();
         if (index < 0 || index >= slotCount) return;
 
         // While carrying the two-handed Fish Cooler, keep the cooler slot active until set down
@@ -630,10 +683,7 @@ public class HotbarManager : MonoBehaviour
                 if (item.itemType == ItemType.FishingRod)
                 {
                     ApplyFishingRodTexture(currentEquippedInstance);
-                    if (currentEquippedInstance.transform.localScale == Vector3.one && rodScale > 0f)
-                    {
-                        currentEquippedInstance.transform.localScale = Vector3.one * rodScale;
-                    }
+                    NormalizeRodWorldScale(currentEquippedInstance.transform);
 
                     Quaternion baseRotation = Quaternion.Euler(item.equippedLocalEulerAngles);
                     GetRodGeometry(
@@ -641,13 +691,32 @@ public class HotbarManager : MonoBehaviour
                         out Vector3 detectedRodAxis,
                         out currentRodLength,
                         out Vector3 rodShaftCenter,
-                        out Vector3 reelSideDir);
+                        out Vector3 reelSideDir,
+                        out Vector3 detectedTipLocal,
+                        out bool hasReelPos,
+                        out Vector3 reelLocalPos);
                     currentRodLocalAxis = detectedRodAxis;
                     float gripFraction = Mathf.Clamp(rodGripPointFromBase, 0f, 0.5f);
                     currentRodGripPointInRod = rodShaftCenter +
                         currentRodLocalAxis * (currentRodLength * (gripFraction - 0.5f));
+                    currentRodTipInRod = detectedTipLocal;
                     currentRodGripTargetInSocket = rodLocalPosition + item.equippedLocalPosition;
                     currentRodBaseRotation = baseRotation;
+
+                    hasEquippedReelOffset = hasReelPos;
+                    if (hasReelPos)
+                    {
+                        float worldScaleAlongRod = currentEquippedInstance.transform.TransformVector(currentRodLocalAxis).magnitude;
+                        Vector3 reelDeltaLocal = reelLocalPos - currentRodGripPointInRod;
+                        currentRodReelForwardFromGrip = Vector3.Dot(reelDeltaLocal, currentRodLocalAxis) * worldScaleAlongRod;
+                        Vector3 reelPerpLocal = Vector3.ProjectOnPlane(reelDeltaLocal, currentRodLocalAxis);
+                        currentRodReelDropFromShaft = reelPerpLocal.magnitude * worldScaleAlongRod;
+                    }
+                    else
+                    {
+                        currentRodReelForwardFromGrip = 0.10f;
+                        currentRodReelDropFromShaft = 0.065f;
+                    }
 
                     Vector3 rodLocalForward = (baseRotation * currentRodLocalAxis).normalized;
                     Vector3 localUpRef;
@@ -669,15 +738,15 @@ public class HotbarManager : MonoBehaviour
                     }
                     currentRodToCanonicalRotation = Quaternion.Inverse(Quaternion.LookRotation(rodLocalForward, rodLocalUp));
 
-                    AlignRodToForward();
-
                     Transform rodTip = currentEquippedInstance.transform.Find("RodTip");
                     if (rodTip == null)
                     {
                         rodTip = new GameObject("RodTip").transform;
                         rodTip.SetParent(currentEquippedInstance.transform, false);
                     }
-                    rodTip.localPosition = rodShaftCenter + currentRodLocalAxis * (currentRodLength * 0.5f);
+                    rodTip.localPosition = currentRodTipInRod;
+
+                    AlignRodToForward();
                 }
                 else
                 {
@@ -686,6 +755,10 @@ public class HotbarManager : MonoBehaviour
                     currentRodToCanonicalRotation = Quaternion.identity;
                     currentEquippedInstance.transform.localPosition = Vector3.zero;
                     currentEquippedInstance.transform.localRotation = Quaternion.identity;
+                    if (item.itemType == ItemType.Rifle)
+                    {
+                        NormalizeRifleWorldScale(currentEquippedInstance.transform);
+                    }
                 }
 
                 Collider[] heldColliders = currentEquippedInstance.GetComponentsInChildren<Collider>();
@@ -741,13 +814,13 @@ public class HotbarManager : MonoBehaviour
         Vector3 desiredDirection;
         Vector3 worldUpRef;
 
-        if (fishingArmIK != null && fishingArmIK.HasActiveRodPose)
+        if (fishingArmIK != null && fishingArmIK.TryGetSolvedGripPose(out Vector3 solvedGripWorld, out Vector3 solvedForward, out Vector3 solvedUp))
         {
-            // Lock directly to the two-handed IK grip pose so the rod never flips backward over the shoulder
-            // and both hands stay solidly wrapped around the handle across idle, windup, cast, and reeling.
-            targetGripWorld = fishingArmIK.WorldGripPosition + facingTransform.TransformDirection(currentRodGripTargetInSocket);
-            desiredDirection = fishingArmIK.WorldRodForward;
-            worldUpRef = fishingArmIK.WorldRodUp;
+            // Lock directly to the live solved hand palm positions so the rod shaft stays centered inside
+            // both gripping palms with zero gap, drift, or backward flips.
+            targetGripWorld = solvedGripWorld + facingTransform.TransformDirection(currentRodGripTargetInSocket);
+            desiredDirection = solvedForward;
+            worldUpRef = solvedUp;
         }
         else
         {
@@ -770,6 +843,11 @@ public class HotbarManager : MonoBehaviour
 
         Vector3 currentGripWorld = currentEquippedInstance.transform.TransformPoint(currentRodGripPointInRod);
         currentEquippedInstance.transform.position += targetGripWorld - currentGripWorld;
+
+        if (cachedFishingController != null)
+        {
+            cachedFishingController.RefreshFishingLineFromRodTip();
+        }
     }
 
     private Transform EnsureRodGripSocket()
@@ -823,7 +901,56 @@ public class HotbarManager : MonoBehaviour
 
         rodGripSocket.localPosition = rodGripSocketLocalPosition;
         rodGripSocket.localRotation = Quaternion.Euler(rodGripSocketLocalEulerAngles);
+        rodGripSocket.localScale = Vector3.one;
         return rodGripSocket;
+    }
+
+    private void NormalizeRodWorldScale(Transform rodRoot)
+    {
+        if (rodRoot == null) return;
+
+        // Target realistic angler spinning rod length (~2.08 m at default rodScale = 0.82),
+        // completely independent of prefab scale, FBX units, or rig RightHand bone lossyScale.
+        float effectiveScale = rodScale > 0f ? Mathf.Clamp(rodScale, 0.4f, 1.5f) : 0.82f;
+        float desiredWorldLength = 2.54f * effectiveScale;
+
+        float currentWorldLength = GetWorldLongestDimension(rodRoot);
+        if (currentWorldLength > 0.0001f)
+        {
+            float correction = desiredWorldLength / currentWorldLength;
+            rodRoot.localScale *= correction;
+        }
+        else
+        {
+            rodRoot.localScale = Vector3.one * effectiveScale;
+        }
+    }
+
+    private static void NormalizeRifleWorldScale(Transform rifleRoot)
+    {
+        if (rifleRoot == null) return;
+
+        // Guard against 100x rig-scale mismatch (cm vs m hand bone) when swapping humanoid rigs
+        float currentWorldLength = GetWorldLongestDimension(rifleRoot);
+        if (currentWorldLength > 0.0001f && (currentWorldLength < 0.55f || currentWorldLength > 1.25f))
+        {
+            const float desiredRifleWorldLength = 0.85f;
+            rifleRoot.localScale *= (desiredRifleWorldLength / currentWorldLength);
+        }
+    }
+
+    private static float GetWorldLongestDimension(Transform root)
+    {
+        if (root == null) return 0f;
+
+        Bounds localBounds = ComputeLocalBounds(root);
+        Vector3 size = localBounds.size;
+        if (size.sqrMagnitude < 0.000001f) return 0f;
+
+        float wx = root.TransformVector(Vector3.right * size.x).magnitude;
+        float wy = root.TransformVector(Vector3.up * size.y).magnitude;
+        float wz = root.TransformVector(Vector3.forward * size.z).magnitude;
+        return Mathf.Max(wx, Mathf.Max(wy, wz));
     }
 
     private static void GetRodGeometry(
@@ -831,7 +958,10 @@ public class HotbarManager : MonoBehaviour
         out Vector3 longAxis,
         out float length,
         out Vector3 shaftCenter,
-        out Vector3 reelSideDir)
+        out Vector3 reelSideDir,
+        out Vector3 tipLocalPos,
+        out bool hasReelPos,
+        out Vector3 reelLocalPos)
     {
         Renderer[] renderers = rodRoot.GetComponentsInChildren<Renderer>(true);
         Bounds bounds = default;
@@ -875,6 +1005,9 @@ public class HotbarManager : MonoBehaviour
             length = 1.2f;
             shaftCenter = Vector3.zero;
             reelSideDir = Vector3.zero;
+            tipLocalPos = Vector3.forward * 0.6f;
+            hasReelPos = false;
+            reelLocalPos = Vector3.zero;
             return;
         }
 
@@ -896,13 +1029,9 @@ public class HotbarManager : MonoBehaviour
         }
 
         Vector3 boundsCenter = bounds.center;
-
-        // Detect an off-axis spinning reel protrusion (e.g. Fishing_Rod.fbx where the shaft lies along origin axis
-        // and the reel sticks out perpendicular to longAxis). Anchoring grip & tip to the shaft centerline keeps
-        // the rod handle squarely inside the player's palm and the line attached exactly to the tip!
         Vector3 axisOriginPoint = longAxis * Vector3.Dot(boundsCenter, longAxis);
         Vector3 perpOffset = boundsCenter - axisOriginPoint;
-        if (bounds.Contains(axisOriginPoint) && perpOffset.magnitude > 0.025f)
+        if (bounds.Contains(axisOriginPoint) && perpOffset.magnitude > Mathf.Max(0.025f, length * 0.01f))
         {
             shaftCenter = axisOriginPoint;
             reelSideDir = perpOffset.normalized;
@@ -913,50 +1042,187 @@ public class HotbarManager : MonoBehaviour
             reelSideDir = Vector3.zero;
         }
 
-        // Verify which end of longAxis is the thick butt/reel handle vs thin flexible tip by sampling readable mesh vertices
-        float negSpread = 0f;
-        float posSpread = 0f;
-        int negCount = 0;
-        int posCount = 0;
-        float axisCenter = Vector3.Dot(shaftCenter, longAxis);
-        float quarterSpan = length * 0.2f;
-
+        // Collect all readable mesh vertices in rodRoot local space so we accurately locate the straight handle
+        // centerline, the spinning reel, and the EXACT curved rod tip (e.g. Fishing_Rod.fbx bends ~21cm at the tip!).
+        var localVerts = new System.Collections.Generic.List<Vector3>(320);
         foreach (MeshFilter mf in rodRoot.GetComponentsInChildren<MeshFilter>(true))
         {
             if (mf == null || mf.sharedMesh == null || !mf.sharedMesh.isReadable) continue;
             Vector3[] verts = mf.sharedMesh.vertices;
             for (int i = 0; i < verts.Length; i++)
             {
-                Vector3 localPt = rodRoot.InverseTransformPoint(mf.transform.TransformPoint(verts[i]));
-                float along = Vector3.Dot(localPt, longAxis) - axisCenter;
-                Vector3 perp = localPt - shaftCenter - longAxis * along;
-                float radial = perp.magnitude;
-                if (along < -quarterSpan)
-                {
-                    negSpread += radial;
-                    negCount++;
-                }
-                else if (along > quarterSpan)
-                {
-                    posSpread += radial;
-                    posCount++;
-                }
+                localVerts.Add(rodRoot.InverseTransformPoint(mf.transform.TransformPoint(verts[i])));
             }
         }
 
-        if (negCount > 0 && posCount > 0)
+        hasReelPos = false;
+        reelLocalPos = Vector3.zero;
+
+        if (localVerts.Count > 0)
         {
-            // Thickest end (handle + reel) should be on the -longAxis side so +longAxis points to the tip!
-            float avgNeg = negSpread / negCount;
-            float avgPos = posSpread / posCount;
-            if (avgPos > avgNeg * 1.15f)
+            float minAlong = float.PositiveInfinity;
+            float maxAlong = float.NegativeInfinity;
+            for (int i = 0; i < localVerts.Count; i++)
+            {
+                float a = Vector3.Dot(localVerts[i], longAxis);
+                if (a < minAlong) minAlong = a;
+                if (a > maxAlong) maxAlong = a;
+            }
+            length = Mathf.Max(0.01f, maxAlong - minAlong);
+            float midAlong = 0.5f * (minAlong + maxAlong);
+
+            // Identify which end is the thick handle + reel vs thin tapered tip by comparing radial spread
+            float negSpread = 0f;
+            float posSpread = 0f;
+            int negCount = 0;
+            int posCount = 0;
+            float band = length * 0.30f;
+
+            // Compute centroids of each extreme end first so a curved tip isn't misread as "thick"
+            Vector3 negEndSum = Vector3.zero; int negEndN = 0;
+            Vector3 posEndSum = Vector3.zero; int posEndN = 0;
+            float endSlice = length * 0.04f;
+            for (int i = 0; i < localVerts.Count; i++)
+            {
+                float a = Vector3.Dot(localVerts[i], longAxis);
+                if (a <= minAlong + endSlice) { negEndSum += localVerts[i]; negEndN++; }
+                if (a >= maxAlong - endSlice) { posEndSum += localVerts[i]; posEndN++; }
+            }
+            Vector3 negEndCenter = negEndN > 0 ? negEndSum / negEndN : shaftCenter - longAxis * (length * 0.5f);
+            Vector3 posEndCenter = posEndN > 0 ? posEndSum / posEndN : shaftCenter + longAxis * (length * 0.5f);
+
+            for (int i = 0; i < localVerts.Count; i++)
+            {
+                Vector3 pt = localVerts[i];
+                float a = Vector3.Dot(pt, longAxis);
+                if (a <= minAlong + endSlice)
+                {
+                    negSpread += Vector3.ProjectOnPlane(pt - negEndCenter, longAxis).magnitude;
+                    negCount++;
+                }
+                else if (a >= maxAlong - endSlice)
+                {
+                    posSpread += Vector3.ProjectOnPlane(pt - posEndCenter, longAxis).magnitude;
+                    posCount++;
+                }
+                else if (a < midAlong - band * 0.3f)
+                {
+                    // Also count lower-half reel mass near butt end
+                    float r = Vector3.ProjectOnPlane(pt - negEndCenter, longAxis).magnitude;
+                    if (r > length * 0.02f) { negSpread += r * 0.25f; negCount++; }
+                }
+                else if (a > midAlong + band * 0.3f)
+                {
+                    float r = Vector3.ProjectOnPlane(pt - posEndCenter, longAxis).magnitude;
+                    if (r > length * 0.02f) { posSpread += r * 0.25f; posCount++; }
+                }
+            }
+
+            if (negCount > 0 && posCount > 0)
+            {
+                float avgNeg = negSpread / negCount;
+                float avgPos = posSpread / posCount;
+                if (avgPos > avgNeg * 1.15f)
+                {
+                    longAxis = -longAxis;
+                    float oldMin = minAlong;
+                    minAlong = -maxAlong;
+                    maxAlong = -oldMin;
+                    midAlong = 0.5f * (minAlong + maxAlong);
+                }
+            }
+            else if (Vector3.Dot(boundsCenter, longAxis) < 0f)
+            {
+                longAxis = -longAxis;
+                float oldMin = minAlong;
+                minAlong = -maxAlong;
+                maxAlong = -oldMin;
+                midAlong = 0.5f * (minAlong + maxAlong);
+            }
+
+            // 1. Straight handle centerline (first 17.5% behind the reel)
+            Vector3 handleSum = Vector3.zero;
+            int handleCount = 0;
+            float handleEndAlong = minAlong + length * 0.175f;
+            for (int i = 0; i < localVerts.Count; i++)
+            {
+                float a = Vector3.Dot(localVerts[i], longAxis);
+                if (a <= handleEndAlong)
+                {
+                    handleSum += localVerts[i];
+                    handleCount++;
+                }
+            }
+            Vector3 handlePerp = handleCount > 0
+                ? Vector3.ProjectOnPlane(handleSum / handleCount, longAxis)
+                : Vector3.ProjectOnPlane(shaftCenter, longAxis);
+            shaftCenter = handlePerp + longAxis * midAlong;
+
+            // 2. Exact curved tip centroid (outermost 1.8% of vertices at the +longAxis tip end)
+            Vector3 tipSum = Vector3.zero;
+            int tipCount = 0;
+            float tipStartAlong = maxAlong - length * 0.018f;
+            for (int i = 0; i < localVerts.Count; i++)
+            {
+                float a = Vector3.Dot(localVerts[i], longAxis);
+                if (a >= tipStartAlong)
+                {
+                    tipSum += localVerts[i];
+                    tipCount++;
+                }
+            }
+            tipLocalPos = tipCount > 0
+                ? (tipSum / tipCount)
+                : (shaftCenter + longAxis * (length * 0.5f));
+
+            // 3. Exact spinning reel center & droop symmetry plane
+            Vector3 reelSum = Vector3.zero;
+            int reelCount = 0;
+            float reelMaxAlong = minAlong + length * 0.42f;
+            float reelMinRadial = Mathf.Max(0.025f, length * 0.014f);
+            for (int i = 0; i < localVerts.Count; i++)
+            {
+                Vector3 pt = localVerts[i];
+                float a = Vector3.Dot(pt, longAxis);
+                if (a <= reelMaxAlong)
+                {
+                    Vector3 radial = Vector3.ProjectOnPlane(pt - handlePerp, longAxis);
+                    if (radial.magnitude >= reelMinRadial)
+                    {
+                        reelSum += pt;
+                        reelCount++;
+                    }
+                }
+            }
+
+            Vector3 tipPerp = Vector3.ProjectOnPlane(tipLocalPos - handlePerp, longAxis);
+            if (reelCount > 0)
+            {
+                reelLocalPos = reelSum / reelCount;
+                hasReelPos = true;
+                Vector3 reelPerp = Vector3.ProjectOnPlane(reelLocalPos - handlePerp, longAxis);
+                if (tipPerp.magnitude > length * 0.02f && Vector3.Dot(tipPerp, reelPerp) > 0f)
+                {
+                    // Use the clean rod-bend symmetry plane so an off-center reel crank doesn't tilt rod roll
+                    reelSideDir = tipPerp.normalized;
+                }
+                else if (reelPerp.sqrMagnitude > 0.0001f)
+                {
+                    reelSideDir = reelPerp.normalized;
+                }
+            }
+            else if (tipPerp.magnitude > length * 0.02f)
+            {
+                reelSideDir = tipPerp.normalized;
+            }
+        }
+        else
+        {
+            if (Vector3.Dot(boundsCenter, longAxis) < 0f)
             {
                 longAxis = -longAxis;
             }
-        }
-        else if (Vector3.Dot(boundsCenter, longAxis) < 0f)
-        {
-            longAxis = -longAxis;
+            tipLocalPos = shaftCenter + longAxis * (length * 0.5f);
         }
     }
 
@@ -1029,10 +1295,11 @@ public class HotbarManager : MonoBehaviour
             if (itemToDrop.itemType == ItemType.FishingRod)
             {
                 ApplyFishingRodTexture(dropped);
-                if (rodScale > 0f && dropped.transform.localScale == Vector3.one)
-                {
-                    dropped.transform.localScale = Vector3.one * rodScale;
-                }
+                NormalizeRodWorldScale(dropped.transform);
+            }
+            else if (itemToDrop.itemType == ItemType.Rifle)
+            {
+                NormalizeRifleWorldScale(dropped.transform);
             }
 
             // Ensure long axis lies flat parallel to the ground instead of standing upright

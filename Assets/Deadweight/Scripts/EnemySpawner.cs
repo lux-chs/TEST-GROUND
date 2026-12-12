@@ -36,8 +36,6 @@ public class EnemySpawner : MonoBehaviour
     private float nextSpawnTime;
     private float nextCatchSpawnTime;
     private float nextDay2JumpscareTime;
-    private bool spawnedInvisibleDay4ThisShift;
-    private float day4InvisibleReadyTime;
     private FishingController playerFishing;
 
     private static bool cachedCabinBoundsValid;
@@ -213,19 +211,16 @@ public class EnemySpawner : MonoBehaviour
 
     public void OnQuestShiftStarted(int day)
     {
-        spawnedInvisibleDay4ThisShift = false;
         ClearAllEnemies();
 
         nextSpawnTime = Time.time + shiftStartGraceSeconds;
         nextCatchSpawnTime = Time.time + 14f;
         nextDay2JumpscareTime = Time.time + 22f;
-        day4InvisibleReadyTime = Time.time + 26f;
     }
 
     public void SpawnInvisibleDay4Shadow()
     {
         // Invisible enemies have been removed; intentionally does not spawn invisible variants.
-        spawnedInvisibleDay4ThisShift = true;
     }
 
     public void OnCatchTriggered(float currentInsanity)

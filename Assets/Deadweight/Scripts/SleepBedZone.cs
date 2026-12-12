@@ -4,6 +4,18 @@ using UnityEngine;
 public class SleepBedZone : MonoBehaviour
 {
     private bool playerInRange;
+    private Outline interactOutline;
+
+    void Awake()
+    {
+        GameObject targetObj = transform.parent != null && GetComponentInChildren<Renderer>() == null
+            ? transform.parent.gameObject
+            : gameObject;
+        interactOutline = targetObj.GetComponent<Outline>();
+        if (interactOutline == null) interactOutline = targetObj.AddComponent<Outline>();
+        interactOutline.OutlineColor = new Color(1.0f, 0.90f, 0.42f, 0.34f);
+        interactOutline.ShowOutline(false);
+    }
 
     void Reset()
     {
@@ -13,6 +25,14 @@ public class SleepBedZone : MonoBehaviour
 
     void Update()
     {
+        bool canHighlight = playerInRange
+                            && !BlackwaterInputGuard.IsUiBlockingGameplay
+                            && (InsanityManager.Instance == null || !InsanityManager.Instance.IsBedSequenceActive);
+        if (interactOutline != null && interactOutline.enabled != canHighlight)
+        {
+            interactOutline.ShowOutline(canHighlight);
+        }
+
         if (!playerInRange || BlackwaterInputGuard.IsUiBlockingGameplay) return;
 
         InsanityManager mgr = InsanityManager.Instance;

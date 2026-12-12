@@ -62,6 +62,9 @@ public class DeadweightMenuLobby : MonoBehaviour
     public TextMeshProUGUI perkLabelText;
     public Button difficultyCycleButton;
     public TextMeshProUGUI difficultyLabelText;
+    public Button storyDifficultyButton;
+    public Button standardDifficultyButton;
+    public Button nightmareDifficultyButton;
     public Button startRunButton;
     public Button backToMenuButton;
 
@@ -126,7 +129,8 @@ public class DeadweightMenuLobby : MonoBehaviour
     {
         DeadweightUIBuilder.EnsureEventSystemReady();
 
-        if (menuCanvasRoot == null || enterLobbyButton == null || startRunButton == null)
+        if (menuCanvasRoot == null || enterLobbyButton == null || startRunButton == null
+            || storyDifficultyButton == null || standardDifficultyButton == null || nightmareDifficultyButton == null)
         {
             DeadweightUIBuilder.BuildMenuAndLobbyCanvas(this);
         }
@@ -140,8 +144,9 @@ public class DeadweightMenuLobby : MonoBehaviour
             if (legacyPerk != null) legacyPerk.gameObject.SetActive(false);
         }
         if (perkCycleButton != null) perkCycleButton.gameObject.SetActive(false);
-        // Rifle is locked until Day 3 (Rusty Pete story unlock) — hide its preview button in the Day 1 Lobby
+        if (previewRodButton != null) previewRodButton.gameObject.SetActive(false);
         if (previewRifleButton != null) previewRifleButton.gameObject.SetActive(false);
+        if (loadoutInfoText != null) loadoutInfoText.gameObject.SetActive(false);
 
         mainCam = Camera.main;
         if (mainCam != null) orbitCam = mainCam.GetComponent<ThirdPersonOrbitCamBasic>();
@@ -232,6 +237,14 @@ public class DeadweightMenuLobby : MonoBehaviour
         }
     }
 
+    void LateUpdate()
+    {
+        if (IsMenuOrLobbyOpen && hotbar != null)
+        {
+            hotbar.RefreshEquippedPoseForPreview();
+        }
+    }
+
     private void CacheBaselineStats()
     {
         RifleShooter shooter = FindAnyObjectByType<RifleShooter>();
@@ -255,6 +268,9 @@ public class DeadweightMenuLobby : MonoBehaviour
         BindButton(previewRodButton, () => PreviewHotbarSlot(1));
         BindButton(previewRifleButton, () => PreviewHotbarSlot(2));
         BindButton(difficultyCycleButton, CycleDifficulty);
+        BindButton(storyDifficultyButton, () => SelectDifficulty(DifficultyTier.Story));
+        BindButton(standardDifficultyButton, () => SelectDifficulty(DifficultyTier.Standard));
+        BindButton(nightmareDifficultyButton, () => SelectDifficulty(DifficultyTier.Nightmare));
         BindButton(startRunButton, StartGameplayRun);
         BindButton(backToMenuButton, OpenMainMenu);
 
@@ -569,6 +585,13 @@ public class DeadweightMenuLobby : MonoBehaviour
         }
     }
 
+    private void SelectDifficulty(DifficultyTier tier)
+    {
+        selectedDifficulty = tier;
+        ActiveDifficulty = selectedDifficulty;
+        RefreshLobbyLabels();
+    }
+
     private void CycleDifficulty()
     {
         selectedDifficulty = (DifficultyTier)(((int)selectedDifficulty + 1) % 3);
@@ -578,10 +601,37 @@ public class DeadweightMenuLobby : MonoBehaviour
 
     private void RefreshLobbyLabels()
     {
-        if (perkCycleButton != null)
-        {
-            perkCycleButton.gameObject.SetActive(false);
-        }
+        if (perkCycleButton != null) perkCycleButton.gameObject.SetActive(false);
+        if (previewRodButton != null) previewRodButton.gameObject.SetActive(false);
+        if (previewRifleButton != null) previewRifleButton.gameObject.SetActive(false);
+        if (loadoutInfoText != null) loadoutInfoText.gameObject.SetActive(false);
+
+        UpdateDifficultyOptionVisual(
+            storyDifficultyButton,
+            DifficultyTier.Story,
+            "STORY",
+            "#9AE6B4",
+            "Lighter shadows (max 1 active), forgiving sanity pace & easier boss encounter.",
+            new Color(0.62f, 0.80f, 0.70f, 1f),
+            new Color(0.56f, 0.58f, 0.62f, 0.92f));
+
+        UpdateDifficultyOptionVisual(
+            standardDifficultyButton,
+            DifficultyTier.Standard,
+            "STANDARD  (Recommended)",
+            "#A8D4FF",
+            "Balanced horror, standard shadow encounters (up to 2 active) & full 5-day tension.",
+            new Color(0.62f, 0.74f, 0.88f, 1f),
+            new Color(0.56f, 0.58f, 0.62f, 0.92f));
+
+        UpdateDifficultyOptionVisual(
+            nightmareDifficultyButton,
+            DifficultyTier.Nightmare,
+            "NIGHTMARE",
+            "#FF9A92",
+            "Relentless shadows (up to 3–4 at peak), faster dread & tougher boss fight.",
+            new Color(0.90f, 0.56f, 0.58f, 1f),
+            new Color(0.56f, 0.58f, 0.62f, 0.92f));
 
         if (difficultyLabelText != null)
         {
@@ -591,7 +641,7 @@ public class DeadweightMenuLobby : MonoBehaviour
                     difficultyLabelText.text = "DIFFICULTY: Story (Lighter Shadows)  [Click to Change]";
                     break;
                 case DifficultyTier.Standard:
-                    difficultyLabelText.text = "DIFFICULTY: Standard (Balanced Horror + Day 4 Unseen Shadow)  [Click to Change]";
+                    difficultyLabelText.text = "DIFFICULTY: Standard (Balanced Horror)  [Click to Change]";
                     break;
                 case DifficultyTier.Nightmare:
                     difficultyLabelText.text = "DIFFICULTY: Nightmare (Relentless Shadows)  [Click to Change]";
@@ -603,6 +653,51 @@ public class DeadweightMenuLobby : MonoBehaviour
         if (startRunButton != null)
         {
             startRunButton.interactable = true;
+        }
+    }
+
+    private void UpdateDifficultyOptionVisual(
+        Button btn,
+        DifficultyTier tier,
+        string title,
+        string titleHex,
+        string description,
+        Color selectedTint,
+        Color unselectedTint)
+    {
+        if (btn == null) return;
+
+        bool isSelected = selectedDifficulty == tier;
+        Image img = btn.GetComponent<Image>();
+        Color targetTint = isSelected ? selectedTint : unselectedTint;
+        if (img != null)
+        {
+            Sprite targetSprite = isSelected
+                ? (BlackwaterUITheme.ButtonHover ?? BlackwaterUITheme.ButtonNormal)
+                : BlackwaterUITheme.ButtonNormal;
+            if (targetSprite != null)
+            {
+                BlackwaterUITheme.ApplySlicedSprite(img, targetSprite, targetTint);
+            }
+            else
+            {
+                img.color = targetTint;
+            }
+        }
+
+        UIButtonHoverFX fx = btn.GetComponent<UIButtonHoverFX>();
+        if (fx != null)
+        {
+            fx.baseColor = targetTint;
+        }
+
+        TextMeshProUGUI lbl = btn.GetComponentInChildren<TextMeshProUGUI>();
+        if (lbl != null)
+        {
+            string badge = isSelected ? $"   <color={titleHex}><b>[SELECTED]</b></color>" : "";
+            string titleColor = isSelected ? titleHex : "#DCD8CE";
+            string descColor = isSelected ? "#F2EFE6" : "#A2AAB4";
+            lbl.text = $"<b><size=20><color={titleColor}>{title}</color></size></b>{badge}\n<size=16><color={descColor}>{description}</color></size>";
         }
     }
 

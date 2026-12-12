@@ -9,6 +9,7 @@ using UnityEngine.Rendering;
 /// -> Waiting (ambient ripples + 1-2 teaser nibbles) -> Hooked (world 3D "!" + HUD strike window)
 /// -> Reeling (calm vs thrashing fish fight along the water surface with dual progress/tension gauges) -> Catch.
 /// </summary>
+[DefaultExecutionOrder(40)]
 public class FishingController : MonoBehaviour
 {
     private const string FishingAnimatorLayerName = "UpperBody";
@@ -207,8 +208,10 @@ public class FishingController : MonoBehaviour
             }
         }
 
-        fishingLine.startWidth = 0.014f;
-        fishingLine.endWidth = 0.012f;
+        fishingLine.useWorldSpace = true;
+        fishingLine.numCapVertices = 4;
+        fishingLine.startWidth = 0.008f;
+        fishingLine.endWidth = 0.0065f;
         fishingLine.shadowCastingMode = ShadowCastingMode.Off;
         fishingLine.receiveShadows = false;
         fishingLine.positionCount = 0;
@@ -270,7 +273,6 @@ public class FishingController : MonoBehaviour
 
         if (currentState == FishingState.Idle || currentState == FishingState.Charging)
         {
-            UpdateLandingPreview();
             HideFishingLine();
         }
         else
@@ -299,8 +301,39 @@ public class FishingController : MonoBehaviour
                 HandleReelingState();
                 break;
         }
+    }
 
-        UpdateFishingLine();
+    private void LateUpdate()
+    {
+        if (!CanFish())
+        {
+            HidePreviews();
+            HideFishingLine();
+            return;
+        }
+
+        if (currentState == FishingState.Idle || currentState == FishingState.Charging)
+        {
+            UpdateLandingPreview();
+            HideFishingLine();
+        }
+        else
+        {
+            HidePreviews();
+            UpdateFishingLine();
+        }
+    }
+
+    /// <summary>
+    /// Immediately snaps the fishing line to the live world-space RodTip transform
+    /// after HotbarManager.AlignRodToForward() positions the rod.
+    /// </summary>
+    public void RefreshFishingLineFromRodTip()
+    {
+        if (fishingLine != null && fishingLine.enabled && activeBobber != null)
+        {
+            UpdateFishingLine();
+        }
     }
 
     private bool CanFish()
@@ -1544,8 +1577,16 @@ public class FishingController : MonoBehaviour
         DeepLureFishCatalog.FishSpeciesDef spec = entry != null
             ? DeepLureFishCatalog.FindSpecies(!string.IsNullOrEmpty(entry.speciesId) ? entry.speciesId : entry.displayName)
             : null;
-        GameObject preview = DeepLureFishCatalog.BuildFishVisual(spec, weightKg, entry != null && entry.rarity == FishRarity.Anomaly);
-        if (DeepLureFishCatalog.ComputeTargetLengthMeters(spec, weightKg) <= 1.05f)
+        float realLen = DeepLureFishCatalog.ComputeTargetLengthMeters(spec, weightKg);
+        bool isGiant = spec != null && (spec.IsLeviathan || realLen > 2.6f);
+        float previewLen = isGiant ? realLen : Mathf.Clamp(realLen, 0.28f, 1.15f);
+        GameObject preview = DeepLureFishCatalog.BuildFishVisual(
+            spec,
+            weightKg,
+            entry != null && entry.rarity == FishRarity.Anomaly,
+            overrideTargetLengthMeters: previewLen,
+            catchDisplayName: entry != null ? entry.displayName : null);
+        if (!isGiant)
         {
             Vector3 fwd = transform.forward;
             fwd.y = 0f;
@@ -1553,12 +1594,7 @@ public class FishingController : MonoBehaviour
             fwd.Normalize();
             Vector3 right = Vector3.Cross(Vector3.up, fwd).normalized;
 
-            Vector3 holdPos = transform.position + fwd * 0.68f + Vector3.up * 1.18f;
-            if (catchHoldPoint != null)
-            {
-                holdPos = Vector3.Lerp(holdPos, catchHoldPoint.position + fwd * 0.24f + Vector3.up * 0.06f, 0.45f);
-            }
-
+            Vector3 holdPos = transform.position + fwd * 0.64f + Vector3.up * 1.18f;
             preview.transform.SetParent(transform, true);
             preview.transform.SetPositionAndRotation(holdPos, Quaternion.LookRotation(right, Vector3.up));
         }
@@ -1637,9 +1673,9 @@ public class FishingController : MonoBehaviour
             ? Mathf.Lerp(heavyLine ? 0.04f : 0.10f, 0.005f, tension)
             : (activeBobber.IsInWater ? waterSlackSag : 0.08f);
 
-        float baseWidth = (heavyLine && taut) ? 0.021f : 0.014f;
+        float baseWidth = (heavyLine && taut) ? 0.012f : 0.008f;
         fishingLine.startWidth = baseWidth;
-        fishingLine.endWidth = baseWidth * 0.85f;
+        fishingLine.endWidth = baseWidth * 0.82f;
 
         for (int i = 0; i < lineSegmentCount; i++)
         {

@@ -39,7 +39,7 @@ public class GraveEpilogueCutscene : MonoBehaviour
     private RectTransform bottomBar;
     private CanvasGroup captionGroup;
     private TextMeshProUGUI captionLabel;
-    private TextMeshProUGUI skipHintLabel;
+    private CutsceneSkipWidget skipWidget;
     private CanvasGroup endingCardGroup;
     private Image endingScrimImage;
     private TextMeshProUGUI endingTitleLabel;
@@ -55,6 +55,11 @@ public class GraveEpilogueCutscene : MonoBehaviour
     private GameObject bouquetInstance;
     private Transform boyWaveArmPivot;
     private Quaternion boyWaveArmBaseRot;
+    private Transform boyWaveActorRoot;
+    private Transform boyWaveRightUpperArm;
+    private Transform boyWaveRightLowerArm;
+    private Transform boyWaveRightHand;
+    private float boyWaveStartTime;
     private BoatController activeDriftingBoat;
     private Vector3 boatDriftBasePos;
     private float boatDriftBaseYaw;
@@ -178,7 +183,7 @@ public class GraveEpilogueCutscene : MonoBehaviour
             l.intensity = Mathf.Max(0.15f, baseInt * (1f + wave));
         }
 
-        // Gentle haunting wave for Boy on the Pier during Ending 3
+        // Gentle haunting wave for legacy fallback Boy without 3D humanoid rig
         if (boyWaveArmPivot != null)
         {
             float waveAngle = Mathf.Sin(time * 2.8f) * 18f;
@@ -218,6 +223,44 @@ public class GraveEpilogueCutscene : MonoBehaviour
                     GameFlowManager.Instance?.RestartCurrentScene();
                 }
             }
+        }
+    }
+
+    private void LateUpdate()
+    {
+        if (!IsPlaying) return;
+        ApplyRealBoyArmWave();
+    }
+
+    private void ApplyRealBoyArmWave()
+    {
+        if (boyWaveActorRoot == null || boyWaveRightUpperArm == null || boyWaveRightLowerArm == null || boyWaveRightHand == null)
+            return;
+
+        float elapsed = Mathf.Max(0f, Time.unscaledTime - boyWaveStartTime);
+        float blend = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(elapsed / 0.55f));
+
+        Vector3 right = boyWaveActorRoot.right;
+        Vector3 up = boyWaveActorRoot.up;
+        Vector3 fwd = boyWaveActorRoot.forward;
+
+        // 1. Gently raise the Boy's real 3D right upper arm toward shoulder/wave height
+        Vector3 curUpper = boyWaveRightLowerArm.position - boyWaveRightUpperArm.position;
+        if (curUpper.sqrMagnitude > 0.0001f)
+        {
+            Vector3 desiredUpper = (right * 0.62f + up * 0.68f + fwd * 0.38f).normalized;
+            Quaternion upperDelta = Quaternion.FromToRotation(curUpper.normalized, desiredUpper);
+            boyWaveRightUpperArm.rotation = Quaternion.Slerp(Quaternion.identity, upperDelta, blend) * boyWaveRightUpperArm.rotation;
+        }
+
+        // 2. Bend the real 3D forearm upward and wave smoothly side-to-side toward the dark water
+        Vector3 curForearm = boyWaveRightHand.position - boyWaveRightLowerArm.position;
+        if (curForearm.sqrMagnitude > 0.0001f)
+        {
+            float wave = Mathf.Sin(elapsed * 3.2f) * 0.32f;
+            Vector3 desiredForearm = (up * 0.88f + right * (0.24f + wave) + fwd * 0.34f).normalized;
+            Quaternion lowerDelta = Quaternion.FromToRotation(curForearm.normalized, desiredForearm);
+            boyWaveRightLowerArm.rotation = Quaternion.Slerp(Quaternion.identity, lowerDelta, blend) * boyWaveRightLowerArm.rotation;
         }
     }
 
@@ -277,6 +320,8 @@ public class GraveEpilogueCutscene : MonoBehaviour
         boatGentleBobActive = false;
         activeDriftingBoat = null;
         boyWaveArmPivot = null;
+        ClearBoyRealArmWave();
+        skipWidget?.HideAndReset();
         BlackwaterInputGuard.IsCameraTransitionActive = false;
 
         CleanupSpawnedObjects();
@@ -307,6 +352,7 @@ public class GraveEpilogueCutscene : MonoBehaviour
         EnsureOverlayUI();
 
         PrepareEndingOverlayText(kind, title, summary);
+        skipWidget?.BeginCutscene("Ending_" + kind);
         SetLetterboxProgress(1f);
         SetFadeColor(Color.black, 1f);
         canvasRoot.SetActive(true);
@@ -363,6 +409,8 @@ public class GraveEpilogueCutscene : MonoBehaviour
                 break;
         }
 
+        skipWidget?.MarkCompleted();
+        skipWidget?.HideAndReset();
         yield return RunLivingEndingScreen(livingAnchorPos, livingAnchorLook, livingRightAxis, livingSwayAmp, livingBobAmp, periodicPillsFlicker);
     }
 
@@ -577,7 +625,7 @@ public class GraveEpilogueCutscene : MonoBehaviour
 
         // Shot 5: Slow Rising Crane Pull-Back
         SetFadeColor(Color.black, 0f);
-        if (skipHintLabel != null) skipHintLabel.gameObject.SetActive(false);
+        skipWidget?.HideAndReset();
 
         Vector3 pullEndPos = W(-1.35f, 2.38f, -0.45f);
         Vector3 pullEndLook = W(3.95f, 0.95f, 0.12f);
@@ -632,7 +680,7 @@ public class GraveEpilogueCutscene : MonoBehaviour
 
         SetFadeColor(Color.black, 0f);
         SetCaptionAlpha(0f);
-        if (skipHintLabel != null) skipHintLabel.gameObject.SetActive(false);
+        skipWidget?.HideAndReset();
     }
 
     // =============================================================================
@@ -909,7 +957,7 @@ public class GraveEpilogueCutscene : MonoBehaviour
         // Guarantee final staging even if skipped
         PlacePlayerAt(playerTf, pierBoatEdge, faceBoat);
         SetPlayerWalkAnim(anim, 0f);
-        if (skipHintLabel != null) skipHintLabel.gameObject.SetActive(false);
+        skipWidget?.HideAndReset();
 
         // ── Shot 5: Pull-Back Over the Sunlit Dock ───────────────────────────────
         yield return GlideToFinalFrame(new Vector3(-2.65f, 3.15f, 7.60f), new Vector3(1.85f, 1.05f, 12.80f), 50f, 2.8f);
@@ -1114,7 +1162,7 @@ public class GraveEpilogueCutscene : MonoBehaviour
 
         SetFadeColor(Color.black, 0f);
         SetCaptionAlpha(0f);
-        if (skipHintLabel != null) skipHintLabel.gameObject.SetActive(false);
+        skipWidget?.HideAndReset();
 
         // Snap cleanly if skipped
         if (skipRequested && cam != null)
@@ -1298,18 +1346,13 @@ public class GraveEpilogueCutscene : MonoBehaviour
 
     private void ShowSkipHintAfter(float elapsed, float threshold)
     {
-        if (elapsed > threshold && skipHintLabel != null && !skipHintLabel.gameObject.activeSelf)
-        {
-            skipHintLabel.gameObject.SetActive(true);
-        }
+        // Managed automatically by CutsceneSkipWidget (hidden on first play; donut appears while holding [E] on replays)
     }
 
     private void PollSkipInput()
     {
         if (skipRequested) return;
-        if (Input.GetKeyDown(KeyCode.Space)
-            || Input.GetKeyDown(KeyCode.Return)
-            || (Input.GetKeyDown(KeyCode.Escape) && BlackwaterInputGuard.TryConsumeEscape()))
+        if (skipWidget != null && skipWidget.UpdateSkip())
         {
             skipRequested = true;
         }
@@ -1553,8 +1596,51 @@ public class GraveEpilogueCutscene : MonoBehaviour
 
     private void AttachBoyWaveArm(Transform boyTf)
     {
-        if (boyTf == null || boyWaveArmPivot != null) return;
+        if (boyTf == null || boyWaveArmPivot != null || boyWaveRightUpperArm != null) return;
 
+        // Prefer animating the Boy's real 3D humanoid arm bones instead of spawning a primitive yellow capsule arm
+        Animator[] anims = boyTf.GetComponentsInChildren<Animator>(true);
+        for (int i = 0; i < anims.Length; i++)
+        {
+            Animator a = anims[i];
+            if (a != null && a.isHuman)
+            {
+                Transform upper = a.GetBoneTransform(HumanBodyBones.RightUpperArm);
+                Transform lower = a.GetBoneTransform(HumanBodyBones.RightLowerArm);
+                Transform hand = a.GetBoneTransform(HumanBodyBones.RightHand);
+                if (upper != null && lower != null && hand != null)
+                {
+                    boyWaveActorRoot = boyTf;
+                    boyWaveRightUpperArm = upper;
+                    boyWaveRightLowerArm = lower;
+                    boyWaveRightHand = hand;
+                    boyWaveStartTime = Time.unscaledTime;
+                    return;
+                }
+            }
+        }
+
+        // Secondary lookup by Mixamo bone name if humanoid avatar isn't exposed on the Animator
+        Transform namedUpper = FindChildTransformRecursive(boyTf, "mixamorig:RightArm");
+        Transform namedLower = FindChildTransformRecursive(boyTf, "mixamorig:RightForeArm");
+        Transform namedHand = FindChildTransformRecursive(boyTf, "mixamorig:RightHand");
+        if (namedUpper != null && namedLower != null && namedHand != null)
+        {
+            boyWaveActorRoot = boyTf;
+            boyWaveRightUpperArm = namedUpper;
+            boyWaveRightLowerArm = namedLower;
+            boyWaveRightHand = namedHand;
+            boyWaveStartTime = Time.unscaledTime;
+            return;
+        }
+
+        // Never attach a floating primitive capsule arm onto a 3D CharacterModel
+        if (boyTf.Find("CharacterModel") != null || boyTf.GetComponentInChildren<SkinnedMeshRenderer>(true) != null)
+        {
+            return;
+        }
+
+        // Legacy primitive capsule fallback ONLY when no 3D character model is present
         GameObject pivot = new GameObject("Epilogue_BoyWaveArmPivot");
         pivot.transform.SetParent(boyTf, false);
         pivot.transform.localPosition = new Vector3(0.28f, 1.02f, 0.06f);
@@ -1568,6 +1654,27 @@ public class GraveEpilogueCutscene : MonoBehaviour
 
         spawnedObjects.Add(pivot);
         boyWaveArmPivot = pivot.transform;
+    }
+
+    private void ClearBoyRealArmWave()
+    {
+        boyWaveActorRoot = null;
+        boyWaveRightUpperArm = null;
+        boyWaveRightLowerArm = null;
+        boyWaveRightHand = null;
+    }
+
+    private static Transform FindChildTransformRecursive(Transform parent, string targetName)
+    {
+        if (parent == null) return null;
+        for (int i = 0; i < parent.childCount; i++)
+        {
+            Transform child = parent.GetChild(i);
+            if (child.name == targetName) return child;
+            Transform found = FindChildTransformRecursive(child, targetName);
+            if (found != null) return found;
+        }
+        return null;
     }
 
     // =============================================================================
@@ -2213,6 +2320,7 @@ public class GraveEpilogueCutscene : MonoBehaviour
         flickeringBaseIntensities.Clear();
         bouquetInstance = null;
         boyWaveArmPivot = null;
+        ClearBoyRealArmWave();
         boatGentleBobActive = false;
         activeDriftingBoat = null;
 
@@ -2294,7 +2402,7 @@ public class GraveEpilogueCutscene : MonoBehaviour
             endingCardGroup.blocksRaycasts = false;
         }
         if (captionGroup != null) captionGroup.alpha = 0f;
-        if (skipHintLabel != null) skipHintLabel.gameObject.SetActive(false);
+        skipWidget?.HideAndReset();
     }
 
     private void EnsureOverlayUI()
@@ -2353,11 +2461,7 @@ public class GraveEpilogueCutscene : MonoBehaviour
         captionLabel.textWrappingMode = TextWrappingModes.Normal;
         captionLabel.fontStyle = FontStyles.Italic;
 
-        skipHintLabel = DeadweightUIBuilder.CreateLabel(
-            canvasRoot.transform, "SkipHint", "[Space] Skip",
-            new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-120f, 22f),
-            16f, TextAlignmentOptions.Right, 200f, new Color(0.70f, 0.74f, 0.78f, 0.75f), 28f);
-        skipHintLabel.gameObject.SetActive(false);
+        skipWidget = CutsceneSkipWidget.Create(botObj.transform, new Vector2(-34f, 0f));
 
         GameObject cardObj = new GameObject("EpilogueEndingCard");
         cardObj.transform.SetParent(canvasRoot.transform, false);

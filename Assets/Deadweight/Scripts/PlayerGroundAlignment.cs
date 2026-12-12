@@ -9,6 +9,7 @@ using UnityEngine.SceneManagement;
 /// 3. Aligns the player's CapsuleCollider bottom to the true animated shoe soles (measured via humanoid foot/toe bones
 ///    and cross-checked with SkinnedMeshRenderer.BakeMesh), then wakes and settles the Rigidbody onto the floor.
 /// </summary>
+[DefaultExecutionOrder(20)]
 public class PlayerGroundAlignment : MonoBehaviour
 {
     private const int SettleDelayFrames = 3;
@@ -22,15 +23,32 @@ public class PlayerGroundAlignment : MonoBehaviour
     private bool alignedOnce;
     private bool recheckedAfterGameplayStart;
 
+    // Single-chain Mixamo finger stabilizer (prevents bendy/twisted fingers on 33-bone Fisherman rig)
+    private Transform[] leftFingerChain;
+    private Transform[] rightFingerChain;
+    private bool fingerChainCached;
+    private HotbarManager cachedHotbar;
+
     void Awake()
     {
         capsule = GetComponent<CapsuleCollider>();
         rb = GetComponent<Rigidbody>();
         animator = GetComponent<Animator>() ?? GetComponentInChildren<Animator>();
+
+        foreach (SkinnedMeshRenderer smr in GetComponentsInChildren<SkinnedMeshRenderer>(true))
+        {
+            if (smr != null)
+            {
+                smr.enabled = true;
+                smr.updateWhenOffscreen = true;
+            }
+        }
     }
 
     void LateUpdate()
     {
+        StabilizeSingleChainFingers();
+
         frameCounter++;
         if (frameCounter < SettleDelayFrames) return;
 
@@ -48,6 +66,86 @@ public class PlayerGroundAlignment : MonoBehaviour
             recheckedAfterGameplayStart = true;
             PerformGroundAuditAndFix("GameplayStart");
         }
+    }
+
+    private void StabilizeSingleChainFingers()
+    {
+        if (!fingerChainCached)
+        {
+            fingerChainCached = true;
+            leftFingerChain = new Transform[]
+            {
+                FindChildRecursive(transform, "mixamorig:LeftHandIndex1"),
+                FindChildRecursive(transform, "mixamorig:LeftHandIndex2"),
+                FindChildRecursive(transform, "mixamorig:LeftHandIndex3"),
+                FindChildRecursive(transform, "mixamorig:LeftHandIndex4"),
+            };
+            rightFingerChain = new Transform[]
+            {
+                FindChildRecursive(transform, "mixamorig:RightHandIndex1"),
+                FindChildRecursive(transform, "mixamorig:RightHandIndex2"),
+                FindChildRecursive(transform, "mixamorig:RightHandIndex3"),
+                FindChildRecursive(transform, "mixamorig:RightHandIndex4"),
+            };
+        }
+
+        if (cachedHotbar == null) cachedHotbar = FindAnyObjectByType<HotbarManager>();
+        bool holdingRod = cachedHotbar != null && cachedHotbar.HasItemTypeEquipped(ItemType.FishingRod) && !cachedHotbar.IsPlayerSprinting;
+        bool holdingOtherItem = cachedHotbar != null && (cachedHotbar.HasItemTypeEquipped(ItemType.Rifle)
+                            || cachedHotbar.IsCarryingCooler);
+
+        // Wrap fingers snugly around the fishing rod shaft when holding a rod, moderate grip for rifle/cooler,
+        // and relaxed slight curve when empty-handed.
+        if (holdingRod)
+        {
+            ApplyRodGripFingerPose(leftFingerChain);
+            ApplyRodGripFingerPose(rightFingerChain);
+        }
+        else
+        {
+            float curlDeg = holdingOtherItem ? 22f : 4f;
+            ApplyCleanFingerChainPose(leftFingerChain, curlDeg);
+            ApplyCleanFingerChainPose(rightFingerChain, curlDeg);
+        }
+    }
+
+    private static void ApplyRodGripFingerPose(Transform[] chain)
+    {
+        if (chain == null) return;
+        // Progressive natural fist/grip curl (~110 deg total across the 3 active finger segments)
+        float[] jointAngles = { 30f, 44f, 38f, 18f };
+        for (int i = 0; i < chain.Length; i++)
+        {
+            Transform bone = chain[i];
+            if (bone == null) continue;
+            float angle = i < jointAngles.Length ? jointAngles[i] : 34f;
+            bone.localRotation = Quaternion.Euler(angle, 0f, 0f);
+        }
+    }
+
+    private static void ApplyCleanFingerChainPose(Transform[] chain, float curlPerJointDeg)
+    {
+        if (chain == null) return;
+        for (int i = 0; i < chain.Length; i++)
+        {
+            Transform bone = chain[i];
+            if (bone == null) continue;
+            float angle = i == 0 ? curlPerJointDeg * 0.7f : curlPerJointDeg;
+            bone.localRotation = Quaternion.Euler(angle, 0f, 0f);
+        }
+    }
+
+    private static Transform FindChildRecursive(Transform root, string targetName)
+    {
+        if (root == null) return null;
+        for (int i = 0; i < root.childCount; i++)
+        {
+            Transform c = root.GetChild(i);
+            if (c.name == targetName) return c;
+            Transform found = FindChildRecursive(c, targetName);
+            if (found != null) return found;
+        }
+        return null;
     }
 
     public void PerformGroundAuditAndFix(string phase)

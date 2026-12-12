@@ -40,8 +40,10 @@ public class FishBoxChest : MonoBehaviour
     private Transform leftHandBone;
     private Transform rightHandBone;
     private Transform nameplateTransform;
+    private Outline interactOutline;
     private Vector3 originalScale = Vector3.one;
     private Collider[] solidColliders;
+    private Collider[] triggerColliders;
     private bool isPickingUpPending;
 
     private bool PlayerInRange => playerColliders.Count > 0;
@@ -63,7 +65,15 @@ public class FishBoxChest : MonoBehaviour
 
         originalScale = transform.localScale;
         nameplateTransform = transform.Find("Nameplate");
-        UpdateNameplateForCooler();
+        if (nameplateTransform != null)
+        {
+            nameplateTransform.gameObject.SetActive(false);
+        }
+        interactOutline = GetComponent<Outline>();
+        if (interactOutline == null) interactOutline = gameObject.AddComponent<Outline>();
+        interactOutline.OutlineColor = new Color(1.0f, 0.90f, 0.36f, 0.40f);
+        interactOutline.RefreshRenderers();
+        interactOutline.ShowOutline(false);
         CacheSolidColliders();
     }
 
@@ -99,7 +109,9 @@ public class FishBoxChest : MonoBehaviour
         transform.localScale = originalScale;
         state = BoxState.PlacedOnGround;
         SetSolidCollidersEnabled(true);
-        if (nameplateTransform != null) nameplateTransform.gameObject.SetActive(true);
+        SetTriggerCollidersEnabled(true);
+        if (nameplateTransform != null) nameplateTransform.gameObject.SetActive(false);
+        if (interactOutline != null) interactOutline.ShowOutline(false);
 
         if (TryFindCabinTableTop(out Vector3 tableTopPos, out float tableYaw))
         {
@@ -205,14 +217,7 @@ public class FishBoxChest : MonoBehaviour
 
     private void UpdateNameplateForCooler()
     {
-        if (nameplateTransform == null) return;
-        nameplateTransform.localPosition = new Vector3(0f, 1.15f, 0f);
-        TextMeshPro tmp = nameplateTransform.GetComponent<TextMeshPro>();
-        if (tmp != null)
-        {
-            tmp.text = "FISH COOLER\n<size=65%>Pick Up [E]  |  Carry to Boat</size>";
-            tmp.fontSize = 2.1f;
-        }
+        if (nameplateTransform != null) nameplateTransform.gameObject.SetActive(false);
     }
 
     /// <summary>
@@ -345,12 +350,16 @@ public class FishBoxChest : MonoBehaviour
 
     private void CacheSolidColliders()
     {
-        List<Collider> list = new List<Collider>();
+        List<Collider> solids = new List<Collider>();
+        List<Collider> triggers = new List<Collider>();
         foreach (Collider c in GetComponentsInChildren<Collider>(true))
         {
-            if (c != null && !c.isTrigger) list.Add(c);
+            if (c == null) continue;
+            if (c.isTrigger) triggers.Add(c);
+            else solids.Add(c);
         }
-        solidColliders = list.ToArray();
+        solidColliders = solids.ToArray();
+        triggerColliders = triggers.ToArray();
     }
 
     private void SetSolidCollidersEnabled(bool enabled)
@@ -359,6 +368,15 @@ public class FishBoxChest : MonoBehaviour
         for (int i = 0; i < solidColliders.Length; i++)
         {
             if (solidColliders[i] != null) solidColliders[i].enabled = enabled;
+        }
+    }
+
+    private void SetTriggerCollidersEnabled(bool enabled)
+    {
+        if (triggerColliders == null || triggerColliders.Length == 0) CacheSolidColliders();
+        for (int i = 0; i < triggerColliders.Length; i++)
+        {
+            if (triggerColliders[i] != null) triggerColliders[i].enabled = enabled;
         }
     }
 
@@ -393,6 +411,17 @@ public class FishBoxChest : MonoBehaviour
 
     void Update()
     {
+        bool aboardBoat = BoatController.ActiveBoat != null && BoatController.ActiveBoat.IsPlayerAboard;
+        bool canHighlight = state == BoxState.PlacedOnGround
+                            && !isPickingUpPending
+                            && PlayerInRange
+                            && !aboardBoat
+                            && !BlackwaterInputGuard.IsUiBlockingGameplay;
+        if (interactOutline != null && interactOutline.enabled != canHighlight)
+        {
+            interactOutline.ShowOutline(canHighlight);
+        }
+
         if (BlackwaterInputGuard.IsUiBlockingGameplay) return;
 
         // Place carried Fish Cooler down on the ground with [X]
@@ -407,7 +436,7 @@ public class FishBoxChest : MonoBehaviour
 
         if (state == BoxState.PlacedOnBoat || isPickingUpPending) return;
         if (!PlayerInRange) return;
-        if (BoatController.ActiveBoat != null && BoatController.ActiveBoat.IsPlayerAboard) return;
+        if (aboardBoat) return;
 
         int fishCount = DeadweightInventory.Instance != null ? DeadweightInventory.Instance.CaughtItems.Count : 0;
         DeadweightHUD.Instance?.ShowPrompt($"Fish Cooler ({fishCount} caught)  —  [E] Pick Up & Carry  |  [I] View Fish");
@@ -433,11 +462,11 @@ public class FishBoxChest : MonoBehaviour
             Vector3 handMid = (leftHandBone.position + rightHandBone.position) * 0.5f;
             Vector3 desiredWorldPos = handMid + carrierPlayer.forward * 0.14f - Vector3.up * 0.14f;
 
-            // Keep cooler clearly in front of the player's chest and above waist height
+            // Keep cooler cleanly in front of the Fisherman's chest/forearms with zero torso clipping
             Vector3 localCheck = carrierPlayer.InverseTransformPoint(desiredWorldPos);
-            localCheck.z = Mathf.Clamp(localCheck.z, 0.34f, 0.62f);
-            localCheck.y = Mathf.Clamp(localCheck.y, 0.72f, 1.18f);
-            localCheck.x = Mathf.Clamp(localCheck.x, -0.18f, 0.18f);
+            localCheck.z = Mathf.Clamp(localCheck.z, 0.42f, 0.64f);
+            localCheck.y = Mathf.Clamp(localCheck.y, 0.76f, 1.18f);
+            localCheck.x = Mathf.Clamp(localCheck.x, -0.14f, 0.14f);
 
             transform.position = carrierPlayer.TransformPoint(localCheck);
             transform.rotation = carrierPlayer.rotation * Quaternion.Euler(carriedLocalEuler);
@@ -486,6 +515,7 @@ public class FishBoxChest : MonoBehaviour
         CacheCarrierHandBones(player);
 
         SetSolidCollidersEnabled(false);
+        SetTriggerCollidersEnabled(false);
         if (nameplateTransform != null) nameplateTransform.gameObject.SetActive(false);
 
         transform.SetParent(player, false);
@@ -564,7 +594,9 @@ public class FishBoxChest : MonoBehaviour
         state = BoxState.PlacedOnGround;
 
         SetSolidCollidersEnabled(true);
-        if (nameplateTransform != null) nameplateTransform.gameObject.SetActive(true);
+        SetTriggerCollidersEnabled(true);
+        if (nameplateTransform != null) nameplateTransform.gameObject.SetActive(false);
+        if (interactOutline != null) interactOutline.ShowOutline(false);
 
         if (carrierPlayer != null)
         {
@@ -585,6 +617,7 @@ public class FishBoxChest : MonoBehaviour
 
         state = BoxState.PlacedOnBoat;
         SetSolidCollidersEnabled(false);
+        SetTriggerCollidersEnabled(false);
         if (nameplateTransform != null) nameplateTransform.gameObject.SetActive(false);
 
         transform.SetParent(boat.transform, false);

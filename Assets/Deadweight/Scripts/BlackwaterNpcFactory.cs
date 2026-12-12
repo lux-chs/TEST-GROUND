@@ -17,6 +17,10 @@ public static class BlackwaterNpcFactory
     public const string BoyOnPierPrefabName = "NPC_BoyOnPier";
     public const string ForemanVancePrefabName = "NPC_ForemanVance_QuestGiver";
 
+    private const string CharactersModelFolder = "Assets/Deadweight/Models/Characters";
+    private const string CharactersMaterialFolder = "Assets/Deadweight/Materials/Characters";
+    private const string NpcIdleControllerPath = "Assets/Deadweight/Animations/NPC_Idle.controller";
+
     public static string GetPrefabName(HarborNPC.NPCRole role)
     {
         return role switch
@@ -84,23 +88,25 @@ public static class BlackwaterNpcFactory
     {
         GameObject root = new GameObject(BarnabyPrefabName);
 
-        // Stocky shopkeeper in dark navy coat, white apron, sailor cap, beard
-        CreatePart("Torso_Coat", PrimitiveType.Capsule, root.transform, new Vector3(0f, 0.98f, 0f), new Vector3(0.86f, 0.96f, 0.78f), new Color(0.14f, 0.22f, 0.30f));
-        CreatePart("Apron", PrimitiveType.Cube, root.transform, new Vector3(0f, 0.88f, 0.36f), new Vector3(0.58f, 0.92f, 0.14f), new Color(0.80f, 0.78f, 0.72f));
-        CreatePart("Head", PrimitiveType.Sphere, root.transform, new Vector3(0f, 1.98f, 0f), new Vector3(0.46f, 0.48f, 0.46f), new Color(0.84f, 0.69f, 0.58f));
-        CreatePart("Beard", PrimitiveType.Cube, root.transform, new Vector3(0f, 1.80f, 0.19f), new Vector3(0.32f, 0.24f, 0.18f), new Color(0.42f, 0.38f, 0.34f));
-        CreatePart("SailorCap_Crown", PrimitiveType.Cylinder, root.transform, new Vector3(0f, 2.22f, 0f), new Vector3(0.50f, 0.10f, 0.50f), new Color(0.10f, 0.14f, 0.20f));
-        CreatePart("SailorCap_Brim", PrimitiveType.Cube, root.transform, new Vector3(0f, 2.15f, 0.22f), new Vector3(0.44f, 0.05f, 0.24f), new Color(0.08f, 0.10f, 0.14f));
+        bool attachedModel = TryAttachCharacterModel(
+            root.transform,
+            $"{CharactersModelFolder}/Barnaby.fbx",
+            $"{CharactersMaterialFolder}/Mat_Barnaby.mat",
+            attachIdleAnimator: true);
 
-        // Wooden shop stall + rusted tackle box + sanity pill jar
-        CreatePart("ShopCounter", PrimitiveType.Cube, root.transform, new Vector3(0f, 0.50f, 1.05f), new Vector3(2.1f, 1.0f, 0.78f), new Color(0.36f, 0.23f, 0.13f));
-        CreatePart("AwningPost_L", PrimitiveType.Cylinder, root.transform, new Vector3(-0.98f, 1.45f, 1.32f), new Vector3(0.08f, 1.0f, 0.08f), new Color(0.28f, 0.18f, 0.10f));
-        CreatePart("AwningPost_R", PrimitiveType.Cylinder, root.transform, new Vector3(0.98f, 1.45f, 1.32f), new Vector3(0.08f, 1.0f, 0.08f), new Color(0.28f, 0.18f, 0.10f));
-        CreatePart("AwningRoof", PrimitiveType.Cube, root.transform, new Vector3(0f, 2.45f, 1.05f), new Vector3(2.3f, 0.12f, 1.05f), new Color(0.45f, 0.16f, 0.14f));
-        CreatePart("RustedTackleBox", PrimitiveType.Cube, root.transform, new Vector3(-0.55f, 1.12f, 1.05f), new Vector3(0.44f, 0.24f, 0.28f), new Color(0.54f, 0.30f, 0.18f));
-        CreatePart("SanityPillJar", PrimitiveType.Cylinder, root.transform, new Vector3(0.48f, 1.12f, 1.02f), new Vector3(0.16f, 0.14f, 0.16f), new Color(0.28f, 0.76f, 0.52f));
+        if (!attachedModel)
+        {
+            // Fallback primitive body if FBX model has not been imported yet
+            CreatePart("Torso_Coat", PrimitiveType.Capsule, root.transform, new Vector3(0f, 0.98f, 0f), new Vector3(0.86f, 0.96f, 0.78f), new Color(0.14f, 0.22f, 0.30f));
+            CreatePart("Apron", PrimitiveType.Cube, root.transform, new Vector3(0f, 0.88f, 0.36f), new Vector3(0.58f, 0.92f, 0.14f), new Color(0.80f, 0.78f, 0.72f));
+            CreatePart("Head", PrimitiveType.Sphere, root.transform, new Vector3(0f, 1.98f, 0f), new Vector3(0.46f, 0.48f, 0.46f), new Color(0.84f, 0.69f, 0.58f));
+            CreatePart("Beard", PrimitiveType.Cube, root.transform, new Vector3(0f, 1.80f, 0.19f), new Vector3(0.32f, 0.24f, 0.18f), new Color(0.42f, 0.38f, 0.34f));
+            CreatePart("SailorCap_Crown", PrimitiveType.Cylinder, root.transform, new Vector3(0f, 2.22f, 0f), new Vector3(0.50f, 0.10f, 0.50f), new Color(0.10f, 0.14f, 0.20f));
+            CreatePart("SailorCap_Brim", PrimitiveType.Cube, root.transform, new Vector3(0f, 2.15f, 0.22f), new Vector3(0.44f, 0.05f, 0.24f), new Color(0.08f, 0.10f, 0.14f));
+        }
 
-        ConfigureNpcComponents(root, HarborNPC.NPCRole.Barnaby_Shopkeeper, "BARNABY\n<size=65%>Shopkeeper — Fish, Pills & Perks</size>", new Vector3(0f, 1.1f, 0.6f), new Vector3(3.4f, 2.4f, 3.4f));
+        // Barnaby stands inside his own enterable store — do not attach a legacy outdoor stall to his body
+        ConfigureNpcComponents(root, HarborNPC.NPCRole.Barnaby_Shopkeeper, "BARNABY\n<size=65%>Shopkeeper — Fish, Pills & Perks</size>", new Vector3(0f, 1.1f, 0.6f), new Vector3(3.4f, 2.4f, 3.4f), attachedModel ? 2.18f : 2.75f);
         root.AddComponent<FishmongerNPC>();
         return root;
     }
@@ -109,22 +115,24 @@ public static class BlackwaterNpcFactory
     {
         GameObject root = new GameObject(RustyPetePrefabName);
 
-        // Broad-shouldered gunsmith in dark charcoal shirt, brown leather work apron, welding goggles
-        CreatePart("Torso_Shirt", PrimitiveType.Capsule, root.transform, new Vector3(0f, 1.02f, 0f), new Vector3(0.82f, 1.02f, 0.72f), new Color(0.22f, 0.20f, 0.18f));
-        CreatePart("LeatherApron", PrimitiveType.Cube, root.transform, new Vector3(0f, 0.90f, 0.32f), new Vector3(0.62f, 0.96f, 0.16f), new Color(0.44f, 0.25f, 0.12f));
-        CreatePart("Head", PrimitiveType.Sphere, root.transform, new Vector3(0f, 2.04f, 0f), new Vector3(0.44f, 0.46f, 0.44f), new Color(0.76f, 0.60f, 0.48f));
-        CreatePart("Goggles_Band", PrimitiveType.Cylinder, root.transform, new Vector3(0f, 2.12f, 0f), new Vector3(0.47f, 0.06f, 0.47f), new Color(0.15f, 0.14f, 0.13f));
-        CreatePart("Goggles_LensL", PrimitiveType.Cylinder, root.transform, new Vector3(-0.11f, 2.12f, 0.22f), new Vector3(0.13f, 0.06f, 0.13f), new Color(0.75f, 0.58f, 0.22f), Quaternion.Euler(90f, 0f, 0f));
-        CreatePart("Goggles_LensR", PrimitiveType.Cylinder, root.transform, new Vector3(0.11f, 2.12f, 0.22f), new Vector3(0.13f, 0.06f, 0.13f), new Color(0.75f, 0.58f, 0.22f), Quaternion.Euler(90f, 0f, 0f));
+        bool attachedModel = TryAttachCharacterModel(
+            root.transform,
+            $"{CharactersModelFolder}/RustyPete.fbx",
+            $"{CharactersMaterialFolder}/Mat_RustyPete.mat",
+            attachIdleAnimator: true);
 
-        // Gunsmith workbench + existing weapon & bullet prop assets
-        CreatePart("GunWorkbench", PrimitiveType.Cube, root.transform, new Vector3(0f, 0.48f, 1.0f), new Vector3(2.0f, 0.96f, 0.72f), new Color(0.28f, 0.22f, 0.18f));
-        CreatePart("AmmoCrate", PrimitiveType.Cube, root.transform, new Vector3(-0.68f, 1.12f, 0.98f), new Vector3(0.42f, 0.28f, 0.34f), new Color(0.24f, 0.30f, 0.20f));
+        if (!attachedModel)
+        {
+            CreatePart("Torso_Shirt", PrimitiveType.Capsule, root.transform, new Vector3(0f, 1.02f, 0f), new Vector3(0.82f, 1.02f, 0.72f), new Color(0.22f, 0.20f, 0.18f));
+            CreatePart("LeatherApron", PrimitiveType.Cube, root.transform, new Vector3(0f, 0.90f, 0.32f), new Vector3(0.62f, 0.96f, 0.16f), new Color(0.44f, 0.25f, 0.12f));
+            CreatePart("Head", PrimitiveType.Sphere, root.transform, new Vector3(0f, 2.04f, 0f), new Vector3(0.44f, 0.46f, 0.44f), new Color(0.76f, 0.60f, 0.48f));
+            CreatePart("Goggles_Band", PrimitiveType.Cylinder, root.transform, new Vector3(0f, 2.12f, 0f), new Vector3(0.47f, 0.06f, 0.47f), new Color(0.15f, 0.14f, 0.13f));
+            CreatePart("Goggles_LensL", PrimitiveType.Cylinder, root.transform, new Vector3(-0.11f, 2.12f, 0.22f), new Vector3(0.13f, 0.06f, 0.13f), new Color(0.75f, 0.58f, 0.22f), Quaternion.Euler(90f, 0f, 0f));
+            CreatePart("Goggles_LensR", PrimitiveType.Cylinder, root.transform, new Vector3(0.11f, 2.12f, 0.22f), new Vector3(0.13f, 0.06f, 0.13f), new Color(0.75f, 0.58f, 0.22f), Quaternion.Euler(90f, 0f, 0f));
+        }
 
-        AttachExistingProp(root.transform, "Assets/LowPolyWeapons_LITE/Prefabs/Weapon_02.prefab", "BenchRifleProp", new Vector3(0.18f, 1.05f, 0.98f), Quaternion.Euler(0f, 90f, 90f), Vector3.one * 0.9f);
-        AttachExistingProp(root.transform, "Assets/LowPolyWeapons_LITE/Prefabs/BulletLite_01.prefab", "BenchAmmoProp", new Vector3(-0.26f, 1.02f, 1.04f), Quaternion.identity, Vector3.one * 2.5f);
-
-        ConfigureNpcComponents(root, HarborNPC.NPCRole.RustyPete_Gunsmith, "RUSTY PETE\n<size=65%>Gunsmith — Day 3 Rifle & Upgrades</size>", new Vector3(0f, 1.1f, 0.6f), new Vector3(3.4f, 2.4f, 3.4f));
+        // Rusty Pete stands inside his own enterable gunsmith shop — do not attach a legacy outdoor workbench to his body
+        ConfigureNpcComponents(root, HarborNPC.NPCRole.RustyPete_Gunsmith, "RUSTY PETE\n<size=65%>Gunsmith — Day 3 Rifle & Upgrades</size>", new Vector3(0f, 1.1f, 0.6f), new Vector3(3.4f, 2.4f, 3.4f), attachedModel ? 2.18f : 2.75f);
         return root;
     }
 
@@ -132,27 +140,22 @@ public static class BlackwaterNpcFactory
     {
         GameObject root = new GameObject(SisterMaraPrefabName);
 
-        // Tall robed lighthouse keeper with midnight cloak, pale shawl/hood, brass lantern with warm light
-        CreatePart("Robe", PrimitiveType.Cylinder, root.transform, new Vector3(0f, 0.88f, 0f), new Vector3(0.76f, 0.88f, 0.76f), new Color(0.12f, 0.14f, 0.22f));
-        CreatePart("Shawl", PrimitiveType.Capsule, root.transform, new Vector3(0f, 1.45f, 0f), new Vector3(0.68f, 0.46f, 0.68f), new Color(0.78f, 0.80f, 0.84f));
-        CreatePart("Head", PrimitiveType.Sphere, root.transform, new Vector3(0f, 2.02f, 0f), new Vector3(0.40f, 0.42f, 0.40f), new Color(0.86f, 0.76f, 0.68f));
-        CreatePart("Hood", PrimitiveType.Sphere, root.transform, new Vector3(0f, 2.06f, -0.05f), new Vector3(0.48f, 0.48f, 0.48f), new Color(0.15f, 0.18f, 0.26f));
+        bool attachedModel = TryAttachCharacterModel(
+            root.transform,
+            $"{CharactersModelFolder}/SisterMara.fbx",
+            $"{CharactersMaterialFolder}/Mat_SisterMara.mat",
+            attachIdleAnimator: false);
 
-        // Lantern staff + glowing lantern orb + Point Light
-        CreatePart("LanternStaff", PrimitiveType.Cylinder, root.transform, new Vector3(0.48f, 1.15f, 0.28f), new Vector3(0.06f, 1.15f, 0.06f), new Color(0.26f, 0.20f, 0.14f));
-        CreatePart("BrassLantern", PrimitiveType.Sphere, root.transform, new Vector3(0.48f, 2.18f, 0.42f), new Vector3(0.24f, 0.30f, 0.24f), new Color(1.0f, 0.88f, 0.48f), null, new Color(1.0f, 0.82f, 0.35f) * 2.0f);
+        if (!attachedModel)
+        {
+            CreatePart("Robe", PrimitiveType.Cylinder, root.transform, new Vector3(0f, 0.88f, 0f), new Vector3(0.76f, 0.88f, 0.76f), new Color(0.12f, 0.14f, 0.22f));
+            CreatePart("Shawl", PrimitiveType.Capsule, root.transform, new Vector3(0f, 1.45f, 0f), new Vector3(0.68f, 0.46f, 0.68f), new Color(0.78f, 0.80f, 0.84f));
+            CreatePart("Head", PrimitiveType.Sphere, root.transform, new Vector3(0f, 2.02f, 0f), new Vector3(0.40f, 0.42f, 0.40f), new Color(0.86f, 0.76f, 0.68f));
+            CreatePart("Hood", PrimitiveType.Sphere, root.transform, new Vector3(0f, 2.06f, -0.05f), new Vector3(0.48f, 0.48f, 0.48f), new Color(0.15f, 0.18f, 0.26f));
+        }
 
-        GameObject lantern = root.transform.Find("BrassLantern").gameObject;
-
-        GameObject lightObj = new GameObject("LanternLight");
-        lightObj.transform.SetParent(lantern.transform, false);
-        Light pointLight = lightObj.AddComponent<Light>();
-        pointLight.type = LightType.Point;
-        pointLight.color = new Color(1.0f, 0.86f, 0.55f);
-        pointLight.intensity = 2.4f;
-        pointLight.range = 8.5f;
-
-        ConfigureNpcComponents(root, HarborNPC.NPCRole.SisterMara_Lighthouse, "SISTER MARA\n<size=65%>Lighthouse — Spotlight & Blessing</size>", new Vector3(0f, 1.1f, 0.3f), new Vector3(3.2f, 2.4f, 3.2f));
+        // Keep Sister Mara clean (no attached primitive staff/lantern prop on the NPC root)
+        ConfigureNpcComponents(root, HarborNPC.NPCRole.SisterMara_Lighthouse, "SISTER MARA\n<size=65%>Lighthouse — Spotlight & Blessing</size>", new Vector3(0f, 1.1f, 0.3f), new Vector3(3.2f, 2.4f, 3.2f), attachedModel ? 2.25f : 2.75f);
         return root;
     }
 
@@ -160,14 +163,22 @@ public static class BlackwaterNpcFactory
     {
         GameObject root = new GameObject(BoyOnPierPrefabName);
 
-        // Smaller stature child in the iconic bright yellow raincoat and hood
-        CreatePart("Raincoat_Body", PrimitiveType.Capsule, root.transform, new Vector3(0f, 0.68f, 0f), new Vector3(0.52f, 0.62f, 0.48f), new Color(0.92f, 0.76f, 0.10f));
-        CreatePart("Boot_L", PrimitiveType.Cylinder, root.transform, new Vector3(-0.13f, 0.16f, 0f), new Vector3(0.16f, 0.16f, 0.18f), new Color(0.14f, 0.15f, 0.16f));
-        CreatePart("Boot_R", PrimitiveType.Cylinder, root.transform, new Vector3(0.13f, 0.16f, 0f), new Vector3(0.16f, 0.16f, 0.18f), new Color(0.14f, 0.15f, 0.16f));
-        CreatePart("Head", PrimitiveType.Sphere, root.transform, new Vector3(0f, 1.38f, 0.02f), new Vector3(0.34f, 0.36f, 0.34f), new Color(0.84f, 0.74f, 0.66f));
-        CreatePart("YellowRainHood", PrimitiveType.Sphere, root.transform, new Vector3(0f, 1.42f, -0.04f), new Vector3(0.42f, 0.42f, 0.42f), new Color(0.95f, 0.78f, 0.08f));
+        bool attachedModel = TryAttachCharacterModel(
+            root.transform,
+            $"{CharactersModelFolder}/BoyOnPier.fbx",
+            $"{CharactersMaterialFolder}/Mat_BoyOnPier.mat",
+            attachIdleAnimator: true);
 
-        ConfigureNpcComponents(root, HarborNPC.NPCRole.BoyOnPier, "BOY ON THE PIER\n<size=65%>Watcher in the Yellow Raincoat</size>", new Vector3(0f, 0.85f, 0f), new Vector3(2.8f, 2.0f, 2.8f));
+        if (!attachedModel)
+        {
+            CreatePart("Raincoat_Body", PrimitiveType.Capsule, root.transform, new Vector3(0f, 0.68f, 0f), new Vector3(0.52f, 0.62f, 0.48f), new Color(0.92f, 0.76f, 0.10f));
+            CreatePart("Boot_L", PrimitiveType.Cylinder, root.transform, new Vector3(-0.13f, 0.16f, 0f), new Vector3(0.16f, 0.16f, 0.18f), new Color(0.14f, 0.15f, 0.16f));
+            CreatePart("Boot_R", PrimitiveType.Cylinder, root.transform, new Vector3(0.13f, 0.16f, 0f), new Vector3(0.16f, 0.16f, 0.18f), new Color(0.14f, 0.15f, 0.16f));
+            CreatePart("Head", PrimitiveType.Sphere, root.transform, new Vector3(0f, 1.38f, 0.02f), new Vector3(0.34f, 0.36f, 0.34f), new Color(0.84f, 0.74f, 0.66f));
+            CreatePart("YellowRainHood", PrimitiveType.Sphere, root.transform, new Vector3(0f, 1.42f, -0.04f), new Vector3(0.42f, 0.42f, 0.42f), new Color(0.95f, 0.78f, 0.08f));
+        }
+
+        ConfigureNpcComponents(root, HarborNPC.NPCRole.BoyOnPier, "BOY ON THE PIER\n<size=65%>Watcher on the Dock</size>", new Vector3(0f, 0.85f, 0f), new Vector3(2.8f, 2.0f, 2.8f), attachedModel ? 1.80f : 2.0f);
         return root;
     }
 
@@ -175,59 +186,132 @@ public static class BlackwaterNpcFactory
     {
         GameObject root = new GameObject(ForemanVancePrefabName);
 
-        // Stern dock supervisor in soaked dark-olive captain's coat, peaked cap, clipboard & rusted lantern
-        CreatePart("CaptainsCoat", PrimitiveType.Capsule, root.transform, new Vector3(0f, 1.02f, 0f), new Vector3(0.84f, 1.04f, 0.76f), new Color(0.11f, 0.16f, 0.18f));
-        CreatePart("CoatCollar", PrimitiveType.Cylinder, root.transform, new Vector3(0f, 1.72f, 0f), new Vector3(0.56f, 0.14f, 0.54f), new Color(0.08f, 0.12f, 0.14f));
-        CreatePart("Head", PrimitiveType.Sphere, root.transform, new Vector3(0f, 2.05f, 0f), new Vector3(0.44f, 0.46f, 0.44f), new Color(0.80f, 0.66f, 0.56f));
-        CreatePart("Mustache", PrimitiveType.Cube, root.transform, new Vector3(0f, 1.94f, 0.21f), new Vector3(0.24f, 0.06f, 0.08f), new Color(0.32f, 0.30f, 0.28f));
-        CreatePart("CaptainCap_Crown", PrimitiveType.Cylinder, root.transform, new Vector3(0f, 2.28f, 0f), new Vector3(0.52f, 0.09f, 0.52f), new Color(0.09f, 0.12f, 0.17f));
-        CreatePart("CaptainCap_Band", PrimitiveType.Cylinder, root.transform, new Vector3(0f, 2.21f, 0f), new Vector3(0.48f, 0.04f, 0.48f), new Color(0.76f, 0.62f, 0.24f));
-        CreatePart("CaptainCap_Visor", PrimitiveType.Cube, root.transform, new Vector3(0f, 2.19f, 0.23f), new Vector3(0.42f, 0.04f, 0.24f), new Color(0.06f, 0.07f, 0.09f));
+        bool attachedModel = TryAttachCharacterModel(
+            root.transform,
+            $"{CharactersModelFolder}/ForemanVance.fbx",
+            $"{CharactersMaterialFolder}/Mat_ForemanVance.mat",
+            attachIdleAnimator: true);
 
-        // Clipboard held at left side
-        CreatePart("Clipboard_Board", PrimitiveType.Cube, root.transform, new Vector3(-0.46f, 1.18f, 0.34f), new Vector3(0.28f, 0.38f, 0.04f), new Color(0.42f, 0.27f, 0.14f), Quaternion.Euler(22f, -20f, 8f));
-        CreatePart("Clipboard_Paper", PrimitiveType.Cube, root.transform, new Vector3(-0.45f, 1.19f, 0.365f), new Vector3(0.22f, 0.30f, 0.015f), new Color(0.90f, 0.88f, 0.82f), Quaternion.Euler(22f, -20f, 8f));
+        if (!attachedModel)
+        {
+            CreatePart("CaptainsCoat", PrimitiveType.Capsule, root.transform, new Vector3(0f, 1.02f, 0f), new Vector3(0.84f, 1.04f, 0.76f), new Color(0.11f, 0.16f, 0.18f));
+            CreatePart("CoatCollar", PrimitiveType.Cylinder, root.transform, new Vector3(0f, 1.72f, 0f), new Vector3(0.56f, 0.14f, 0.54f), new Color(0.08f, 0.12f, 0.14f));
+            CreatePart("Head", PrimitiveType.Sphere, root.transform, new Vector3(0f, 2.05f, 0f), new Vector3(0.44f, 0.46f, 0.44f), new Color(0.80f, 0.66f, 0.56f));
+            CreatePart("Mustache", PrimitiveType.Cube, root.transform, new Vector3(0f, 1.94f, 0.21f), new Vector3(0.24f, 0.06f, 0.08f), new Color(0.32f, 0.30f, 0.28f));
+            CreatePart("CaptainCap_Crown", PrimitiveType.Cylinder, root.transform, new Vector3(0f, 2.28f, 0f), new Vector3(0.52f, 0.09f, 0.52f), new Color(0.09f, 0.12f, 0.17f));
+            CreatePart("CaptainCap_Band", PrimitiveType.Cylinder, root.transform, new Vector3(0f, 2.21f, 0f), new Vector3(0.48f, 0.04f, 0.48f), new Color(0.76f, 0.62f, 0.24f));
+            CreatePart("CaptainCap_Visor", PrimitiveType.Cube, root.transform, new Vector3(0f, 2.19f, 0.23f), new Vector3(0.42f, 0.04f, 0.24f), new Color(0.06f, 0.07f, 0.09f));
+            CreatePart("Clipboard_Board", PrimitiveType.Cube, root.transform, new Vector3(-0.46f, 1.18f, 0.34f), new Vector3(0.28f, 0.38f, 0.04f), new Color(0.42f, 0.27f, 0.14f), Quaternion.Euler(22f, -20f, 8f));
+            CreatePart("Clipboard_Paper", PrimitiveType.Cube, root.transform, new Vector3(-0.45f, 1.19f, 0.365f), new Vector3(0.22f, 0.30f, 0.015f), new Color(0.90f, 0.88f, 0.82f), Quaternion.Euler(22f, -20f, 8f));
+        }
 
-        // Rusted lantern held on right side with warm amber glow
-        CreatePart("LanternHandle", PrimitiveType.Cylinder, root.transform, new Vector3(0.48f, 1.24f, 0.28f), new Vector3(0.05f, 0.18f, 0.05f), new Color(0.32f, 0.20f, 0.12f));
-        GameObject lantern = CreatePart("RustedLantern", PrimitiveType.Cylinder, root.transform, new Vector3(0.48f, 1.02f, 0.30f), new Vector3(0.20f, 0.22f, 0.20f), new Color(0.95f, 0.66f, 0.28f), null, new Color(1.0f, 0.62f, 0.20f) * 1.8f);
-
-        GameObject lightObj = new GameObject("VanceLanternLight");
-        lightObj.transform.SetParent(lantern.transform, false);
-        Light pointLight = lightObj.AddComponent<Light>();
-        pointLight.type = LightType.Point;
-        pointLight.color = new Color(1.0f, 0.74f, 0.38f);
-        pointLight.intensity = 2.0f;
-        pointLight.range = 7.5f;
-
-        // Harbor tally barrel beside Vance
-        CreatePart("TallyBarrel", PrimitiveType.Cylinder, root.transform, new Vector3(-0.92f, 0.48f, 0.25f), new Vector3(0.62f, 0.48f, 0.62f), new Color(0.34f, 0.22f, 0.12f));
-
-        ConfigureNpcComponents(root, HarborNPC.NPCRole.ForemanVance_QuestGiver, "FOREMAN VANCE\n<size=65%>Harbor Master — Daily Quest</size>", new Vector3(0f, 1.1f, 0.4f), new Vector3(3.6f, 2.4f, 3.6f));
+        // Keep Foreman Vance clean (no attached primitive barrel/lantern prop on the NPC root)
+        ConfigureNpcComponents(root, HarborNPC.NPCRole.ForemanVance_QuestGiver, "FOREMAN VANCE\n<size=65%>Harbor Master — Daily Quest</size>", new Vector3(0f, 1.1f, 0.4f), new Vector3(3.6f, 2.4f, 3.6f), attachedModel ? 2.22f : 2.75f);
         return root;
     }
 
-    private static void ConfigureNpcComponents(GameObject root, HarborNPC.NPCRole role, string labelText, Vector3 triggerCenter, Vector3 triggerSize)
+    private static bool TryAttachCharacterModel(Transform parent, string fbxAssetPath, string materialAssetPath, bool attachIdleAnimator)
+    {
+#if UNITY_EDITOR
+        GameObject modelAsset = AssetDatabase.LoadAssetAtPath<GameObject>(fbxAssetPath);
+        if (modelAsset == null) return false;
+
+        GameObject modelInstance = (GameObject)PrefabUtility.InstantiatePrefab(modelAsset, parent);
+        if (modelInstance == null)
+        {
+            modelInstance = Object.Instantiate(modelAsset, parent);
+        }
+
+        modelInstance.name = "CharacterModel";
+        modelInstance.transform.localPosition = Vector3.zero;
+        modelInstance.transform.localRotation = Quaternion.identity;
+        modelInstance.transform.localScale = Vector3.one;
+
+        // Strip or disable any embedded colliders/rigidbodies/cameras/lights so NPC triggers stay clean
+        foreach (Collider c in modelInstance.GetComponentsInChildren<Collider>(true))
+        {
+            if (!PrefabUtility.IsPartOfPrefabInstance(c)) Object.DestroyImmediate(c);
+            else c.enabled = false;
+        }
+        foreach (Rigidbody rb in modelInstance.GetComponentsInChildren<Rigidbody>(true))
+        {
+            if (!PrefabUtility.IsPartOfPrefabInstance(rb)) Object.DestroyImmediate(rb);
+        }
+        foreach (Camera cam in modelInstance.GetComponentsInChildren<Camera>(true))
+        {
+            if (!PrefabUtility.IsPartOfPrefabInstance(cam)) Object.DestroyImmediate(cam);
+            else cam.enabled = false;
+        }
+        foreach (Light l in modelInstance.GetComponentsInChildren<Light>(true))
+        {
+            if (!PrefabUtility.IsPartOfPrefabInstance(l)) Object.DestroyImmediate(l);
+            else l.enabled = false;
+        }
+
+        Material mat = AssetDatabase.LoadAssetAtPath<Material>(materialAssetPath);
+        if (mat != null)
+        {
+            foreach (Renderer r in modelInstance.GetComponentsInChildren<Renderer>(true))
+            {
+                if (!(r is MeshRenderer) && !(r is SkinnedMeshRenderer)) continue;
+                int count = Mathf.Max(1, r.sharedMaterials != null ? r.sharedMaterials.Length : 1);
+                Material[] mats = new Material[count];
+                for (int i = 0; i < count; i++) mats[i] = mat;
+                r.sharedMaterials = mats;
+            }
+        }
+
+        if (attachIdleAnimator)
+        {
+            Animator anim = modelInstance.GetComponent<Animator>();
+            if (anim == null) anim = modelInstance.AddComponent<Animator>();
+            RuntimeAnimatorController idleCtrl = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(NpcIdleControllerPath);
+            if (idleCtrl != null) anim.runtimeAnimatorController = idleCtrl;
+            anim.applyRootMotion = false;
+            anim.cullingMode = AnimatorCullingMode.CullUpdateTransforms;
+        }
+
+        return true;
+#else
+        return false;
+#endif
+    }
+
+    private static void ConfigureNpcComponents(GameObject root, HarborNPC.NPCRole role, string labelText, Vector3 triggerCenter, Vector3 triggerSize, float nameplateHeight = 2.75f)
     {
         BoxCollider trigger = root.AddComponent<BoxCollider>();
         trigger.isTrigger = true;
         trigger.center = triggerCenter;
         trigger.size = triggerSize;
 
+        // Solid physical body collider on a child object so the player cannot walk through the NPC
+        // while keeping the root BoxCollider strictly as the [E] interaction trigger.
+        EnsureSolidBodyColliderOnNpc(root.transform, role);
+
         HarborNPC npc = root.AddComponent<HarborNPC>();
         npc.role = role;
+    }
 
-        // Subtle world-space nameplate above each NPC so players immediately recognize who is who
-        GameObject nameObj = new GameObject("Nameplate");
-        nameObj.transform.SetParent(root.transform, false);
-        nameObj.transform.localPosition = new Vector3(0f, role == HarborNPC.NPCRole.BoyOnPier ? 2.0f : 2.75f, 0f);
-        TextMeshPro tmp = nameObj.AddComponent<TextMeshPro>();
-        tmp.text = labelText;
-        tmp.fontSize = 2.4f;
-        tmp.alignment = TextAlignmentOptions.Center;
-        tmp.color = new Color(0.94f, 0.91f, 0.84f, 0.92f);
-        tmp.rectTransform.sizeDelta = new Vector2(4.2f, 1.1f);
-        nameObj.AddComponent<NpcNameplateBillboard>();
+    public static void EnsureSolidBodyColliderOnNpc(Transform npcRoot, HarborNPC.NPCRole role)
+    {
+        if (npcRoot == null) return;
+        Transform existing = npcRoot.Find("NpcBodyCollider");
+        GameObject bodyColObj = existing != null ? existing.gameObject : new GameObject("NpcBodyCollider");
+        if (existing == null)
+        {
+            bodyColObj.transform.SetParent(npcRoot, false);
+            bodyColObj.transform.localPosition = Vector3.zero;
+            bodyColObj.transform.localRotation = Quaternion.identity;
+            bodyColObj.transform.localScale = Vector3.one;
+        }
+
+        CapsuleCollider cap = bodyColObj.GetComponent<CapsuleCollider>();
+        if (cap == null) cap = bodyColObj.AddComponent<CapsuleCollider>();
+        cap.isTrigger = false;
+        bool isChild = role == HarborNPC.NPCRole.BoyOnPier;
+        cap.radius = isChild ? 0.28f : 0.34f;
+        cap.height = isChild ? 1.36f : 1.80f;
+        cap.center = new Vector3(0f, cap.height * 0.5f, 0f);
     }
 
     private static GameObject CreatePart(
@@ -318,56 +402,91 @@ public static class BlackwaterNpcFactory
         foreach (HarborNPC npc in npcs)
         {
             if (npc == null) continue;
-            bool broken = false;
-            foreach (Renderer r in npc.GetComponentsInChildren<Renderer>(true))
+            bool needsRebuild = false;
+
+            // Upgrade legacy primitive-only NPCs when real CharacterModel prefabs are available
+            bool hasLegacyPrimitiveBody = npc.transform.Find("Torso_Coat") != null
+                                          || npc.transform.Find("Torso_Shirt") != null
+                                          || npc.transform.Find("Robe") != null
+                                          || npc.transform.Find("Raincoat_Body") != null
+                                          || npc.transform.Find("CaptainsCoat") != null;
+            if (hasLegacyPrimitiveBody && npc.transform.Find("CharacterModel") == null)
             {
-                if (r == null || r is MeshRenderer == false) continue;
-                if (r.GetComponent<TextMeshPro>() != null) continue;
-                if (r.sharedMaterial == null || r.sharedMaterial.shader == null || r.sharedMaterial.shader.name == "Hidden/InternalErrorShader")
+                needsRebuild = true;
+            }
+
+            if (!needsRebuild)
+            {
+                foreach (Renderer r in npc.GetComponentsInChildren<Renderer>(true))
                 {
-                    broken = true;
-                    break;
+                    if (r == null || (!(r is MeshRenderer) && !(r is SkinnedMeshRenderer))) continue;
+                    if (r.GetComponent<TextMeshPro>() != null) continue;
+                    if (r.sharedMaterial == null || r.sharedMaterial.shader == null || r.sharedMaterial.shader.name == "Hidden/InternalErrorShader")
+                    {
+                        needsRebuild = true;
+                        break;
+                    }
                 }
             }
 
-            if (broken)
+            if (needsRebuild)
             {
                 Vector3 pos = npc.transform.position;
                 Quaternion rot = npc.transform.rotation;
                 HarborNPC.NPCRole role = npc.role;
                 DeadweightUIBuilder.SafeDestroyGameObject(npc.gameObject);
 
-                GameObject rebuilt = BuildNpcHierarchy(role);
-                rebuilt.transform.SetPositionAndRotation(pos, rot);
+                GameObject rebuilt = SpawnNpc(role, pos, rot);
+                if (rebuilt != null)
+                {
+                    AdaptNpcForInteriorStore(rebuilt.GetComponent<HarborNPC>());
+                }
             }
         }
     }
 
     /// <summary>
-    /// Hides the legacy outdoor primitive stall/awning attached to Barnaby and Rusty Pete
-    /// when they are stationed inside their real enterable stores, and extends their interaction
-    /// trigger forward across the shop counter so the player can talk to them effortlessly indoors.
+    /// Removes any legacy attached primitive props (barrels, lanterns, outdoor stalls, workbenches, world nameplates)
+    /// from any HarborNPC so interaction is directly on the NPC character, and extends shopkeeper triggers indoors.
     /// </summary>
     public static void AdaptNpcForInteriorStore(HarborNPC npc)
     {
         if (npc == null) return;
-        if (npc.role != HarborNPC.NPCRole.Barnaby_Shopkeeper && npc.role != HarborNPC.NPCRole.RustyPete_Gunsmith) return;
 
-        string[] outdoorPropNames =
+        string[] legacyAttachedPropNames =
         {
             "ShopCounter", "AwningPost_L", "AwningPost_R", "AwningRoof",
             "RustedTackleBox", "SanityPillJar",
-            "GunWorkbench", "AmmoCrate", "BenchRifleProp", "BenchAmmoProp"
+            "GunWorkbench", "AmmoCrate", "BenchRifleProp", "BenchAmmoProp",
+            "TallyBarrel", "LanternHandle", "RustedLantern", "VanceLanternLight",
+            "LanternStaff", "BrassLantern", "LanternLight",
+            "Nameplate"
         };
 
-        foreach (string childName in outdoorPropNames)
+        foreach (string childName in legacyAttachedPropNames)
         {
             Transform child = npc.transform.Find(childName);
-            if (child != null && child.gameObject.activeSelf)
+            if (child != null)
             {
-                child.gameObject.SetActive(false);
+                if (Application.isPlaying)
+                {
+                    Object.Destroy(child.gameObject);
+                }
+                else if (child.gameObject.activeSelf)
+                {
+                    child.gameObject.SetActive(false);
+#if UNITY_EDITOR
+                    EditorUtility.SetDirty(child.gameObject);
+                    if (PrefabUtility.IsPartOfPrefabInstance(child.gameObject))
+                    {
+                        PrefabUtility.RecordPrefabInstancePropertyModifications(child.gameObject);
+                    }
+#endif
+                }
             }
         }
+
+        if (npc.role != HarborNPC.NPCRole.Barnaby_Shopkeeper && npc.role != HarborNPC.NPCRole.RustyPete_Gunsmith) return;
 
         BoxCollider trigger = npc.GetComponent<BoxCollider>();
         if (trigger != null && trigger.isTrigger)
@@ -376,6 +495,86 @@ public static class BlackwaterNpcFactory
             trigger.size = new Vector3(4.4f, 2.5f, 4.8f);
 #if UNITY_EDITOR
             if (!Application.isPlaying) EditorUtility.SetDirty(trigger);
+#endif
+        }
+    }
+
+    /// <summary>
+    /// Snaps an NPC's shoes/feet flush onto the solid walkway, dock, or floor surface underneath
+    /// so NPCs never sink into the seawall, pier planks, or store floors.
+    /// </summary>
+    public static void GroundSnapNpcToSurface(Transform npcRoot)
+    {
+        if (npcRoot == null) return;
+
+        Vector3 pos = npcRoot.position;
+        Vector3 rayOrigin = new Vector3(pos.x, pos.y + 2.4f, pos.z);
+        RaycastHit[] hits = Physics.RaycastAll(rayOrigin, Vector3.down, 6.5f, ~0, QueryTriggerInteraction.Ignore);
+        if (hits == null || hits.Length == 0) return;
+
+        int waterLayer = LayerMask.NameToLayer("Water");
+        float bestSurfaceY = float.MinValue;
+        bool foundSurface = false;
+
+        for (int i = 0; i < hits.Length; i++)
+        {
+            Collider col = hits[i].collider;
+            if (col == null) continue;
+            if (col.transform.IsChildOf(npcRoot)) continue;
+            if (col.CompareTag("Player")) continue;
+            if (col.GetComponentInParent<BasicBehaviour>() != null) continue;
+            if (waterLayer >= 0 && col.gameObject.layer == waterLayer) continue;
+            if (col.gameObject.name.IndexOf("Water", System.StringComparison.OrdinalIgnoreCase) >= 0) continue;
+            if (hits[i].normal.y < 0.55f) continue;
+
+            // Pick the highest walkable surface near or slightly above/below the NPC's current base
+            float hitY = hits[i].point.y;
+            if (hitY <= pos.y + 1.35f && hitY > bestSurfaceY)
+            {
+                bestSurfaceY = hitY;
+                foundSurface = true;
+            }
+        }
+
+        if (!foundSurface) return;
+
+        // Measure actual lowest foot/shoe point on CharacterModel so soles sit flush on surfaceY
+        float soleOffsetFromRoot = 0f;
+        Transform model = npcRoot.Find("CharacterModel");
+        if (model != null)
+        {
+            Renderer[] rends = model.GetComponentsInChildren<Renderer>(true);
+            float lowestY = float.MaxValue;
+            for (int i = 0; i < rends.Length; i++)
+            {
+                Renderer r = rends[i];
+                if (r == null || !r.enabled) continue;
+                if (!(r is MeshRenderer) && !(r is SkinnedMeshRenderer)) continue;
+                if (r.bounds.min.y < lowestY) lowestY = r.bounds.min.y;
+            }
+            if (lowestY < float.MaxValue)
+            {
+                float delta = lowestY - pos.y;
+                if (Mathf.Abs(delta) < 0.65f)
+                {
+                    soleOffsetFromRoot = delta;
+                }
+            }
+        }
+
+        float targetRootY = bestSurfaceY - soleOffsetFromRoot + 0.01f;
+        if (Mathf.Abs(targetRootY - pos.y) > 0.004f)
+        {
+            npcRoot.position = new Vector3(pos.x, targetRootY, pos.z);
+#if UNITY_EDITOR
+            if (!Application.isPlaying)
+            {
+                EditorUtility.SetDirty(npcRoot);
+                if (PrefabUtility.IsPartOfPrefabInstance(npcRoot))
+                {
+                    PrefabUtility.RecordPrefabInstancePropertyModifications(npcRoot);
+                }
+            }
 #endif
         }
     }

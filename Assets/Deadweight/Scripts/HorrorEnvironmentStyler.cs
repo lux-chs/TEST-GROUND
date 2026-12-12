@@ -223,10 +223,13 @@ public static class HorrorEnvironmentStyler
     /// weathered stone-block harbor quay seawall + top coping slabs along the harbor front,
     /// muddy coastal cliff/dirt banks beyond the quay, and a subtle waterline sea-foam edge.
     /// </summary>
+    public const string SeawallObjectName = "Blackwater_ShoreSeawall";
+    public const string SeawallVersionMarker = "ShoreSeawall_V2_NoClip";
+
     private static void EnsureShorelineSeawall(Transform parent)
     {
-        const string seawallName = "Blackwater_ShoreSeawall";
-        const string versionName = "ShoreSeawall_V1";
+        const string seawallName = SeawallObjectName;
+        const string versionName = SeawallVersionMarker;
 
         GameObject existing = GameObject.Find(seawallName);
         if (existing != null && existing.transform.Find(versionName) != null)
@@ -282,16 +285,16 @@ public static class HorrorEnvironmentStyler
         SetSmoothness(bollardMat, 0.28f, metallic: 0.35f);
         MarkAssetDirty(bollardMat);
 
-        // 1. Harbor Stone Quay Sections (West Quay x in [-52, -2.1], East Quay x in [2.1, 58]) — clean gap for the wooden pier
-        BuildQuaySpan(rt, "WestQuay", -52f, -2.1f, quayWallMat, quayTopMat, bollardMat);
-        BuildQuaySpan(rt, "EastQuay", 2.1f, 58f, quayWallMat, quayTopMat, bollardMat);
+        // 1. Harbor Stone Quay Sections (West Quay x in [-52, -2.12], East Quay x in [2.12, 58]) — clean non-clipping gap for wooden pier
+        BuildQuaySpan(rt, "WestQuay", -52f, -2.12f, quayWallMat, quayTopMat, bollardMat);
+        BuildQuaySpan(rt, "EastQuay", 2.12f, 58f, quayWallMat, quayTopMat, bollardMat);
 
         // 2. Natural Muddy Earth / Cliff Banks extending beyond the harbor quay on both sides
-        BuildEarthBankSpan(rt, "FarWestBank", -210f, -52f, bankEarthMat);
-        BuildEarthBankSpan(rt, "FarEastBank", 58f, 210f, bankEarthMat);
+        BuildEarthBankSpan(rt, "FarWestBank", -210f, -52.02f, bankEarthMat);
+        BuildEarthBankSpan(rt, "FarEastBank", 58.02f, 210f, bankEarthMat);
 
-        // 3. Subtle pale waterline foam edge right where water meets the seawall & bank (z = 7.88, y = -0.12)
-        CreateSeawallBlock(rt, "Shoreline_WaterFoam", new Vector3(0f, -0.12f, 7.88f), new Vector3(420f, 0.015f, 0.42f), foamMat);
+        // 3. Subtle pale waterline foam edge cleanly seaward of the seawall & curb (z in [7.79, 8.21], y = -0.135)
+        CreateSeawallBlock(rt, "Shoreline_WaterFoam", new Vector3(0f, -0.135f, 8.00f), new Vector3(420f, 0.015f, 0.42f), foamMat);
     }
 
     private static void BuildQuaySpan(Transform parent, string spanName, float minX, float maxX, Material wallMat, Material topMat, Material bollardMat)
@@ -299,24 +302,24 @@ public static class HorrorEnvironmentStyler
         float length = maxX - minX;
         float centerX = (minX + maxX) * 0.5f;
 
-        // Vertical stone seawall embankment dropping cleanly into the water
-        CreateSeawallBlock(parent, $"{spanName}_WallFace", new Vector3(centerX, -0.78f, 7.38f), new Vector3(length, 1.72f, 0.72f), wallMat);
+        // Vertical stone seawall embankment stopping cleanly UNDER the sidewalk & curb (y in [-2.10, -0.02], z in [7.02, 7.76])
+        CreateSeawallBlock(parent, $"{spanName}_WallFace", new Vector3(centerX, -1.06f, 7.39f), new Vector3(length, 2.08f, 0.74f), wallMat);
 
-        // Raised weathered concrete/stone promenade coping slab along the top edge (flush-steppable y = 0.08)
-        CreateSeawallBlock(parent, $"{spanName}_CopingTop", new Vector3(centerX, 0.045f, 6.82f), new Vector3(length, 0.11f, 1.65f), topMat);
+        // Raised weathered stone/plank promenade sidewalk cleanly ending before CurbLip (y in [-0.015, 0.085], z in [6.00, 7.52])
+        CreateSeawallBlock(parent, $"{spanName}_CopingTop", new Vector3(centerX, 0.035f, 6.76f), new Vector3(length, 0.10f, 1.52f), topMat);
 
-        // Darker stone curb lip directly overhanging the water edge for crisp depth shadow
-        CreateSeawallBlock(parent, $"{spanName}_CurbLip", new Vector3(centerX, 0.06f, 7.66f), new Vector3(length, 0.14f, 0.24f), wallMat);
+        // Darker stone curb lip directly bordering the outer edge with ZERO overlap into CopingTop or WallFace (y in [-0.015, 0.115], z in [7.53, 7.78])
+        CreateSeawallBlock(parent, $"{spanName}_CurbLip", new Vector3(centerX, 0.050f, 7.655f), new Vector3(length, 0.13f, 0.25f), wallMat);
 
-        // Harbor iron/timber bollards spaced neatly along the quay edge
+        // Harbor iron/timber bollards seated flush on top of CurbLip (base at y = 0.115, zero clipping into sidewalk)
         float startX = minX + 4.0f;
         for (float x = startX; x <= maxX - 3.5f; x += 8.0f)
         {
             GameObject bollard = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
             bollard.name = $"{spanName}_Bollard_{Mathf.RoundToInt(x)}";
             bollard.transform.SetParent(parent, false);
-            bollard.transform.position = new Vector3(x, 0.28f, 7.42f);
-            bollard.transform.localScale = new Vector3(0.24f, 0.24f, 0.24f);
+            bollard.transform.position = new Vector3(x, 0.335f, 7.65f);
+            bollard.transform.localScale = new Vector3(0.22f, 0.22f, 0.22f);
             Collider col = bollard.GetComponent<Collider>();
             if (col != null)
             {

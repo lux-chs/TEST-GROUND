@@ -21,6 +21,7 @@ public class BasementVolume : MonoBehaviour
     private bool groundCollisionIgnored;
     private bool forceIgnoreActive;
     private Transform basementVisualRoot;
+    private Transform stairCollidersRoot;
     private bool basementVisualsVisible = true;
 
     private bool IsDoorOpenOrCutsceneActive()
@@ -38,16 +39,33 @@ public class BasementVolume : MonoBehaviour
 
     private void CacheBasementVisualRoot()
     {
-        if (basementVisualRoot != null) return;
-        Transform houseRoot = transform.root;
-        if (houseRoot != null)
-        {
-            basementVisualRoot = houseRoot.Find(CabinHouseBuilder.BasementMarkerName);
-        }
         if (basementVisualRoot == null)
         {
-            GameObject found = GameObject.Find(CabinHouseBuilder.BasementMarkerName);
-            if (found != null) basementVisualRoot = found.transform;
+            Transform houseRoot = transform.root;
+            if (houseRoot != null)
+            {
+                basementVisualRoot = houseRoot.Find(CabinHouseBuilder.BasementMarkerName);
+            }
+            if (basementVisualRoot == null)
+            {
+                GameObject found = GameObject.Find(CabinHouseBuilder.BasementMarkerName);
+                if (found != null) basementVisualRoot = found.transform;
+            }
+        }
+
+        if (stairCollidersRoot == null)
+        {
+            Transform houseRoot = transform.root;
+            Transform shed = houseRoot != null ? houseRoot.Find(BasementAnnexBuilder.AnnexRootName) : null;
+            if (shed != null)
+            {
+                stairCollidersRoot = shed.Find("Basement_StairColliders");
+            }
+            if (stairCollidersRoot == null)
+            {
+                GameObject found = GameObject.Find("Basement_StairColliders");
+                if (found != null) stairCollidersRoot = found.transform;
+            }
         }
     }
 
@@ -80,6 +98,19 @@ public class BasementVolume : MonoBehaviour
         foreach (Light l in basementVisualRoot.GetComponentsInChildren<Light>(true))
         {
             if (l != null) l.enabled = shouldBeVisible;
+        }
+        // Keep underground basement & stairwell colliders/triggers disabled while the shed door is closed
+        // so high-friction landing slabs or protruding stair-assist triggers can never snag the player outside!
+        foreach (Collider c in basementVisualRoot.GetComponentsInChildren<Collider>(true))
+        {
+            if (c != null) c.enabled = shouldBeVisible;
+        }
+        if (stairCollidersRoot != null)
+        {
+            foreach (Collider c in stairCollidersRoot.GetComponentsInChildren<Collider>(true))
+            {
+                if (c != null) c.enabled = shouldBeVisible;
+            }
         }
     }
 
@@ -150,6 +181,7 @@ public class BasementVolume : MonoBehaviour
 
     void OnTriggerEnter(Collider other)
     {
+        if (other == null || other.isTrigger) return;
         BasicBehaviour player = other.GetComponentInParent<BasicBehaviour>();
         if (player == null) return;
 
@@ -169,6 +201,7 @@ public class BasementVolume : MonoBehaviour
 
     void OnTriggerExit(Collider other)
     {
+        if (other == null || other.isTrigger) return;
         BasicBehaviour player = other.GetComponentInParent<BasicBehaviour>();
         if (player == null) return;
 

@@ -766,14 +766,17 @@ public static class DeepLureFishCatalog
         bool isHallucination,
         float overrideTargetLengthMeters = -1f,
         bool buildArticulatedLeviathanJaws = false,
-        bool addLiveWiggle = true)
+        bool addLiveWiggle = true,
+        string catchDisplayName = null)
     {
-        string safeName = def != null ? def.displayName : (isHallucination ? "Anomaly" : "Fish");
+        string safeName = def != null
+            ? def.displayName
+            : (!string.IsNullOrEmpty(catchDisplayName) ? catchDisplayName : (isHallucination ? "Anomaly" : "Fish"));
         GameObject root = new GameObject($"FishVisual_{safeName}");
 
         if (isHallucination)
         {
-            BuildHallucinationVisual(root.transform, weightKg);
+            BuildHallucinationVisual(root.transform, weightKg, catchDisplayName);
             return root;
         }
 
@@ -890,13 +893,14 @@ public static class DeepLureFishCatalog
         Renderer[] renderers = inst.GetComponentsInChildren<Renderer>(false);
         if (renderers == null || renderers.Length == 0) return;
 
-        if (!TryComputeCombinedBounds(renderers, out Bounds b)) return;
+        Transform space = inst.transform.parent != null ? inst.transform.parent : inst.transform;
+        if (!TryComputeBoundsInSpace(renderers, space, out Bounds b)) return;
 
         // 1. Align the longest horizontal axis with local +Z (fish nose-to-tail).
         if (b.size.x > b.size.z * 1.15f)
         {
             inst.transform.localRotation = Quaternion.Euler(0f, 90f, 0f);
-            TryComputeCombinedBounds(renderers, out b);
+            TryComputeBoundsInSpace(renderers, space, out b);
         }
 
         // 2. CursedLake PSXPack FBX models export lying flat on their side from Blender (dorsal height along X).
@@ -905,22 +909,23 @@ public static class DeepLureFishCatalog
         if (rollPsxUpright && b.size.x > b.size.y * 1.12f)
         {
             inst.transform.localRotation = Quaternion.Euler(0f, 0f, 90f) * inst.transform.localRotation;
-            TryComputeCombinedBounds(renderers, out b);
+            TryComputeBoundsInSpace(renderers, space, out b);
         }
 
         float maxLen = Mathf.Max(0.001f, Mathf.Max(b.size.z, Mathf.Max(b.size.x, b.size.y)));
         float invScale = 1f / maxLen;
         inst.transform.localScale *= invScale;
 
-        if (TryComputeCombinedBounds(renderers, out b))
+        // Recompute exact local bounds after scaling and recenter squarely onto parent origin (0,0,0)
+        // Using localBounds avoids stale frame-0 world AABBs on SkinnedMeshRenderers that previously sent fish floating away!
+        if (TryComputeBoundsInSpace(renderers, space, out b))
         {
-            Vector3 offset = inst.transform.parent.position - b.center;
-            inst.transform.position += offset;
+            inst.transform.localPosition -= b.center;
             normalizedExtents = b.size;
         }
     }
 
-    private static bool TryComputeCombinedBounds(Renderer[] renderers, out Bounds bounds)
+    private static bool TryComputeBoundsInSpace(Renderer[] renderers, Transform targetSpace, out Bounds bounds)
     {
         bounds = default;
         bool hasAny = false;
@@ -928,14 +933,33 @@ public static class DeepLureFishCatalog
         {
             Renderer r = renderers[i];
             if (r == null || !r.enabled || !r.gameObject.activeInHierarchy) continue;
-            if (!hasAny)
+
+            Bounds lb = r.localBounds;
+            if (lb.size.sqrMagnitude < 0.000001f)
             {
-                bounds = r.bounds;
-                hasAny = true;
+                MeshFilter mf = r.GetComponent<MeshFilter>();
+                if (mf != null && mf.sharedMesh != null) lb = mf.sharedMesh.bounds;
             }
-            else
+            if (lb.size.sqrMagnitude < 0.000001f) continue;
+
+            Vector3 mn = lb.min;
+            Vector3 mx = lb.max;
+            for (int x = 0; x <= 1; x++)
+            for (int y = 0; y <= 1; y++)
+            for (int z = 0; z <= 1; z++)
             {
-                bounds.Encapsulate(r.bounds);
+                Vector3 corner = new Vector3(x == 0 ? mn.x : mx.x, y == 0 ? mn.y : mx.y, z == 0 ? mn.z : mx.z);
+                Vector3 worldPt = r.transform.TransformPoint(corner);
+                Vector3 spacePt = targetSpace.InverseTransformPoint(worldPt);
+                if (!hasAny)
+                {
+                    bounds = new Bounds(spacePt, Vector3.zero);
+                    hasAny = true;
+                }
+                else
+                {
+                    bounds.Encapsulate(spacePt);
+                }
             }
         }
         return hasAny;
@@ -1184,8 +1208,78 @@ public static class DeepLureFishCatalog
         }
     }
 
-    private static void BuildHallucinationVisual(Transform parent, float weightKg)
+    private static void BuildHallucinationVisual(Transform parent, float weightKg, string catchDisplayName = null)
     {
+        GrotesqueBodyPartAnimator.BodyPartKind kind = ResolveBodyPartKind(catchDisplayName);
+        string resourcePath = kind switch
+        {
+            GrotesqueBodyPartAnimator.BodyPartKind.Heart => "Deadweight/BodyParts/BodyPart_Heart",
+            GrotesqueBodyPartAnimator.BodyPartKind.Brain => "Deadweight/BodyParts/BodyPart_Brain",
+            GrotesqueBodyPartAnimator.BodyPartKind.Eyeball => "Deadweight/BodyParts/BodyPart_Eyeball",
+            _ => "Deadweight/BodyParts/BodyPart_SeveredHand"
+        };
+
+        GameObject prefab = Resources.Load<GameObject>(resourcePath);
+        if (prefab != null)
+        {
+            GameObject holder = new GameObject($"BodyPartHolder_{kind}");
+            holder.transform.SetParent(parent, false);
+            holder.transform.localPosition = Vector3.zero;
+            holder.transform.localRotation = Quaternion.identity;
+
+            GameObject inst = UnityEngine.Object.Instantiate(prefab, holder.transform);
+            inst.name = $"BodyPartModel_{kind}";
+            inst.transform.localPosition = Vector3.zero;
+            inst.transform.localRotation = Quaternion.identity;
+
+            foreach (Collider c in inst.GetComponentsInChildren<Collider>(true))
+            {
+                if (Application.isPlaying) UnityEngine.Object.Destroy(c);
+                else UnityEngine.Object.DestroyImmediate(c);
+            }
+
+            // Normalize real 3D body part to crisp visible angler catch dimensions (~0.26m - 0.42m)
+            float targetSize = kind switch
+            {
+                GrotesqueBodyPartAnimator.BodyPartKind.Eyeball => Mathf.Lerp(0.18f, 0.28f, Mathf.InverseLerp(0.5f, 8f, weightKg)),
+                GrotesqueBodyPartAnimator.BodyPartKind.Heart   => Mathf.Lerp(0.24f, 0.34f, Mathf.InverseLerp(0.5f, 8f, weightKg)),
+                GrotesqueBodyPartAnimator.BodyPartKind.Brain   => Mathf.Lerp(0.26f, 0.38f, Mathf.InverseLerp(0.5f, 10f, weightKg)),
+                _                                              => Mathf.Lerp(0.32f, 0.44f, Mathf.InverseLerp(0.5f, 10f, weightKg))
+            };
+
+            Renderer[] renderers = inst.GetComponentsInChildren<Renderer>(true);
+            if (renderers != null && renderers.Length > 0)
+            {
+                Bounds combined = renderers[0].bounds;
+                for (int i = 1; i < renderers.Length; i++)
+                {
+                    if (renderers[i] != null) combined.Encapsulate(renderers[i].bounds);
+                }
+
+                float maxDim = Mathf.Max(combined.size.x, Mathf.Max(combined.size.y, combined.size.z));
+                if (maxDim > 0.0001f)
+                {
+                    float scaleFactor = targetSize / maxDim;
+                    inst.transform.localScale *= scaleFactor;
+
+                    // Re-center model geometry squarely onto holder origin so animations pivot cleanly
+                    Bounds scaledBounds = renderers[0].bounds;
+                    for (int i = 1; i < renderers.Length; i++)
+                    {
+                        if (renderers[i] != null) scaledBounds.Encapsulate(renderers[i].bounds);
+                    }
+                    Vector3 centerOffset = holder.transform.position - scaledBounds.center;
+                    inst.transform.position += centerOffset;
+                }
+            }
+
+            GrotesqueBodyPartAnimator anim = holder.AddComponent<GrotesqueBodyPartAnimator>();
+            anim.kind = kind;
+            anim.CaptureBaseTransform();
+            return;
+        }
+
+        // Fallback if prefabs have not finished importing yet
         float scale = Mathf.Clamp(Mathf.Lerp(0.35f, 0.95f, Mathf.InverseLerp(1f, 12f, weightKg)), 0.30f, 1.0f);
         Material fleshMat = CreateAccentMaterial(new Color(0.48f, 0.04f, 0.05f), 0.65f, 0.05f, new Color(0.25f, 0.01f, 0.01f), 0.4f);
         Material darkMat = CreateAccentMaterial(new Color(0.28f, 0.02f, 0.03f), 0.50f, 0.05f);
@@ -1193,6 +1287,21 @@ public static class DeepLureFishCatalog
         CreateCleanPrimitive(PrimitiveType.Sphere, "Core", parent, Vector3.zero, Quaternion.identity, Vector3.one * (0.28f * scale), fleshMat);
         CreateCleanPrimitive(PrimitiveType.Sphere, "Lump1", parent, new Vector3(0.16f, 0.07f, 0.05f) * scale, Quaternion.identity, Vector3.one * (0.18f * scale), darkMat);
         CreateCleanPrimitive(PrimitiveType.Sphere, "Lump2", parent, new Vector3(-0.14f, -0.06f, 0.04f) * scale, Quaternion.identity, Vector3.one * (0.14f * scale), fleshMat);
+    }
+
+    private static GrotesqueBodyPartAnimator.BodyPartKind ResolveBodyPartKind(string catchDisplayName)
+    {
+        if (!string.IsNullOrEmpty(catchDisplayName))
+        {
+            string lower = catchDisplayName.ToLowerInvariant();
+            if (lower.Contains("heart") || lower.Contains("sleeve") || lower.Contains("arm")) return GrotesqueBodyPartAnimator.BodyPartKind.Heart;
+            if (lower.Contains("brain") || lower.Contains("skull")) return GrotesqueBodyPartAnimator.BodyPartKind.Brain;
+            if (lower.Contains("eye") || lower.Contains("jaw")) return GrotesqueBodyPartAnimator.BodyPartKind.Eyeball;
+            if (lower.Contains("hand") || lower.Contains("finger")) return GrotesqueBodyPartAnimator.BodyPartKind.SeveredHand;
+        }
+
+        int pick = UnityEngine.Random.Range(0, 4);
+        return (GrotesqueBodyPartAnimator.BodyPartKind)pick;
     }
 
     private static GameObject CreateCleanPrimitive(

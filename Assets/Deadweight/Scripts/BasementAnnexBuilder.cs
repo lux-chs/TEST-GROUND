@@ -952,14 +952,13 @@ public static class BasementAnnexBuilder
         float stairWidth = interiorMaxX - interiorMinX;
         float stairCenterX = (interiorMinX + interiorMaxX) * 0.5f;
 
-        // 1. Top Landing Floor: recessed 0.14m behind the top stair edge so the upper ramp overlaps smoothly
-        //    with ZERO vertical box lip to catch the player's capsule on the final step!
+        // 1. Top Landing Floor: keep strictly within the shed footprint so it never protrudes past exterior walls
         float upperTopZ = interiorMinZ + (4.01f - (-3.39f)) * baseScale;
         float topLandingMinZ = upperTopZ + 0.14f;
-        float topLandingMaxZ = doorPlaneZ + 0.90f;
+        float topLandingMaxZ = doorPlaneZ + 0.12f;
         CreateSolidPhysicsBox(stairColRoot.transform, "Landing_TopFloor",
             new Vector3(stairCenterX, floorY - 0.08f, (topLandingMinZ + topLandingMaxZ) * 0.5f),
-            new Vector3(stairWidth + 0.30f, 0.16f, Mathf.Max(0.4f, topLandingMaxZ - topLandingMinZ)),
+            new Vector3(Mathf.Max(0.4f, stairWidth - 0.06f), 0.16f, Mathf.Max(0.4f, topLandingMaxZ - topLandingMinZ)),
             Quaternion.identity, stairPhysMat);
 
         // 2. Upper Flight Smooth Ramp (extended gently at both bottom and top to soften slope & eliminate top lip)
@@ -1018,14 +1017,14 @@ public static class BasementAnnexBuilder
             new Vector3(width, slabThick, slopeLen + 0.12f),
             rot, physMat);
 
-        // Generous stair assist trigger extending past BOTH the bottom and top landing edge
+        // Stair assist trigger kept cleanly inside the stairwell walls so it never fires outside the shed
         GameObject assistObj = new GameObject(name + "_AssistTrigger");
         assistObj.transform.SetParent(parent, false);
-        assistObj.transform.SetPositionAndRotation(mid + normal * 0.95f + upDir * 0.22f, rot);
+        assistObj.transform.SetPositionAndRotation(mid + normal * 0.85f + upDir * 0.12f, rot);
 
         BoxCollider trig = assistObj.AddComponent<BoxCollider>();
         trig.isTrigger = true;
-        trig.size = new Vector3(width - 0.04f, 2.2f, slopeLen + 1.35f);
+        trig.size = new Vector3(Mathf.Max(0.4f, width - 0.24f), 1.9f, slopeLen + 0.55f);
 
         BasementStairAssist assist = assistObj.AddComponent<BasementStairAssist>();
         assist.worldClimbDirection = upDir;
@@ -1609,8 +1608,10 @@ public static class BasementAnnexBuilder
         m.RecalculateTangents();
         m.RecalculateBounds();
 
-        go.AddComponent<MeshFilter>().sharedMesh = PersistMeshIfEditor(m, "Gable_" + name);
+        Mesh persisted = PersistMeshIfEditor(m, "Gable_" + name);
+        go.AddComponent<MeshFilter>().sharedMesh = persisted;
         go.AddComponent<MeshRenderer>().sharedMaterial = mat;
+        go.AddComponent<MeshCollider>().sharedMesh = persisted;
     }
 
     private static Material CreateTintedKeepsakeMat(string name, Color color)

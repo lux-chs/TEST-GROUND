@@ -20,7 +20,7 @@ public class CaughtFishItem : MonoBehaviour
         Vector3 worldPos, Quaternion rot, Transform parent = null)
     {
         DeepLureFishCatalog.FishSpeciesDef def = DeepLureFishCatalog.FindSpecies(name);
-        GameObject root = DeepLureFishCatalog.BuildFishVisual(def, weightKg, isHallucination);
+        GameObject root = DeepLureFishCatalog.BuildFishVisual(def, weightKg, isHallucination, catchDisplayName: name);
         root.name = $"Fish_{name}";
         root.transform.SetPositionAndRotation(worldPos, rot);
         if (parent != null) root.transform.SetParent(parent, true);

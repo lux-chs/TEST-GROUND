@@ -17,7 +17,7 @@ using UnityEditor;
 public static class LowPolyEnvironmentBuilder
 {
     public const string EnvironmentRootName = "LowPoly_Environment";
-    public const string VersionMarkerName = "LowPolyEnv_V7_OptimizedNoSeam";
+    public const string VersionMarkerName = "LowPolyEnv_V10_InlandClustersNoBayStacks";
     public const string WaterRootName = "LowPoly_WaterRoot";
     public const string TerrainRootName = "LowPoly_TerrainRoot";
 
@@ -282,9 +282,6 @@ public static class LowPolyEnvironmentBuilder
 
         // 4. Harbor Pines, Trees, Bushes & Grass (respecting Cabin, NPC, and Pier clear zones)
         BuildHarborFoliage(tr, shorelineZ);
-
-        // 5. Distant bay sea stacks / rocky islets outside the boat's playable lane
-        BuildBaySeaStacks(tr);
     }
 
     private static void BuildShoreTerrainTiles(Transform parent, float shorelineZ)
@@ -382,7 +379,16 @@ public static class LowPolyEnvironmentBuilder
         GameObject rockGroup = new GameObject("Shoreline_Rocks");
         rockGroup.transform.SetParent(parent, false);
 
-        GameObject[] rocks = LoadPrefabArray(new[]
+        GameObject[] anchorRocks = LoadPrefabArray(new[]
+        {
+            ("Rock_1", "Rocks/Rock 1.prefab"),
+            ("Rock_2", "Rocks/Rock 2.prefab"),
+            ("Rock_4", "Rocks/Rock 4.prefab"),
+            ("Rock_6", "Rocks/Rock 6.prefab"),
+            ("Rock_8", "Rocks/Rock 8.prefab"),
+        });
+
+        GameObject[] accentRocks = LoadPrefabArray(new[]
         {
             ("Rock_1", "Rocks/Rock 1.prefab"),
             ("Rock_2", "Rocks/Rock 2.prefab"),
@@ -394,35 +400,129 @@ public static class LowPolyEnvironmentBuilder
             ("Rock_Pile_3", "Rocks/Rock Pile 3.prefab"),
         });
 
-        if (rocks.Length == 0) return;
+        if (anchorRocks.Length == 0 && accentRocks.Length == 0) return;
 
         var rng = new System.Random(42424);
 
-        // Line both sides of the expanded shoreline with natural low-poly rocks (spaced cleanly for FPS)
-        for (float x = -192f; x <= 192f; x += 9.5f)
+        // Curated organic INLAND rock cluster centers (grouped natural outcrops on the grassy coastal land —
+        // NOT single evenly-spaced boulders marching in the water, and cleanly behind the z=6.00 harbor sidewalk).
+        Vector2[] clusterCenters = new Vector2[]
         {
-            // Keep open gap for the wooden dock (x=0), boat mooring (x=4.2), and pier approach
-            if (x > -6.0f && x < 12.8f) continue;
+            // West coastal bluff inland of the harbor quay (clear of Cabin & Barnaby road)
+            new Vector2(-34f,  2.2f),
+            new Vector2(-48f, -1.8f),
+            // Outer West wild coastline (varied inland depth & natural spacing)
+            new Vector2(-68f,  1.6f),
+            new Vector2(-92f, -3.5f),
+            new Vector2(-118f, 2.0f),
+            new Vector2(-146f, -4.8f),
+            new Vector2(-174f, 0.8f),
+            // East coastal bluff inland of the harbor quay (clear of Pier plaza & Vance road)
+            new Vector2(26f,   2.1f),
+            new Vector2(44f,  -2.2f),
+            // Outer East wild coastline (varied inland depth & natural spacing)
+            new Vector2(68f,   1.8f),
+            new Vector2(94f,  -4.2f),
+            new Vector2(122f,  1.4f),
+            new Vector2(150f, -3.8f),
+            new Vector2(178f,  1.2f),
+        };
 
-            GameObject prefab = rocks[rng.Next(rocks.Length)];
-            float jitterX = (float)(rng.NextDouble() * 2.4 - 1.2);
-            float jitterZ = (float)(rng.NextDouble() * 1.4 - 0.5);
-            float yaw = (float)(rng.NextDouble() * 360.0);
-            float desiredHeight = (float)(1.0 + rng.NextDouble() * 1.8);
+        // Keep every inland rock strictly behind the harbor sidewalk (z = 6.00) and outer shoreline bank (z = 7.0)
+        const float quayInlandMaxZ = 5.35f;
+        const float bankInlandMaxZ = 6.10f;
 
-            PlacePropGrounded(
-                prefab,
-                rockGroup.transform,
-                $"ShoreRock_{Mathf.RoundToInt(x)}",
-                new Vector3(x + jitterX, -0.18f, shorelineZ + jitterZ),
-                yaw,
-                desiredHeight,
-                addBoxCollider: Mathf.Abs(x) < 120f);
+        for (int c = 0; c < clusterCenters.Length; c++)
+        {
+            float cx = clusterCenters[c].x + (float)(rng.NextDouble() * 4.0 - 2.0);
+            float cz = clusterCenters[c].y + (float)(rng.NextDouble() * 2.0 - 1.0);
+
+            if (IsInsideClearZone(cx, cz, treeMargin: false)) continue;
+
+            bool behindQuay = cx >= -54f && cx <= 60f;
+            float maxAllowedZ = behindQuay ? quayInlandMaxZ : bankInlandMaxZ;
+
+            GameObject clusterRoot = new GameObject($"RockCluster_{c}");
+            clusterRoot.transform.SetParent(rockGroup.transform, false);
+
+            // 1. Primary anchor boulder(s) at the heart of the cluster (1-2 large boulders nestled together)
+            int largeCount = 1 + rng.Next(2);
+            for (int i = 0; i < largeCount; i++)
+            {
+                GameObject[] pool = anchorRocks.Length > 0 ? anchorRocks : accentRocks;
+                GameObject prefab = pool[rng.Next(pool.Length)];
+                float ox = i == 0 ? 0f : (float)(rng.NextDouble() * 2.4 - 1.2);
+                float oz = i == 0 ? 0f : (float)(rng.NextDouble() * 1.8 - 1.2);
+                float desiredH = (float)(1.9 + rng.NextDouble() * 1.2);
+                // Sink firmly into the flat ground (y = -0.02) so ZERO underside edges ever float
+                float sinkY = -0.26f - desiredH * 0.08f;
+
+                PlaceInlandClusterRock(
+                    prefab,
+                    clusterRoot.transform,
+                    $"Anchor_{i}",
+                    new Vector3(cx + ox, sinkY, cz + oz),
+                    (float)(rng.NextDouble() * 360.0),
+                    desiredH,
+                    maxAllowedZ,
+                    addCollider: Mathf.Abs(cx) < 120f);
+            }
+
+            // 2. Medium & low flanking stones tightly clustered around the anchor(s) (3-5 supporting rocks)
+            int flankCount = 3 + rng.Next(3);
+            for (int f = 0; f < flankCount; f++)
+            {
+                GameObject[] pool = accentRocks.Length > 0 ? accentRocks : anchorRocks;
+                GameObject prefab = pool[rng.Next(pool.Length)];
+                float angle = (f / (float)flankCount) * Mathf.PI * 2f + (float)(rng.NextDouble() * 0.85 - 0.42);
+                float radius = (float)(1.15 + rng.NextDouble() * 1.85);
+                float rx = cx + Mathf.Cos(angle) * radius;
+                float rz = cz + Mathf.Sin(angle) * (radius * 0.72f);
+
+                if (IsInsideClearZone(rx, rz, treeMargin: false)) continue;
+
+                float desiredH = (f < 2)
+                    ? (float)(1.05 + rng.NextDouble() * 0.75)
+                    : (float)(0.55 + rng.NextDouble() * 0.55);
+                float sinkY = -0.18f - desiredH * 0.08f;
+
+                PlaceInlandClusterRock(
+                    prefab,
+                    clusterRoot.transform,
+                    $"Flank_{f}",
+                    new Vector3(rx, sinkY, rz),
+                    (float)(rng.NextDouble() * 360.0),
+                    desiredH,
+                    maxAllowedZ,
+                    addCollider: false);
+            }
         }
 
         foreach (Renderer r in rockGroup.GetComponentsInChildren<Renderer>(true))
         {
             if (r != null) r.shadowCastingMode = ShadowCastingMode.Off;
+        }
+    }
+
+    private static void PlaceInlandClusterRock(
+        GameObject prefab,
+        Transform parent,
+        string name,
+        Vector3 position,
+        float yaw,
+        float desiredHeight,
+        float maxAllowedZ,
+        bool addCollider)
+    {
+        GameObject inst = PlacePropGrounded(prefab, parent, name, position, yaw, desiredHeight, addBoxCollider: addCollider);
+        if (inst != null && TryComputeRendererBounds(inst, out Bounds rb))
+        {
+            // Guarantee NO boulder in any cluster ever extends onto the harbor sidewalk or over the waterline
+            if (rb.max.z > maxAllowedZ)
+            {
+                float pullInland = rb.max.z - maxAllowedZ;
+                inst.transform.position -= new Vector3(0f, 0f, pullInland);
+            }
         }
     }
 
@@ -503,42 +603,6 @@ public static class LowPolyEnvironmentBuilder
         foreach (Renderer r in foliageGroup.GetComponentsInChildren<Renderer>(true))
         {
             if (r != null) r.shadowCastingMode = ShadowCastingMode.Off;
-        }
-    }
-
-    private static void BuildBaySeaStacks(Transform parent)
-    {
-        GameObject stackGroup = new GameObject("Bay_SeaStacks");
-        stackGroup.transform.SetParent(parent, false);
-
-        GameObject rockArc = LoadEnvPrefab("Rock_Arc", "Rocks/Rock Arc.prefab");
-        GameObject pile1 = LoadEnvPrefab("Rock_Pile_1", "Rocks/Rock Pile 1.prefab");
-        GameObject pile2 = LoadEnvPrefab("Rock_Pile_2", "Rocks/Rock Pile 2.prefab");
-        GameObject pine = LoadEnvPrefab("Pine_2", "Trees/Pine 2.prefab");
-
-        // Scenic rock arch & stacks safely outside BoatController playable bounds (minX=-105, maxX=105)
-        if (rockArc != null)
-        {
-            PlacePropGrounded(rockArc, stackGroup.transform, "WestBay_RockArc", new Vector3(-116f, -0.8f, 88f), 25f, 14f, addBoxCollider: false);
-            PlacePropGrounded(rockArc, stackGroup.transform, "EastBay_RockArc", new Vector3(118f, -0.8f, 125f), -40f, 16f, addBoxCollider: false);
-        }
-
-        if (pile1 != null)
-        {
-            PlacePropGrounded(pile1, stackGroup.transform, "WestBay_Islet1", new Vector3(-114f, -0.6f, 42f), 12f, 8f, addBoxCollider: false);
-            PlacePropGrounded(pile1, stackGroup.transform, "EastBay_Islet1", new Vector3(116f, -0.6f, 66f), 115f, 9f, addBoxCollider: false);
-        }
-
-        if (pile2 != null)
-        {
-            PlacePropGrounded(pile2, stackGroup.transform, "WestBay_Islet2", new Vector3(-118f, -0.6f, 168f), 70f, 10f, addBoxCollider: false);
-            PlacePropGrounded(pile2, stackGroup.transform, "EastBay_Islet2", new Vector3(115f, -0.6f, 178f), -25f, 9.5f, addBoxCollider: false);
-        }
-
-        if (pine != null)
-        {
-            PlacePropGrounded(pine, stackGroup.transform, "WestIslet_Pine", new Vector3(-114f, 4.2f, 42f), 30f, 8f, addBoxCollider: false);
-            PlacePropGrounded(pine, stackGroup.transform, "EastIslet_Pine", new Vector3(116f, 4.5f, 66f), 140f, 8.5f, addBoxCollider: false);
         }
     }
 
@@ -625,7 +689,7 @@ public static class LowPolyEnvironmentBuilder
         }
     }
 
-    private static void PlacePropGrounded(
+    private static GameObject PlacePropGrounded(
         GameObject prefab,
         Transform parent,
         string name,
@@ -634,7 +698,7 @@ public static class LowPolyEnvironmentBuilder
         float targetHeight,
         bool addBoxCollider)
     {
-        if (prefab == null) return;
+        if (prefab == null) return null;
 
         Bounds raw = MeasurePrefabBounds(prefab);
         float rawH = Mathf.Max(0.1f, raw.size.y);
@@ -658,6 +722,8 @@ public static class LowPolyEnvironmentBuilder
             bc.center = inst.transform.InverseTransformPoint(cb.center);
             bc.size = cb.size / scale;
         }
+
+        return inst;
     }
 
     private static GameObject[] LoadPrefabArray((string resourceName, string relativePath)[] entries)

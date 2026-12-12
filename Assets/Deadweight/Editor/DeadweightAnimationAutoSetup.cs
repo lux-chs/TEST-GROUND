@@ -21,6 +21,7 @@ public static class DeadweightAnimationAutoSetup
     private const string CarryingPath = AnimRoot + "Carrying.fbx";
     private const string PickingUpPath = AnimRoot + "Picking_Up.fbx";
     private const string RifleAimPath = "Assets/3rdPerson+Fly/Animations/Idle/RifleAimIdle.fbx";
+    private const string FishingRodModelPath = "Assets/Deadweight/Models/Fishing_Rod.fbx";
     private const string UpperBodyMaskPath = AnimRoot + "Fishing_UpperBody.mask";
     private const string CarryMaskPath = AnimRoot + "Carry_UpperBody.mask";
     public const string UpperBodyLayerName = "UpperBody";
@@ -52,6 +53,7 @@ public static class DeadweightAnimationAutoSetup
         anyReimported |= ConfigureHumanoidFbx(TreadingWaterPath, "Treading_Water", loop: true);
         anyReimported |= ConfigureHumanoidFbx(CarryingPath, "Carrying", loop: true);
         anyReimported |= ConfigureHumanoidFbx(PickingUpPath, "Picking_Up", loop: false);
+        anyReimported |= EnsureModelMeshReadable(FishingRodModelPath);
 
         if (anyReimported)
         {
@@ -119,6 +121,17 @@ public static class DeadweightAnimationAutoSetup
         }
 
         return changed;
+    }
+
+    private static bool EnsureModelMeshReadable(string assetPath)
+    {
+        ModelImporter importer = AssetImporter.GetAtPath(assetPath) as ModelImporter;
+        if (importer == null || importer.isReadable) return false;
+
+        importer.isReadable = true;
+        importer.SaveAndReimport();
+        Debug.Log($"[Deadweight] Enabled Read/Write on model mesh: {assetPath}");
+        return true;
     }
 
     private static void WireAnimatorController(bool forceRewire)

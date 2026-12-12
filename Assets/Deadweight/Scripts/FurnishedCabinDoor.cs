@@ -16,6 +16,7 @@ public class FurnishedCabinDoor : MonoBehaviour
     private readonly List<Collider> leafColliders = new List<Collider>();
     private bool isOpen;
     private bool playerInRange;
+    private Outline interactOutline;
 
     public bool IsOpen => isOpen;
 
@@ -162,7 +163,21 @@ public class FurnishedCabinDoor : MonoBehaviour
 
     void Update()
     {
-        if (!playerInRange || BlackwaterInputGuard.IsUiBlockingGameplay) return;
+        bool canHighlight = playerInRange && !BlackwaterInputGuard.IsUiBlockingGameplay;
+        if (interactOutline == null)
+        {
+            Transform doorRoot = doorAnimator != null ? doorAnimator.transform : (transform.parent != null ? transform.parent : transform);
+            interactOutline = doorRoot.GetComponent<Outline>();
+            if (interactOutline == null) interactOutline = doorRoot.gameObject.AddComponent<Outline>();
+            interactOutline.OutlineColor = new Color(1.0f, 0.90f, 0.42f, 0.34f);
+            interactOutline.ShowOutline(false);
+        }
+        if (interactOutline != null && interactOutline.enabled != canHighlight)
+        {
+            interactOutline.ShowOutline(canHighlight);
+        }
+
+        if (!canHighlight) return;
 
         DeadweightHUD.Instance?.ShowPrompt(
             isOpen ? $"[E] Close {doorLabel}" : $"[E] Open {doorLabel}");

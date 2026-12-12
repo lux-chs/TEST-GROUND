@@ -30,6 +30,8 @@ public class BasementStairAssist : MonoBehaviour
     private int jumpBoolHash;
     private int overlapCount;
 
+    private BasementDoor cachedDoor;
+
     void Awake()
     {
         jumpBoolHash = Animator.StringToHash("Jump");
@@ -45,6 +47,10 @@ public class BasementStairAssist : MonoBehaviour
     {
         if (overlapCount <= 0 || activePlayer == null || activeRb == null) return;
         if (activeRb.isKinematic) return;
+
+        // NEVER hijack player velocity outside a locked/closed cellar shed!
+        if (cachedDoor == null) cachedDoor = BasementDoor.Instance ?? FindAnyObjectByType<BasementDoor>();
+        if (cachedDoor != null && !cachedDoor.IsOpen) return;
 
         // Do not interfere if the player intentionally jumped
         if (activeAnim != null && activeAnim.GetBool(jumpBoolHash)) return;
@@ -136,6 +142,7 @@ public class BasementStairAssist : MonoBehaviour
 
     void OnTriggerEnter(Collider other)
     {
+        if (other == null || other.isTrigger) return;
         BasicBehaviour player = other.GetComponentInParent<BasicBehaviour>();
         if (player == null) return;
 
@@ -148,6 +155,7 @@ public class BasementStairAssist : MonoBehaviour
 
     void OnTriggerExit(Collider other)
     {
+        if (other == null || other.isTrigger) return;
         BasicBehaviour player = other.GetComponentInParent<BasicBehaviour>();
         if (player == null || player != activePlayer) return;
 
@@ -159,5 +167,14 @@ public class BasementStairAssist : MonoBehaviour
             activeCol = null;
             activeAnim = null;
         }
+    }
+
+    void OnDisable()
+    {
+        overlapCount = 0;
+        activePlayer = null;
+        activeRb = null;
+        activeCol = null;
+        activeAnim = null;
     }
 }
