@@ -224,8 +224,9 @@ public static class BlackwaterNpcFactory
 
         modelInstance.name = "CharacterModel";
         modelInstance.transform.localPosition = Vector3.zero;
-        modelInstance.transform.localRotation = Quaternion.identity;
-        modelInstance.transform.localScale = Vector3.one;
+        // Preserve imported root rotation/scale on single-mesh FBX exports (e.g. SisterMara.fbx: -90 X, 100x cm->m scale)
+        modelInstance.transform.localRotation = modelAsset.transform.localRotation;
+        modelInstance.transform.localScale = modelAsset.transform.localScale;
 
         // Strip or disable any embedded colliders/rigidbodies/cameras/lights so NPC triggers stay clean
         foreach (Collider c in modelInstance.GetComponentsInChildren<Collider>(true))
@@ -290,6 +291,75 @@ public static class BlackwaterNpcFactory
 
         HarborNPC npc = root.AddComponent<HarborNPC>();
         npc.role = role;
+    }
+
+    /// <summary>
+    /// Repairs single-mesh Blender FBX NPC models (such as SisterMara.fbx) whose imported root
+    /// scale (100,100,100) and -90° X upright rotation were previously overwritten to (1,1,1) / identity
+    /// in saved prefabs—shrinking them 100x (~1.8 cm) and laying them flat on the ground.
+    /// </summary>
+    public static void EnsureNpcModelScaleAndOrientation(Transform npcRoot, HarborNPC.NPCRole role)
+    {
+        if (npcRoot == null) return;
+        Transform model = npcRoot.Find("CharacterModel");
+        if (model == null) return;
+
+        if (!model.gameObject.activeSelf)
+        {
+            model.gameObject.SetActive(true);
+        }
+
+        // Single-mesh / static Blender FBX (MeshFilter on CharacterModel or its child, no SkinnedMeshRenderer)
+        SkinnedMeshRenderer smr = model.GetComponentInChildren<SkinnedMeshRenderer>(true);
+        MeshFilter targetMf = model.GetComponent<MeshFilter>() ?? (smr == null ? model.GetComponentInChildren<MeshFilter>(true) : null);
+        MeshRenderer targetMr = targetMf != null ? targetMf.GetComponent<MeshRenderer>() : null;
+        if (targetMf != null && targetMf.sharedMesh != null)
+        {
+            Transform meshTf = targetMf.transform;
+            if (targetMr != null && !targetMr.enabled) targetMr.enabled = true;
+
+            Vector3 meshSize = targetMf.sharedMesh.bounds.size;
+            float rawTallAxis = Mathf.Max(meshSize.y, meshSize.z);
+            float desiredHeight = role == HarborNPC.NPCRole.BoyOnPier ? 1.28f : 1.78f;
+
+            // Detect Z-up Blender mesh whose -90° X upright rotation was wiped to identity
+            bool needsUprightFix = meshSize.z > meshSize.y * 1.6f
+                                   && Quaternion.Angle(meshTf.localRotation, Quaternion.identity) < 25f;
+            if (needsUprightFix)
+            {
+                meshTf.localRotation = Quaternion.Euler(-90f, 0f, 0f);
+            }
+
+            // Detect 100x shrunk mesh (e.g., 0.0178m tall instead of 1.78m)
+            float currentWorldHeight = targetMr != null ? targetMr.bounds.size.y : (rawTallAxis * meshTf.lossyScale.y);
+            if (rawTallAxis > 0.0001f && (currentWorldHeight < desiredHeight * 0.35f || currentWorldHeight > desiredHeight * 3.0f))
+            {
+                float neededScale = desiredHeight / rawTallAxis;
+                meshTf.localScale = Vector3.one * neededScale;
+            }
+
+            model.localPosition = Vector3.zero;
+#if UNITY_EDITOR
+            if (!Application.isPlaying)
+            {
+                EditorUtility.SetDirty(meshTf);
+                if (PrefabUtility.IsPartOfPrefabInstance(meshTf))
+                {
+                    PrefabUtility.RecordPrefabInstancePropertyModifications(meshTf);
+                }
+            }
+#endif
+        }
+
+        // Guarantee all character renderers are enabled
+        Renderer[] rends = model.GetComponentsInChildren<Renderer>(true);
+        for (int i = 0; i < rends.Length; i++)
+        {
+            if (rends[i] == null) continue;
+            if (!(rends[i] is MeshRenderer) && !(rends[i] is SkinnedMeshRenderer)) continue;
+            if (!rends[i].gameObject.activeSelf) rends[i].gameObject.SetActive(true);
+            if (!rends[i].enabled) rends[i].enabled = true;
+        }
     }
 
     public static void EnsureSolidBodyColliderOnNpc(Transform npcRoot, HarborNPC.NPCRole role)

@@ -44,7 +44,7 @@ public class BasementDoor : MonoBehaviour
     [Header("Ending Settings")]
     public string endingTitle = "AT PEACE — FLOWERS AT THEIR GRAVE";
     [TextArea(3, 6)]
-    public string endingSummary = "Inside the basement were never bodies—only your wife's coat, your children's toys, and framed memories you couldn't bear to lose.\n\nStanding at their grave with fresh flowers in hand, you finally forgive yourself and smile at them.";
+    public string endingSummary = "Inside the basement were never bodies—only your wife's coat, your child's toys, and framed memories you couldn't bear to lose.\n\nStanding at their grave with fresh flowers in hand, you finally forgive yourself and smile at them.";
 
     private readonly List<Collider> leafColliders = new List<Collider>();
     private BoxCollider closedSealCollider;
@@ -175,6 +175,10 @@ public class BasementDoor : MonoBehaviour
                 if (audioSource != null && lockedRattleClip != null)
                 {
                     audioSource.PlayOneShot(lockedRattleClip);
+                }
+                else
+                {
+                    DeadweightAudioManager.Instance?.PlaySfx3D(DeadweightAudioManager.SfxId.PadlockClank, transform.position, 0.85f);
                 }
                 DeadweightHUD.Instance?.ShowNotification(
                     bossReadyOrActive ? "Go to the dock and face the water." : "Padlocked shut. Keep fishing... you have to remember.",
@@ -451,6 +455,11 @@ public class BasementDoor : MonoBehaviour
         {
             audioSource.PlayOneShot(unlockCreakClip);
         }
+        else
+        {
+            DeadweightAudioManager.Instance?.PlaySfx3D(DeadweightAudioManager.SfxId.PadlockUnlock, transform.position, 0.90f);
+            DeadweightAudioManager.Instance?.PlaySfx3D(DeadweightAudioManager.SfxId.CabinDoorCreak, transform.position, 0.78f);
+        }
     }
 
     private IEnumerator OpenBasementCutsceneRoutine()
@@ -483,6 +492,11 @@ public class BasementDoor : MonoBehaviour
         if (audioSource != null && unlockCreakClip != null)
         {
             audioSource.PlayOneShot(unlockCreakClip);
+        }
+        else
+        {
+            DeadweightAudioManager.Instance?.PlaySfx3D(DeadweightAudioManager.SfxId.PadlockUnlock, transform.position, 0.90f);
+            DeadweightAudioManager.Instance?.PlaySfx3D(DeadweightAudioManager.SfxId.CabinDoorCreak, transform.position, 0.78f);
         }
 
         // Re-sync cutscene waypoints & keepsakes to the live house/basement transform before moving the camera
@@ -658,8 +672,8 @@ public class BasementDoor : MonoBehaviour
             // ── Phase 3: Emotional camera pan across the late wife & children's belongings ──
             string[] revealLines =
             {
-                "Her coat, still hanging where she left it... the framed photos you couldn't bear to look at...",
-                "Your children's painted wooden boat, their blocks, their drawings—kept safe down here in the dark...",
+                "Her coat and scarf, still hanging where she left them... the framed photos you couldn't bear to look at...",
+                "Your child's painted wooden boat, their blocks, their teddy bear—kept safe down here in the dark...",
                 "You locked the door because remembering hurt too much. Now you finally remember them with love."
             };
 
@@ -1342,12 +1356,11 @@ public class BasementDoor : MonoBehaviour
                     if (Vector2.Distance(new Vector2(nx, ny), new Vector2(0.72f, 0.72f)) < 0.08f) c = new Color(0.96f, 0.88f, 0.70f, 1f);
                 }
 
-                // Warm family silhouettes (Father, Mother, & Two Children standing side by side)
+                // Warm family silhouettes (Father, Mother, & One Child standing side by side)
                 bool inFigure =
-                    InPersonSilhouette(nx, ny, 0.32f, 0.18f, 0.11f, 0.50f) ||
-                    InPersonSilhouette(nx, ny, 0.50f, 0.18f, 0.10f, 0.46f) ||
-                    InPersonSilhouette(nx, ny, 0.65f, 0.18f, 0.08f, 0.32f) ||
-                    InPersonSilhouette(nx, ny, 0.76f, 0.18f, 0.07f, 0.26f);
+                    InPersonSilhouette(nx, ny, 0.34f, 0.18f, 0.11f, 0.50f) ||
+                    InPersonSilhouette(nx, ny, 0.54f, 0.18f, 0.10f, 0.46f) ||
+                    InPersonSilhouette(nx, ny, 0.70f, 0.18f, 0.08f, 0.31f);
 
                 if (inFigure) c = Color.Lerp(darkInk, c, 0.18f);
                 tex.SetPixel(x, y, c);

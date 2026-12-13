@@ -535,6 +535,8 @@ public class FishingController : MonoBehaviour
                 nibblesRemaining--;
                 nibbleVisualTimer = 0.65f;
                 activeBobber.TriggerNibble();
+                DeadweightAudioManager.Instance?.PlaySfx3D(DeadweightAudioManager.SfxId.BobberNibble, activeBobber.Position, 0.72f);
+                DeadweightVfxManager.Instance?.SpawnBobberNibbleRing(activeBobber.Position);
                 nextNibbleAtRemaining = biteTimer * 0.45f;
             }
 
@@ -550,6 +552,8 @@ public class FishingController : MonoBehaviour
                     FindAnyObjectByType<EnemySpawner>()?.ClearAllEnemies();
                     activeBobber.SetBossStruggleMode(true);
                     activeBobber.SetBiting(true);
+                    DeadweightAudioManager.Instance?.PlaySfx3D(DeadweightAudioManager.SfxId.BobberNibble, activeBobber.Position, 0.95f);
+                    DeadweightVfxManager.Instance?.SpawnBloodInkWaterSwirl(activeBobber.Position);
                     biteWindowTimer = biteWindowDuration + 1.25f;
                     currentState = FishingState.Hooked;
                     DeadweightHUD.Instance?.HidePrompt();
@@ -562,6 +566,15 @@ public class FishingController : MonoBehaviour
                     // Never spoil fish rarity on the bobber or HUD before the fish is actually landed
                     activeBobber.SetBossStruggleMode(false);
                     activeBobber.SetBiting(true, FishRarity.Common);
+                    DeadweightAudioManager.Instance?.PlaySfx3D(DeadweightAudioManager.SfxId.BobberNibble, activeBobber.Position, 0.85f);
+                    if (hookedIsHallucination)
+                    {
+                        DeadweightVfxManager.Instance?.SpawnBloodInkWaterSwirl(activeBobber.Position);
+                    }
+                    else
+                    {
+                        DeadweightVfxManager.Instance?.SpawnBobberNibbleRing(activeBobber.Position);
+                    }
                     biteWindowTimer = hookedRarity == FishRarity.Mythic
                         ? Mathf.Max(2.2f, biteWindowDuration - 0.55f)
                         : biteWindowDuration;
@@ -712,6 +725,7 @@ public class FishingController : MonoBehaviour
 
             float weightDrag = isRare ? Mathf.Lerp(0.76f, 0.56f, (diff - 1.4f) / 0.6f) : Mathf.Lerp(1.08f, 0.85f, (diff - 0.85f) / 0.45f);
             float activeSpeed = (isFishThrashing ? thrashReelSpeed : calmReelSpeed) * weightDrag * gearReelMult;
+            DeadweightAudioManager.Instance?.PlayReelRatchetTick(tip.position, Mathf.Clamp01(activeSpeed / 8.5f));
             bool reachedBoat = activeBobber.ReelToward(
                 tip.position,
                 transform.position,
@@ -847,6 +861,7 @@ public class FishingController : MonoBehaviour
 
             float stopDist = isLev ? Mathf.Max(5.2f, catchDistance + 3.2f) : Mathf.Max(2.6f, catchDistance + 0.8f);
             float moveSpeed = (isFishThrashing ? thrashReelSpeed * 0.36f : calmReelSpeed * 0.34f) * gearReelMult;
+            DeadweightAudioManager.Instance?.PlayReelRatchetTick(tip.position, isFishThrashing ? 0.35f : 0.85f);
             activeBobber.ReelToward(tip.position, transform.position, moveSpeed, stopDist, lateralPull, isFishThrashing);
         }
         else
@@ -1015,6 +1030,7 @@ public class FishingController : MonoBehaviour
             // Keep bobber churning out in open water (stops ~5.8m away so the Boss breaches dramatically in front of you!)
             float bossPullStopDist = Mathf.Max(5.8f, catchDistance + 3.8f);
             float activeSpeed = isFishThrashing ? (thrashReelSpeed * 0.45f) : (calmReelSpeed * 0.38f);
+            DeadweightAudioManager.Instance?.PlayReelRatchetTick(tip.position, isFishThrashing ? 0.45f : 0.95f);
             activeBobber.ReelToward(
                 tip.position,
                 transform.position,
@@ -1448,6 +1464,7 @@ public class FishingController : MonoBehaviour
         castFlightTimer = 0f;
 
         if (castCoroutine != null) StopCoroutine(castCoroutine);
+        DeadweightAudioManager.Instance?.PlaySfx3D(DeadweightAudioManager.SfxId.CastWhoosh, transform.position + Vector3.up * 1.4f, 0.78f);
         castCoroutine = StartCoroutine(CastSequence());
     }
 
@@ -1502,6 +1519,8 @@ public class FishingController : MonoBehaviour
         if (currentState != FishingState.Casting) return;
 
         currentState = FishingState.Waiting;
+        DeadweightAudioManager.Instance?.PlaySfx3D(DeadweightAudioManager.SfxId.BobberPlop, hitPosition, 0.78f);
+        DeadweightVfxManager.Instance?.SpawnBobberSplash(hitPosition, heavy: false);
 
         // Respect FishingZone.maxBiteDelay (so Lobby perks & rod upgrades speed up bites)
         float maxDelay = activeZone != null && activeZone.maxBiteDelay > 0.5f
@@ -1560,6 +1579,20 @@ public class FishingController : MonoBehaviour
         float weight = hookedWeightKg;
         bool isHighInsanity = hookedIsHallucination;
         FishRarity rarity = hookedRarity;
+
+        if (isHighInsanity)
+        {
+            // Human body part catch: sickening wet squelch + horror stinger + blood-ink water swirl + psychological screen pulse!
+            DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.BodyPartCatchStinger, 0.95f, 0.03f, 0.04f);
+            DeadweightAudioManager.Instance?.TriggerBodyPartDread(26f);
+            DeadweightVfxManager.Instance?.SpawnBloodInkWaterSwirl(catchPosition);
+            DeadweightVfxManager.Instance?.TriggerPsychologicalPulse(1.30f);
+        }
+        else
+        {
+            DeadweightAudioManager.Instance?.PlaySfx3D(DeadweightAudioManager.SfxId.FishSplashCatch, catchPosition, 0.85f);
+            DeadweightVfxManager.Instance?.SpawnBobberSplash(catchPosition, heavy: true);
+        }
 
         // ── ALL 4 MYTHIC FISH PLAY THE CINEMATIC CAMERA CUTSCENE! ──
         // Because Glowfin, Crystal Carp, Mistcat, and normal Leviathan catches all open with

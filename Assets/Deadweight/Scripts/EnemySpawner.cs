@@ -522,6 +522,7 @@ public class EnemySpawner : MonoBehaviour
             if (boss != null) Destroy(boss.gameObject);
         }
         BossEnemy.ActiveBosses.Clear();
+        EnemyHorrorMotionOverlay.ClearAllActiveBursts();
         DeadweightHUD.Instance?.HideBossBar();
     }
 

@@ -470,7 +470,7 @@ public static class DeadweightUIBuilder
         ammoIconImg.raycastTarget = false;
         ammoIconImg.enabled = ammoIconImg.sprite != null;
         hud.ammoPanelRoot = ammoPanel;
-        hud.ammoText = CreateLabel(ammoPanel.transform, "AmmoText", "AMMO: 12 / 12", new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(-104f, 0f), 18, TextAlignmentOptions.Right, 184f, new Color(0.98f, 0.92f, 0.78f), 36f);
+        hud.ammoText = CreateLabel(ammoPanel.transform, "AmmoText", "AMMO: 10 / 10", new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(-104f, 0f), 18, TextAlignmentOptions.Right, 184f, new Color(0.98f, 0.92f, 0.78f), 36f);
         hud.ammoText.fontStyle = FontStyles.Bold;
         ammoPanel.SetActive(false);
 
@@ -1291,6 +1291,7 @@ public static class DeadweightUIBuilder
                     }
                     hasMara = true;
                     npc.transform.SetPositionAndRotation(liveMaraPos, liveMaraRot);
+                    BlackwaterNpcFactory.EnsureNpcModelScaleAndOrientation(npc.transform, npc.role);
                     MarkNpcTransformDirty(npc.transform);
                     break;
                 case HarborNPC.NPCRole.BoyOnPier:
@@ -1468,7 +1469,7 @@ public static class DeadweightUIBuilder
         menuMgr.lobbyPanel = lobbyPanel;
 
         CreateLabel(lobbyPanel.transform, "LobbyHeader", "CABIN PREP LOBBY", new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -48f), 38, TextAlignmentOptions.Center, 880f, new Color(0.95f, 0.93f, 0.89f));
-        CreateLabel(lobbyPanel.transform, "LobbyBrief", "Choose your difficulty before heading out to Blackwater Harbor.\nBuy perks, pills, and gear from Barnaby in-game.", new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -106f), 19, TextAlignmentOptions.Center, 860f, new Color(0.76f, 0.80f, 0.84f), 64f);
+        CreateLabel(lobbyPanel.transform, "LobbyBrief", "Choose your difficulty before heading out to Blackwater Harbor.\nEarn cash to buy gear, pills, perks, and upgrades from Barnaby, Rusty Pete, and Sister Mara.", new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -106f), 19, TextAlignmentOptions.Center, 860f, new Color(0.76f, 0.80f, 0.84f), 64f);
 
         menuMgr.previewRodButton = null;
         menuMgr.previewRifleButton = null;
@@ -1512,27 +1513,39 @@ public static class DeadweightUIBuilder
 
         CreateLabel(settingsPanel.transform, "SettingsHeader", "SETTINGS & CONTROLS", new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -50f), 36, TextAlignmentOptions.Center, 800f, Color.white);
 
-        CreateLabel(settingsPanel.transform, "VolLabel", "MASTER VOLUME", new Vector2(0.22f, 0.77f), new Vector2(0.22f, 0.77f), Vector2.zero, 21, TextAlignmentOptions.Left, 300f, Color.white);
-        menuMgr.volumeSlider = CreateSlider(settingsPanel.transform, "VolumeSlider", new Vector2(0.58f, 0.77f), new Vector2(430f, 26f), 0f, 1f, 1f);
-        menuMgr.volumeValueText = CreateLabel(settingsPanel.transform, "VolumeValue", "100%", new Vector2(0.89f, 0.77f), new Vector2(0.89f, 0.77f), Vector2.zero, 21, TextAlignmentOptions.Right, 110f, Color.white);
+        CreateLabel(settingsPanel.transform, "VolLabel", "MASTER VOLUME", new Vector2(0.22f, 0.82f), new Vector2(0.22f, 0.82f), Vector2.zero, 19, TextAlignmentOptions.Left, 300f, Color.white);
+        menuMgr.volumeSlider = CreateSlider(settingsPanel.transform, "VolumeSlider", new Vector2(0.58f, 0.82f), new Vector2(420f, 22f), 0f, 1f, 0.85f);
+        menuMgr.volumeValueText = CreateLabel(settingsPanel.transform, "VolumeValue", "85%", new Vector2(0.89f, 0.82f), new Vector2(0.89f, 0.82f), Vector2.zero, 19, TextAlignmentOptions.Right, 110f, Color.white);
 
-        CreateLabel(settingsPanel.transform, "SensLabel", "CAMERA SENSITIVITY", new Vector2(0.22f, 0.65f), new Vector2(0.22f, 0.65f), Vector2.zero, 21, TextAlignmentOptions.Left, 300f, Color.white);
-        menuMgr.sensitivitySlider = CreateSlider(settingsPanel.transform, "SensitivitySlider", new Vector2(0.58f, 0.65f), new Vector2(430f, 26f), 1f, 15f, 6f);
-        menuMgr.sensitivityValueText = CreateLabel(settingsPanel.transform, "SensValue", "6.0", new Vector2(0.89f, 0.65f), new Vector2(0.89f, 0.65f), Vector2.zero, 21, TextAlignmentOptions.Right, 110f, Color.white);
+        CreateLabel(settingsPanel.transform, "MusicVolLabel", "MUSIC VOLUME", new Vector2(0.22f, 0.75f), new Vector2(0.22f, 0.75f), Vector2.zero, 19, TextAlignmentOptions.Left, 300f, Color.white);
+        menuMgr.musicVolumeSlider = CreateSlider(settingsPanel.transform, "MusicVolumeSlider", new Vector2(0.58f, 0.75f), new Vector2(420f, 22f), 0f, 1f, 0.65f);
+        menuMgr.musicVolumeValueText = CreateLabel(settingsPanel.transform, "MusicVolumeValue", "65%", new Vector2(0.89f, 0.75f), new Vector2(0.89f, 0.75f), Vector2.zero, 19, TextAlignmentOptions.Right, 110f, Color.white);
 
-        menuMgr.fullscreenToggleButton = CreateButton(settingsPanel.transform, "FullscreenBtn", "FULLSCREEN: ON", new Vector2(0.5f, 0.52f), new Vector2(430f, 52f), new Color(0.18f, 0.25f, 0.34f, 1f), 20);
+        CreateLabel(settingsPanel.transform, "SfxVolLabel", "SFX VOLUME", new Vector2(0.22f, 0.68f), new Vector2(0.22f, 0.68f), Vector2.zero, 19, TextAlignmentOptions.Left, 300f, Color.white);
+        menuMgr.sfxVolumeSlider = CreateSlider(settingsPanel.transform, "SfxVolumeSlider", new Vector2(0.58f, 0.68f), new Vector2(420f, 22f), 0f, 1f, 0.85f);
+        menuMgr.sfxVolumeValueText = CreateLabel(settingsPanel.transform, "SfxVolumeValue", "85%", new Vector2(0.89f, 0.68f), new Vector2(0.89f, 0.68f), Vector2.zero, 19, TextAlignmentOptions.Right, 110f, Color.white);
+
+        CreateLabel(settingsPanel.transform, "UiVolLabel", "UI VOLUME", new Vector2(0.22f, 0.61f), new Vector2(0.22f, 0.61f), Vector2.zero, 19, TextAlignmentOptions.Left, 300f, Color.white);
+        menuMgr.uiVolumeSlider = CreateSlider(settingsPanel.transform, "UiVolumeSlider", new Vector2(0.58f, 0.61f), new Vector2(420f, 22f), 0f, 1f, 0.78f);
+        menuMgr.uiVolumeValueText = CreateLabel(settingsPanel.transform, "UiVolumeValue", "78%", new Vector2(0.89f, 0.61f), new Vector2(0.89f, 0.61f), Vector2.zero, 19, TextAlignmentOptions.Right, 110f, Color.white);
+
+        CreateLabel(settingsPanel.transform, "SensLabel", "CAMERA SENSITIVITY", new Vector2(0.22f, 0.54f), new Vector2(0.22f, 0.54f), Vector2.zero, 19, TextAlignmentOptions.Left, 300f, Color.white);
+        menuMgr.sensitivitySlider = CreateSlider(settingsPanel.transform, "SensitivitySlider", new Vector2(0.58f, 0.54f), new Vector2(420f, 22f), 1f, 15f, 6f);
+        menuMgr.sensitivityValueText = CreateLabel(settingsPanel.transform, "SensValue", "6.0", new Vector2(0.89f, 0.54f), new Vector2(0.89f, 0.54f), Vector2.zero, 19, TextAlignmentOptions.Right, 110f, Color.white);
+
+        menuMgr.fullscreenToggleButton = CreateButton(settingsPanel.transform, "FullscreenBtn", "FULLSCREEN: ON", new Vector2(0.5f, 0.45f), new Vector2(420f, 44f), new Color(0.18f, 0.25f, 0.34f, 1f), 19);
         menuMgr.fullscreenValueText = menuMgr.fullscreenToggleButton.GetComponentInChildren<TextMeshProUGUI>();
 
         string controlsRef =
             "<b>CONTROLS REFERENCE</b>\n" +
             "Move / Steer Boat: [W A S D]   |   Sprint (Stamina): [Left Shift]   |   Jump: [Space]\n" +
-            "Interact (Vance / Barnaby / Fish Cooler / Boat / Bed): [E]   |   Pick Up: [F]   |   Boat Deck Walk: [C]   |   Blessing: [B]\n" +
+            "Interact (NPCs / Doors / Fish Cooler / Boat / Bed): [E]   |   Pick Up: [F]   |   Boat Deck Walk: [C]   |   Blessing: [B]\n" +
             "Hotbar: [1-4] or Scroll   |   Drop: [G]   |   Fish Cooler Bag: [I / Tab]   |   Sanity Pill: [H]   |   HP Pill: [J]\n" +
             "Fishing: Hold [LMB] Cast & Reel   [RMB] Cancel   |   Rifle: [RMB] Aim   [LMB] Fire   [R] Reload\n" +
             "Return to Harbor: [V]   |   Achievements: [K]   |   Pause: [Esc / P]";
-        CreateLabel(settingsPanel.transform, "ControlsReference", controlsRef, new Vector2(0.5f, 0.30f), new Vector2(0.5f, 0.30f), Vector2.zero, 17, TextAlignmentOptions.Center, 960f, new Color(0.84f, 0.88f, 0.92f), 160f);
+        CreateLabel(settingsPanel.transform, "ControlsReference", controlsRef, new Vector2(0.5f, 0.26f), new Vector2(0.5f, 0.26f), Vector2.zero, 16, TextAlignmentOptions.Center, 960f, new Color(0.84f, 0.88f, 0.92f), 150f);
 
-        menuMgr.closeSettingsButton = CreateButton(settingsPanel.transform, "CloseSettingsBtn", "DONE / BACK", new Vector2(0.5f, 0.10f), new Vector2(280f, 56f), new Color(0.55f, 0.15f, 0.18f, 1f), 22);
+        menuMgr.closeSettingsButton = CreateButton(settingsPanel.transform, "CloseSettingsBtn", "DONE / BACK", new Vector2(0.5f, 0.09f), new Vector2(280f, 52f), new Color(0.55f, 0.15f, 0.18f, 1f), 21);
 
         lobbyPanel.SetActive(false);
         settingsPanel.SetActive(false);

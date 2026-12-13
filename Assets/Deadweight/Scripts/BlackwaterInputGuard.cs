@@ -23,6 +23,9 @@ public static class BlackwaterInputGuard
     /// <summary>True during the Genshin-style Morning-to-Sunset sky pan or other scripted camera transitions.</summary>
     public static bool IsCameraTransitionActive { get; set; }
 
+    /// <summary>When true, DeadweightHUD keeps the Boss Health Bar visible even while camera transitions/letterbox are active.</summary>
+    public static bool KeepBossBarVisibleDuringTransition { get; set; }
+
     /// <summary>True whenever ANY cinematic cutscene, flashback, camera transition, or bed sequence is playing.</summary>
     public static bool IsCutsceneActive
     {

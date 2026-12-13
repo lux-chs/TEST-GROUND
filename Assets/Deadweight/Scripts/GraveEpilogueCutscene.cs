@@ -56,14 +56,52 @@ public class GraveEpilogueCutscene : MonoBehaviour
     private Transform boyWaveArmPivot;
     private Quaternion boyWaveArmBaseRot;
     private Transform boyWaveActorRoot;
+    private Transform boyWaveHead;
+    private Transform boyWaveNeck;
+    private Transform boyWaveLeftUpperArm;
+    private Transform boyWaveLeftLowerArm;
+    private Transform boyWaveLeftHand;
     private Transform boyWaveRightUpperArm;
     private Transform boyWaveRightLowerArm;
     private Transform boyWaveRightHand;
     private float boyWaveStartTime;
+    private bool boyWaveActive;
+
+    // Ending 2 procedural Fisherman pose controller (tense walk, pocket-to-mouth pill swallow, exhale, helm grip)
+    private enum FishermanEnding2PoseMode
+    {
+        None,
+        TenseWalk,
+        TakePill,
+        ExhaleStraighten,
+        HoldHelm
+    }
+    private FishermanEnding2PoseMode fishermanPoseMode = FishermanEnding2PoseMode.None;
+    private float fishermanPoseProgress;
+    private Transform fishermanSpine;
+    private Transform fishermanChest;
+    private Transform fishermanNeck;
+    private Transform fishermanHead;
+    private Transform fishermanLeftUpperArm;
+    private Transform fishermanLeftLowerArm;
+    private Transform fishermanLeftHand;
+    private Transform fishermanRightUpperArm;
+    private Transform fishermanRightLowerArm;
+    private Transform fishermanRightHand;
+
+    // Runtime synthesized audio for Ending 2 (heartbeat thud, boat engine hum) & Ending 3 (pier bump)
+    private AudioSource cutsceneSfxSource;
+    private AudioSource boatEngineLoopSource;
+    private readonly List<LineRenderer> dawnRippleLines = new List<LineRenderer>();
+    private Vector3 dawnRippleOrigin;
+
     private BoatController activeDriftingBoat;
     private Vector3 boatDriftBasePos;
     private float boatDriftBaseYaw;
     private bool boatGentleBobActive;
+    private bool playerStandingOnEnding2Boat;
+    private Vector3 playerEnding2BoatLocalPos;
+    private Quaternion playerEnding2BoatLocalRot = Quaternion.identity;
 
     // Saved state so Dev Preview can cleanly cancel & restore normal gameplay
     private bool hasSavedState;
@@ -112,6 +150,7 @@ public class GraveEpilogueCutscene : MonoBehaviour
     private Quaternion savedBoyRot;
     private Vector3 savedBoyScale = Vector3.one;
     private readonly List<GameObject> hiddenEnding2Npcs = new List<GameObject>();
+    private readonly List<GameObject> hiddenEndingCoolers = new List<GameObject>();
     private FurnishedCabinDoor toggledCabinDoor;
     private bool savedCabinDoorWasOpen;
     private bool savedInsanityControlsLighting;
@@ -193,14 +232,40 @@ public class GraveEpilogueCutscene : MonoBehaviour
             boyWaveArmPivot.localRotation = boyWaveArmBaseRot * Quaternion.Euler(0f, 0f, waveAngle);
         }
 
-        // Gentle lifeless bob for empty boat during Ending 3
+        // Gentle lifeless bob for empty boat during Ending 3 (or humming boat in Ending 2)
         if (boatGentleBobActive && activeDriftingBoat != null)
         {
-            float bobY = Mathf.Sin(time * 1.15f) * 0.055f;
-            float roll = Mathf.Sin(time * 0.9f) * 2.2f;
-            float yawSway = Mathf.Sin(time * 0.35f) * 2.5f;
+            float bobY = Mathf.Sin(time * 1.15f) * 0.045f;
+            float roll = Mathf.Sin(time * 0.9f) * 1.8f;
+            float yawSway = Mathf.Sin(time * 0.35f) * 1.6f;
             activeDriftingBoat.TeleportBoat(boatDriftBasePos + Vector3.up * bobY, boatDriftBaseYaw + yawSway);
             activeDriftingBoat.transform.rotation *= Quaternion.Euler(0f, 0f, roll);
+
+            if (playerStandingOnEnding2Boat && cachedPlayerTf != null)
+            {
+                Vector3 wPos = activeDriftingBoat.transform.TransformPoint(playerEnding2BoatLocalPos);
+                Quaternion wRot = activeDriftingBoat.transform.rotation * playerEnding2BoatLocalRot;
+                cachedPlayerTf.SetPositionAndRotation(wPos, wRot);
+            }
+        }
+
+        // Expanding thin golden-dawn water ripple rings on the black water beside the pier in Ending 3
+        for (int i = 0; i < dawnRippleLines.Count; i++)
+        {
+            LineRenderer lr = dawnRippleLines[i];
+            if (lr == null) continue;
+            float phase = Mathf.Repeat(time * 0.28f + i * (1f / Mathf.Max(1, dawnRippleLines.Count)), 1f);
+            float radius = Mathf.Lerp(0.32f, 2.15f, phase);
+            float alpha = Mathf.Sin(phase * Mathf.PI) * 0.42f;
+            int segs = lr.positionCount;
+            for (int k = 0; k < segs; k++)
+            {
+                float ang = (k / (float)segs) * Mathf.PI * 2f;
+                lr.SetPosition(k, dawnRippleOrigin + new Vector3(Mathf.Cos(ang) * radius, 0f, Mathf.Sin(ang) * radius));
+            }
+            Color c = new Color(0.92f, 0.80f, 0.56f, alpha);
+            lr.startColor = c;
+            lr.endColor = c;
         }
 
         // Smooth typewriter reveal on active epilogue captions so ending pacing feels calm and readable
@@ -237,37 +302,244 @@ public class GraveEpilogueCutscene : MonoBehaviour
     {
         if (!IsPlaying) return;
         ApplyRealBoyArmWave();
+        ApplyFishermanEnding2Pose();
     }
 
     private void ApplyRealBoyArmWave()
     {
-        if (boyWaveActorRoot == null || boyWaveRightUpperArm == null || boyWaveRightLowerArm == null || boyWaveRightHand == null)
-            return;
+        if (boyWaveActorRoot == null) return;
 
         float elapsed = Mathf.Max(0f, Time.unscaledTime - boyWaveStartTime);
-        float blend = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(elapsed / 0.55f));
-
         Vector3 right = boyWaveActorRoot.right;
         Vector3 up = boyWaveActorRoot.up;
         Vector3 fwd = boyWaveActorRoot.forward;
 
-        // 1. Gently raise the Boy's real 3D right upper arm toward shoulder/wave height
-        Vector3 curUpper = boyWaveRightLowerArm.position - boyWaveRightUpperArm.position;
-        if (curUpper.sqrMagnitude > 0.0001f)
+        // 1. Always tilt the Child's head gently downward to look into the dark rippling water beside the pier
+        if (boyWaveNeck != null)
         {
-            Vector3 desiredUpper = (right * 0.62f + up * 0.68f + fwd * 0.38f).normalized;
-            Quaternion upperDelta = Quaternion.FromToRotation(curUpper.normalized, desiredUpper);
-            boyWaveRightUpperArm.rotation = Quaternion.Slerp(Quaternion.identity, upperDelta, blend) * boyWaveRightUpperArm.rotation;
+            float gentleLook = Mathf.Sin(elapsed * 0.75f) * 2.5f;
+            boyWaveNeck.rotation = Quaternion.AngleAxis(9f, right) * Quaternion.AngleAxis(gentleLook, up) * boyWaveNeck.rotation;
+        }
+        if (boyWaveHead != null)
+        {
+            float headTilt = 14f + Mathf.Sin(elapsed * 0.95f) * 2.0f;
+            boyWaveHead.rotation = Quaternion.AngleAxis(headTilt, right) * boyWaveHead.rotation;
         }
 
-        // 2. Bend the real 3D forearm upward and wave smoothly side-to-side toward the dark water
-        Vector3 curForearm = boyWaveRightHand.position - boyWaveRightLowerArm.position;
-        if (curForearm.sqrMagnitude > 0.0001f)
+        // 2. Keep left arm naturally relaxed at his side (never stiff or T-posed)
+        if (boyWaveLeftUpperArm != null && boyWaveLeftLowerArm != null)
         {
-            float wave = Mathf.Sin(elapsed * 3.2f) * 0.32f;
-            Vector3 desiredForearm = (up * 0.88f + right * (0.24f + wave) + fwd * 0.34f).normalized;
-            Quaternion lowerDelta = Quaternion.FromToRotation(curForearm.normalized, desiredForearm);
-            boyWaveRightLowerArm.rotation = Quaternion.Slerp(Quaternion.identity, lowerDelta, blend) * boyWaveRightLowerArm.rotation;
+            Vector3 curLeftUpper = boyWaveLeftLowerArm.position - boyWaveLeftUpperArm.position;
+            if (curLeftUpper.sqrMagnitude > 0.0001f)
+            {
+                Vector3 desiredLeftUpper = (-up * 0.93f - right * 0.22f + fwd * 0.08f).normalized;
+                Quaternion delta = Quaternion.FromToRotation(curLeftUpper.normalized, desiredLeftUpper);
+                boyWaveLeftUpperArm.rotation = Quaternion.Slerp(Quaternion.identity, delta, 0.85f) * boyWaveLeftUpperArm.rotation;
+            }
+            if (boyWaveLeftHand != null)
+            {
+                Vector3 curLeftLower = boyWaveLeftHand.position - boyWaveLeftLowerArm.position;
+                if (curLeftLower.sqrMagnitude > 0.0001f)
+                {
+                    Vector3 desiredLeftLower = (-up * 0.88f - right * 0.14f + fwd * 0.28f).normalized;
+                    Quaternion delta = Quaternion.FromToRotation(curLeftLower.normalized, desiredLeftLower);
+                    boyWaveLeftLowerArm.rotation = Quaternion.Slerp(Quaternion.identity, delta, 0.85f) * boyWaveLeftLowerArm.rotation;
+                }
+            }
+        }
+
+        // 3. Natural, gentle child's wave with bent elbow at chest/shoulder height (NEVER locked straight up!)
+        if (boyWaveRightUpperArm != null && boyWaveRightLowerArm != null && boyWaveRightHand != null)
+        {
+            float waveBlend = boyWaveActive ? Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(elapsed / 0.85f)) : 0f;
+
+            Vector3 curUpper = boyWaveRightLowerArm.position - boyWaveRightUpperArm.position;
+            if (curUpper.sqrMagnitude > 0.0001f)
+            {
+                Vector3 relaxedUpper = (-up * 0.93f + right * 0.22f + fwd * 0.08f).normalized;
+                // Comfortable low-shoulder wave angle: slightly out and forward, elbows bent naturally
+                Vector3 waveUpper = (right * 0.56f + fwd * 0.44f - up * 0.36f).normalized;
+                Vector3 desiredUpper = Vector3.Slerp(relaxedUpper, waveUpper, waveBlend).normalized;
+                Quaternion upperDelta = Quaternion.FromToRotation(curUpper.normalized, desiredUpper);
+                boyWaveRightUpperArm.rotation = Quaternion.Slerp(Quaternion.identity, upperDelta, 0.90f) * boyWaveRightUpperArm.rotation;
+            }
+
+            Vector3 curForearm = boyWaveRightHand.position - boyWaveRightLowerArm.position;
+            if (curForearm.sqrMagnitude > 0.0001f)
+            {
+                Vector3 relaxedForearm = (-up * 0.88f + right * 0.14f + fwd * 0.28f).normalized;
+                // Slow, natural child's hand wave swaying gently side-to-side toward the ripples
+                float wave = Mathf.Sin(elapsed * 2.25f) * 0.22f;
+                Vector3 waveForearm = (up * 0.64f + fwd * 0.52f + right * (0.20f + wave)).normalized;
+                Vector3 desiredForearm = Vector3.Slerp(relaxedForearm, waveForearm, waveBlend).normalized;
+                Quaternion lowerDelta = Quaternion.FromToRotation(curForearm.normalized, desiredForearm);
+                boyWaveRightLowerArm.rotation = Quaternion.Slerp(Quaternion.identity, lowerDelta, 0.90f) * boyWaveRightLowerArm.rotation;
+            }
+        }
+    }
+
+    private void CacheFishermanEnding2Bones(Animator anim)
+    {
+        fishermanSpine = null;
+        fishermanChest = null;
+        fishermanNeck = null;
+        fishermanHead = null;
+        fishermanLeftUpperArm = null;
+        fishermanLeftLowerArm = null;
+        fishermanLeftHand = null;
+        fishermanRightUpperArm = null;
+        fishermanRightLowerArm = null;
+        fishermanRightHand = null;
+
+        if (anim == null || !anim.isHuman) return;
+        fishermanSpine = anim.GetBoneTransform(HumanBodyBones.Spine);
+        fishermanChest = anim.GetBoneTransform(HumanBodyBones.Chest);
+        fishermanNeck = anim.GetBoneTransform(HumanBodyBones.Neck);
+        fishermanHead = anim.GetBoneTransform(HumanBodyBones.Head);
+        fishermanLeftUpperArm = anim.GetBoneTransform(HumanBodyBones.LeftUpperArm);
+        fishermanLeftLowerArm = anim.GetBoneTransform(HumanBodyBones.LeftLowerArm);
+        fishermanLeftHand = anim.GetBoneTransform(HumanBodyBones.LeftHand);
+        fishermanRightUpperArm = anim.GetBoneTransform(HumanBodyBones.RightUpperArm);
+        fishermanRightLowerArm = anim.GetBoneTransform(HumanBodyBones.RightLowerArm);
+        fishermanRightHand = anim.GetBoneTransform(HumanBodyBones.RightHand);
+    }
+
+    private static void AimLimbSegment(Transform upper, Transform child, Vector3 desiredWorldDir, float weight)
+    {
+        if (upper == null || child == null || weight <= 0.001f) return;
+        Vector3 cur = child.position - upper.position;
+        if (cur.sqrMagnitude < 0.0001f || desiredWorldDir.sqrMagnitude < 0.0001f) return;
+        Quaternion delta = Quaternion.FromToRotation(cur.normalized, desiredWorldDir.normalized);
+        upper.rotation = Quaternion.Slerp(Quaternion.identity, delta, Mathf.Clamp01(weight)) * upper.rotation;
+    }
+
+    private void ApplyFishermanEnding2Pose()
+    {
+        if (fishermanPoseMode == FishermanEnding2PoseMode.None || cachedPlayerTf == null) return;
+
+        Vector3 right = cachedPlayerTf.right;
+        Vector3 up = cachedPlayerTf.up;
+        Vector3 fwd = cachedPlayerTf.forward;
+        float p = Mathf.Clamp01(fishermanPoseProgress);
+
+        switch (fishermanPoseMode)
+        {
+            case FishermanEnding2PoseMode.TenseWalk:
+            {
+                // Slightly tense forward shoulders while walking down the pier with empty hands
+                if (fishermanChest != null)
+                {
+                    fishermanChest.rotation = Quaternion.AngleAxis(5.5f, right) * fishermanChest.rotation;
+                }
+                if (fishermanHead != null)
+                {
+                    float scanYaw = Mathf.Sin(Time.unscaledTime * 0.85f) * 8f;
+                    fishermanHead.rotation = Quaternion.AngleAxis(scanYaw, up) * Quaternion.AngleAxis(-2f, right) * fishermanHead.rotation;
+                }
+                break;
+            }
+
+            case FishermanEnding2PoseMode.TakePill:
+            {
+                // 4-phase realistic pill-taking choreography:
+                // 0.00..0.28: Reach right hand smoothly down to coat pocket
+                // 0.28..0.58: Raise pill/bottle to mouth & tilt head slightly back to swallow
+                // 0.58..0.80: Lower hand cleanly back to side
+                // 0.80..1.00: Brief calm/eyes-closed slight head bow
+                Vector3 relaxedUpper = (-up * 0.94f + right * 0.16f + fwd * 0.08f).normalized;
+                Vector3 relaxedLower = (-up * 0.90f + right * 0.10f + fwd * 0.22f).normalized;
+
+                Vector3 pocketUpper = (-up * 0.82f + right * 0.24f - fwd * 0.08f).normalized;
+                Vector3 pocketLower = (-up * 0.72f - right * 0.24f + fwd * 0.36f).normalized;
+
+                Vector3 mouthUpper = (fwd * 0.54f - up * 0.22f + right * 0.24f).normalized;
+                Vector3 mouthLower = (up * 0.84f - right * 0.44f + fwd * 0.14f).normalized;
+
+                Vector3 targetUpper;
+                Vector3 targetLower;
+                float armWeight;
+                float headPitchDeg = 0f;
+
+                if (p < 0.28f)
+                {
+                    float u = Mathf.SmoothStep(0f, 1f, p / 0.28f);
+                    targetUpper = Vector3.Slerp(relaxedUpper, pocketUpper, u);
+                    targetLower = Vector3.Slerp(relaxedLower, pocketLower, u);
+                    armWeight = Mathf.Lerp(0.25f, 0.95f, u);
+                    headPitchDeg = Mathf.Lerp(0f, 6f, u);
+                }
+                else if (p < 0.58f)
+                {
+                    float u = Mathf.SmoothStep(0f, 1f, (p - 0.28f) / 0.30f);
+                    targetUpper = Vector3.Slerp(pocketUpper, mouthUpper, u);
+                    targetLower = Vector3.Slerp(pocketLower, mouthLower, u);
+                    armWeight = 0.95f;
+                    // Tilt head gently upward as he pops the pill & swallows
+                    float swallowTilt = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.45f, 1f, u));
+                    headPitchDeg = Mathf.Lerp(6f, -13f, swallowTilt);
+                }
+                else if (p < 0.80f)
+                {
+                    float u = Mathf.SmoothStep(0f, 1f, (p - 0.58f) / 0.22f);
+                    targetUpper = Vector3.Slerp(mouthUpper, relaxedUpper, u);
+                    targetLower = Vector3.Slerp(mouthLower, relaxedLower, u);
+                    armWeight = Mathf.Lerp(0.95f, 0.55f, u);
+                    headPitchDeg = Mathf.Lerp(-13f, 7f, u);
+                }
+                else
+                {
+                    float u = Mathf.SmoothStep(0f, 1f, (p - 0.80f) / 0.20f);
+                    targetUpper = relaxedUpper;
+                    targetLower = relaxedLower;
+                    armWeight = Mathf.Lerp(0.55f, 0.20f, u);
+                    // Brief eyes-closed / head-bowed swallow beat
+                    headPitchDeg = Mathf.Lerp(7f, 4f, u);
+                }
+
+                AimLimbSegment(fishermanRightUpperArm, fishermanRightLowerArm, targetUpper, armWeight);
+                AimLimbSegment(fishermanRightLowerArm, fishermanRightHand, targetLower, armWeight);
+                // Keep left arm calmly relaxed at his side
+                AimLimbSegment(fishermanLeftUpperArm, fishermanLeftLowerArm, (-up * 0.94f - right * 0.16f + fwd * 0.08f), 0.55f);
+                AimLimbSegment(fishermanLeftLowerArm, fishermanLeftHand, (-up * 0.90f - right * 0.10f + fwd * 0.20f), 0.55f);
+
+                if (fishermanHead != null)
+                {
+                    fishermanHead.rotation = Quaternion.AngleAxis(headPitchDeg, right) * fishermanHead.rotation;
+                }
+                break;
+            }
+
+            case FishermanEnding2PoseMode.ExhaleStraighten:
+            {
+                // Deep exhale -> shoulders relax & posture straightens -> bittersweet gaze over empty dock
+                float chestLift = Mathf.Lerp(5f, -3.5f, Mathf.SmoothStep(0f, 1f, p));
+                if (fishermanChest != null)
+                {
+                    fishermanChest.rotation = Quaternion.AngleAxis(chestLift, right) * fishermanChest.rotation;
+                }
+                if (fishermanHead != null)
+                {
+                    float lookYaw = Mathf.Sin(p * Mathf.PI) * 14f;
+                    fishermanHead.rotation = Quaternion.AngleAxis(lookYaw, up) * Quaternion.AngleAxis(Mathf.Lerp(4f, -2f, p), right) * fishermanHead.rotation;
+                }
+                break;
+            }
+
+            case FishermanEnding2PoseMode.HoldHelm:
+            {
+                // Both hands reaching forward naturally onto the boat steering wheel/helm
+                float w = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(p));
+                float steerMicro = Mathf.Sin(Time.unscaledTime * 1.15f) * 0.04f;
+                AimLimbSegment(fishermanLeftUpperArm, fishermanLeftLowerArm, (fwd * 0.72f - up * 0.55f - right * 0.18f), 0.88f * w);
+                AimLimbSegment(fishermanLeftLowerArm, fishermanLeftHand, (fwd * 0.86f + up * (0.14f + steerMicro) + right * 0.16f), 0.88f * w);
+                AimLimbSegment(fishermanRightUpperArm, fishermanRightLowerArm, (fwd * 0.72f - up * 0.55f + right * 0.18f), 0.88f * w);
+                AimLimbSegment(fishermanRightLowerArm, fishermanRightHand, (fwd * 0.86f + up * (0.14f - steerMicro) - right * 0.16f), 0.88f * w);
+                if (fishermanChest != null)
+                {
+                    fishermanChest.rotation = Quaternion.AngleAxis(4f * w, right) * fishermanChest.rotation;
+                }
+                break;
+            }
         }
     }
 
@@ -293,6 +565,22 @@ public class GraveEpilogueCutscene : MonoBehaviour
         CleanupSpawnedObjects();
         CurrentKind = kind;
         activeCanLoadCheckpoint = showCheckpointButton && DeadweightCheckpoint.HasDay3Checkpoint;
+
+        // Drive adaptive Ending 1 / 2 / 3 music themes cleanly through DeadweightAudioManager
+        if (DeadweightAudioManager.Instance != null)
+        {
+            DeadweightAudioManager.MusicTrack track = kind switch
+            {
+                EndingCutsceneKind.ThePillsLie => DeadweightAudioManager.MusicTrack.Ending2_PillsLie,
+                EndingCutsceneKind.ConsumedByTheDeep => DeadweightAudioManager.MusicTrack.Ending3_Consumed,
+                _ => DeadweightAudioManager.MusicTrack.Ending1_ClearWaters
+            };
+            DeadweightAudioManager.Instance.SetMusicOverride(track, 1.8f);
+        }
+        if (kind == EndingCutsceneKind.ConsumedByTheDeep)
+        {
+            DeadweightVfxManager.Instance?.SetEnding3RollingDawnMist(true, new Vector3(0f, 0f, 11.5f));
+        }
 
         if (kind == EndingCutsceneKind.ClearWatersGrave)
         {
@@ -325,13 +613,18 @@ public class GraveEpilogueCutscene : MonoBehaviour
         IsEndingCardVisible = false;
         skipRequested = false;
         boatGentleBobActive = false;
+        playerStandingOnEnding2Boat = false;
         activeDriftingBoat = null;
         boyWaveArmPivot = null;
         ClearBoyRealArmWave();
+        fishermanPoseMode = FishermanEnding2PoseMode.None;
+        StopBoatEngineHumSfx();
         skipWidget?.HideAndReset();
         BlackwaterInputGuard.IsCameraTransitionActive = false;
 
         CleanupSpawnedObjects();
+        DeadweightAudioManager.Instance?.ClearMusicOverride(1.6f);
+        DeadweightVfxManager.Instance?.SetEnding3RollingDawnMist(false, Vector3.zero);
 
         if (canvasRoot != null)
         {
@@ -370,7 +663,12 @@ public class GraveEpilogueCutscene : MonoBehaviour
         PrepareEndingOverlayText(kind, title, summary);
         skipWidget?.BeginCutscene("Ending_" + kind);
         SetLetterboxProgress(1f);
-        SetFadeColor(Color.black, 1f);
+        Color initialFadeColor = kind == EndingCutsceneKind.ThePillsLie
+            ? new Color(0.99f, 0.97f, 0.92f)
+            : kind == EndingCutsceneKind.ConsumedByTheDeep
+                ? new Color(0.01f, 0.015f, 0.025f)
+                : Color.black;
+        SetFadeColor(initialFadeColor, 1f);
         canvasRoot.SetActive(true);
 
         Cursor.lockState = CursorLockMode.Locked;
@@ -387,22 +685,22 @@ public class GraveEpilogueCutscene : MonoBehaviour
         {
             case EndingCutsceneKind.ThePillsLie:
                 yield return RunThePillsLieCutscene();
-                livingAnchorPos = new Vector3(-2.65f, 3.15f, 7.60f);
-                livingAnchorLook = new Vector3(1.85f, 1.05f, 12.80f);
+                livingAnchorPos = new Vector3(-2.85f, 4.10f, 6.80f);
+                livingAnchorLook = new Vector3(2.85f, 1.15f, 12.25f);
                 livingRightAxis = Vector3.right;
-                livingSwayAmp = 0.45f;
+                livingSwayAmp = 0.42f;
                 livingBobAmp = 0.10f;
                 periodicPillsFlicker = true;
                 break;
 
             case EndingCutsceneKind.ConsumedByTheDeep:
                 yield return RunConsumedByTheDeepCutscene();
-                Vector3 boyPos = cachedBoyTf != null ? cachedBoyTf.position : HarborPathwayBuilder.BoyOnPierPos;
-                livingAnchorPos = boyPos + new Vector3(2.45f, 1.95f, 5.75f);
-                livingAnchorLook = boyPos + new Vector3(1.65f, 0.72f, -0.25f);
+                Vector3 boyPos = boyWaveActorRoot != null ? boyWaveActorRoot.position : HarborPathwayBuilder.BoyOnPierPos;
+                livingAnchorPos = boyPos + new Vector3(2.95f, 2.35f, 6.45f);
+                livingAnchorLook = boyPos + new Vector3(1.85f, 0.65f, -0.35f);
                 livingRightAxis = Vector3.right;
-                livingSwayAmp = 0.52f;
-                livingBobAmp = 0.16f;
+                livingSwayAmp = 0.48f;
+                livingBobAmp = 0.14f;
                 break;
 
             case EndingCutsceneKind.ClearWatersGrave:
@@ -476,7 +774,7 @@ public class GraveEpilogueCutscene : MonoBehaviour
         SetPlayerWalkAnim(anim, 0.24f);
 
         // Shot 1: Entrance Archway Establishing Glide
-        SetCaption("Inside the basement were never bodies—only your wife's coat, your children's toys, and framed memories you couldn't bear to lose.");
+        SetCaption("Inside the basement were never bodies—only your wife's coat, your child's toys, and framed memories you couldn't bear to lose.");
         {
             Vector3 cStart = W(-11.3f, 2.02f, -0.82f);
             Vector3 cEnd = W(-5.5f, 1.62f, -0.52f);
@@ -698,7 +996,7 @@ public class GraveEpilogueCutscene : MonoBehaviour
     }
 
     // =============================================================================
-    // ENDING 2: THE PILL'S LIE — PSYCHOLOGICAL TWIST CAMERA CUTSCENE
+    // ENDING 2: THE PILL'S LIE — PSYCHOLOGICAL DENIAL CINEMATIC CUTSCENE
     // =============================================================================
 
     private IEnumerator RunThePillsLieCutscene()
@@ -707,47 +1005,61 @@ public class GraveEpilogueCutscene : MonoBehaviour
         Transform playerTf = cachedPlayerTf;
         Animator anim = cachedPlayerAnim;
 
-        // Dock boat cleanly beside the harbor pier (seated IN the water)
+        CacheFishermanEnding2Bones(anim);
+        fishermanPoseMode = FishermanEnding2PoseMode.TenseWalk;
+        fishermanPoseProgress = 0f;
+        playerStandingOnEnding2Boat = false;
+
+        // Dock boat cleanly beside the harbor pier (seated IN the water, bow pointing out to sea along +Z)
+        Vector3 mooredBoatPos = new Vector3(4.15f, -0.42f, 12.2f);
+        const float mooredBoatYaw = 90f;
         if (cachedBoat != null)
         {
-            cachedBoat.TeleportBoat(new Vector3(4.2f, -0.42f, 12.6f), 90f);
+            cachedBoat.TeleportBoat(mooredBoatPos, mooredBoatYaw);
+            activeDriftingBoat = cachedBoat;
+            boatDriftBasePos = mooredBoatPos;
+            boatDriftBaseYaw = mooredBoatYaw;
         }
 
-        // Hide pier NPCs (BoyOnPier & ForemanVance) so the "empty dock" is genuinely empty during Ending 2!
-        hiddenEnding2Npcs.Clear();
-        HarborNPC[] allNpcs = FindObjectsByType<HarborNPC>(FindObjectsInactive.Exclude);
-        for (int i = 0; i < allNpcs.Length; i++)
-        {
-            HarborNPC npc = allNpcs[i];
-            if (npc != null && (npc.role == HarborNPC.NPCRole.BoyOnPier || npc.role == HarborNPC.NPCRole.ForemanVance_QuestGiver))
-            {
-                if (npc.gameObject.activeSelf)
-                {
-                    npc.gameObject.SetActive(false);
-                    hiddenEnding2Npcs.Add(npc.gameObject);
-                }
-            }
-        }
+        // Clear ALL NPCs (Foreman Vance, BoyOnPier, Barnaby, Rusty Pete, Sister Mara, Fishmonger) & Fish Cooler
+        // so the dock is genuinely empty when the Fisherman forces a smile at the empty pier!
+        HideAllHarborNpcsAndCoolers();
 
         ApplySunnyMorningLieAtmosphere();
 
-        Vector3 pierStart = new Vector3(0.0f, 0.56f, 8.2f);
-        Vector3 pierPause = new Vector3(0.0f, 0.56f, 12.2f);
-        Vector3 pierBoatEdge = new Vector3(2.95f, 0.52f, 12.65f);
+        Vector3 pierStart = new Vector3(0.0f, 0.56f, 7.6f);
+        Vector3 pierPause = new Vector3(0.0f, 0.56f, 12.1f);
+        Vector3 pierBoatEdge = new Vector3(2.35f, 0.56f, 11.45f);
         Quaternion faceSea = Quaternion.Euler(0f, 0f, 0f);
-        Quaternion faceBoat = Quaternion.LookRotation((new Vector3(4.4f, 0.56f, 12.8f) - pierBoatEdge).normalized, Vector3.up);
+
+        // Compute exact helm/deck world coordinates from BoatController so he genuinely steps onto the boat deck!
+        Vector3 helmLocal = cachedBoat != null
+            ? (cachedBoat.helmSeat != null ? cachedBoat.helmSeat.localPosition : cachedBoat.defaultHelmSeatLocalPos)
+            : new Vector3(0.95f, 0.45f, 0f);
+        float deckYLocal = cachedBoat != null ? cachedBoat.DeckFloorY : 0.45f;
+        Vector3 boatStepOverGunwalePos = cachedBoat != null
+            ? cachedBoat.transform.TransformPoint(new Vector3(helmLocal.x, deckYLocal + 0.34f, -0.82f))
+            : new Vector3(3.35f, 0.62f, 11.45f);
+        Vector3 boatHelmWorldPos = cachedBoat != null
+            ? cachedBoat.transform.TransformPoint(new Vector3(helmLocal.x, deckYLocal, helmLocal.z))
+            : new Vector3(4.15f, 0.05f, 11.25f);
+        Vector3 boatBowDir = cachedBoat != null ? cachedBoat.VisualBowForward : Vector3.forward;
+        Quaternion faceBoatHelm = Quaternion.LookRotation((boatHelmWorldPos - pierBoatEdge).normalized, Vector3.up);
+        Quaternion faceBoatBow = Quaternion.LookRotation(boatBowDir, Vector3.up);
 
         PlacePlayerAt(playerTf, pierStart, faceSea);
         SetPlayerWalkAnim(anim, 0.24f);
 
-        // ── Shot 1: Deceptively Bright Morning Walk Out Onto the Pier (3.6s) ─────
+        Color morningWhite = new Color(0.99f, 0.97f, 0.92f);
+
+        // ── Shot 1: Bright, Eerie Morning Pier Walk (Empty Hands) ────────────────
         SetCaption("You survive the fight, but your mind refuses to let go of the guilt. The next morning, the sun is shining and the dock looks peaceful.");
         {
-            Vector3 cStart = new Vector3(2.85f, 2.25f, 6.2f);
-            Vector3 cEnd = new Vector3(1.85f, 1.54f, 11.1f);
+            Vector3 cStart = new Vector3(2.65f, 2.20f, 5.8f);
+            Vector3 cEnd = new Vector3(1.85f, 1.56f, 10.95f);
             if (cam != null) cam.fieldOfView = 50f;
 
-            const float dur = 6.2f;
+            const float dur = 5.6f;
             float t = 0f;
             while (t < dur && !skipRequested)
             {
@@ -758,10 +1070,11 @@ public class GraveEpilogueCutscene : MonoBehaviour
                 ShowSkipHintAfter(t, 1.0f);
                 if (t > 0.85f) PollSkipInput();
 
-                SetFadeColor(Color.black, 1f - Mathf.Clamp01(t / 0.90f));
-                SetCaptionAlpha(ComputeCaptionEnvelope(u, 0.12f, 0.85f));
+                // Fade smoothly from bright morning white sunlight onto the pier
+                SetFadeColor(morningWhite, 1f - Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t / 1.15f)));
+                SetCaptionAlpha(ComputeCaptionEnvelope(u, 0.12f, 0.86f));
 
-                float walkU = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(u / 0.90f));
+                float walkU = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(u / 0.88f));
                 Vector3 pPos = Vector3.Lerp(pierStart, pierPause, walkU);
                 PlacePlayerAt(playerTf, pPos, faceSea);
                 SetPlayerWalkAnim(anim, u < 0.78f ? 0.24f : Mathf.Lerp(0.24f, 0f, Mathf.InverseLerp(0.78f, 0.92f, u)));
@@ -769,7 +1082,7 @@ public class GraveEpilogueCutscene : MonoBehaviour
                 if (cam != null)
                 {
                     Vector3 camPos = Vector3.Lerp(cStart, cEnd, s);
-                    Vector3 lookTarget = Vector3.Lerp(pPos + Vector3.up * 1.15f + Vector3.forward * 1.4f, new Vector3(0.4f, 1.18f, 14.0f), s * 0.6f);
+                    Vector3 lookTarget = Vector3.Lerp(pPos + Vector3.up * 1.18f + Vector3.forward * 1.2f, new Vector3(0.25f, 1.25f, 14.2f), s * 0.55f);
                     cam.transform.position = camPos;
                     cam.transform.rotation = Quaternion.LookRotation((lookTarget - camPos).normalized, Vector3.up);
                 }
@@ -778,23 +1091,27 @@ public class GraveEpilogueCutscene : MonoBehaviour
             }
         }
 
-        // ── Shot 2: Reaching Into Pocket & Popping One Last Sanity Pill (3.0s) ───
+        // ── Shot 2: Reaching Into Pocket & Popping One Last Sanity Pill ──────────
         GameObject pillBottle = null;
         if (!skipRequested)
         {
-            SetCaption("You reach into your pocket and pop one last Sanity Pill...");
-            PlacePlayerAt(playerTf, pierPause, Quaternion.Euler(0f, 16f, 0f));
+            SetCaption("You reach into your pocket and pop one last Sanity Pill.");
+            PlacePlayerAt(playerTf, pierPause, Quaternion.Euler(0f, 18f, 0f));
             SetPlayerWalkAnim(anim, 0f);
+            fishermanPoseMode = FishermanEnding2PoseMode.TakePill;
+            fishermanPoseProgress = 0f;
 
+            // Attach properly scaled pill bottle & small white pill to right hand (starts hidden while hand reaches into pocket)
             pillBottle = BuildSanityPillBottle();
             spawnedObjects.Add(pillBottle);
-            AttachPropToRightHand(pillBottle, playerTf, anim, new Vector3(0.03f, 0.06f, 0.04f), new Vector3(0.22f, 1.24f, 0.28f), 1.0f);
+            AttachPropToRightHand(pillBottle, playerTf, anim, new Vector3(0.02f, 0.05f, 0.03f), new Vector3(0.20f, 1.20f, 0.24f), 0.72f);
+            pillBottle.SetActive(false);
 
-            Vector3 cStart = new Vector3(1.52f, 1.76f, 13.85f);
-            Vector3 cEnd = new Vector3(0.92f, 1.62f, 13.22f);
-            Vector3 lookTarget = pierPause + new Vector3(0.06f, 1.48f, 0.12f);
+            Vector3 cStart = new Vector3(1.48f, 1.72f, 13.78f);
+            Vector3 cEnd = new Vector3(0.95f, 1.62f, 13.24f);
+            Vector3 lookTarget = pierPause + new Vector3(0.05f, 1.48f, 0.08f);
 
-            const float dur = 4.8f;
+            const float dur = 4.6f;
             float t = 0f;
             while (t < dur && !skipRequested)
             {
@@ -803,19 +1120,21 @@ public class GraveEpilogueCutscene : MonoBehaviour
                 float s = Mathf.SmoothStep(0f, 1f, u);
                 PollSkipInput();
 
-                SetFadeColor(Color.black, 0f);
-                SetCaptionAlpha(ComputeCaptionEnvelope(u, 0.12f, 0.88f));
+                fishermanPoseProgress = u;
+                // Show pill bottle cleanly as his hand withdraws it from his coat pocket and hide it as he lowers his hand back
+                if (pillBottle != null)
+                {
+                    bool showBottle = u >= 0.24f && u <= 0.78f;
+                    if (pillBottle.activeSelf != showBottle) pillBottle.SetActive(showBottle);
+                }
 
-                // Subtle nervous tension tremor building in the final second
-                float tremble = u > 0.65f ? Mathf.InverseLerp(0.65f, 1f, u) * 0.018f : 0f;
-                Vector3 jitter = tremble > 0f
-                    ? new Vector3(Mathf.Sin(t * 43f) * tremble, Mathf.Cos(t * 37f) * tremble, 0f)
-                    : Vector3.zero;
+                SetFadeColor(morningWhite, 0f);
+                SetCaptionAlpha(ComputeCaptionEnvelope(u, 0.10f, 0.88f));
 
                 if (cam != null)
                 {
                     cam.fieldOfView = Mathf.Lerp(45f, 40f, s);
-                    Vector3 camPos = Vector3.Lerp(cStart, cEnd, s) + jitter;
+                    Vector3 camPos = Vector3.Lerp(cStart, cEnd, s);
                     cam.transform.position = camPos;
                     cam.transform.rotation = Quaternion.LookRotation((lookTarget - camPos).normalized, Vector3.up);
                 }
@@ -824,136 +1143,159 @@ public class GraveEpilogueCutscene : MonoBehaviour
             }
         }
 
-        // ── Shot 3: SPLIT-SECOND HORROR FLICKER — Rotting Pier & Open Front Door ─
+        if (pillBottle != null)
+        {
+            Destroy(pillBottle);
+            pillBottle = null;
+        }
+
+        // ── Shot 3: Subliminal Guilt Flash (Crisp 0.70s Rapid Flicker + Heartbeat Thud) ──
         GameObject horrorLightObj = null;
         GameObject porchFlashLightObj = null;
         if (!skipRequested)
         {
-            SetCaption("For a split second—just before the medicine kicks in—the sunlight flickers out. The pier is rotting, the water is black, and an open front door flashes in your mind.");
+            SetCaption("For a split second—just before the medicine kicks in—the sunlight flickers out—the pier is rotting, the water is black, and an open front door flashes in your mind.");
             SetCaptionAlpha(1f);
 
-            // Brief harsh crimson-white strobe before plunging into pitch-black nightmare
-            SetFadeColor(new Color(0.85f, 0.12f, 0.12f), 0.72f);
-            yield return new WaitForSeconds(0.11f);
-            SetFadeColor(Color.black, 0f);
-
-            ApplyHorrorFlickerAtmosphere();
-
-            horrorLightObj = new GameObject("Epilogue_HorrorPierPulse");
-            horrorLightObj.transform.position = pierPause + new Vector3(0.4f, 1.8f, 0.6f);
-            Light hl = horrorLightObj.AddComponent<Light>();
-            hl.type = LightType.Point;
-            hl.color = new Color(0.95f, 0.16f, 0.14f);
-            hl.intensity = 3.2f;
-            hl.range = 12f;
-            spawnedObjects.Add(horrorLightObj);
-
-            // Sub-shot 3A: Rotting pier & pitch-black water with unsettling Dutch angle (kept clear of player body!)
+            // Brief anticipatory beat (1.1s) on his closed-eyes face so the player starts reading the caption before the sharp visual snap
             {
-                Vector3 cStart = new Vector3(-2.35f, 1.54f, 14.85f);
-                Vector3 cEnd = new Vector3(-0.72f, 1.66f, 15.25f);
-                const float dur = 2.8f;
-                float t = 0f;
-                while (t < dur && !skipRequested)
+                float preT = 0f;
+                while (preT < 1.05f && !skipRequested)
                 {
-                    t += Time.deltaTime;
-                    float u = Mathf.Clamp01(t / dur);
+                    preT += Time.deltaTime;
                     PollSkipInput();
-
-                    // Flicker the crimson horror light rapidly
-                    hl.intensity = (Mathf.Sin(t * 38f) > -0.25f) ? 3.4f : 0.45f;
-
-                    if (cam != null)
-                    {
-                        Vector3 jitter = new Vector3(Mathf.Sin(t * 52f) * 0.026f, Mathf.Cos(t * 47f) * 0.020f, 0f);
-                        Vector3 camPos = Vector3.Lerp(cStart, cEnd, u) + jitter;
-                        Vector3 look = pierPause + new Vector3(0.15f, 1.25f, 0.10f);
-                        cam.fieldOfView = Mathf.Lerp(52f, 58f, u);
-                        cam.transform.position = camPos;
-                        cam.transform.rotation = Quaternion.LookRotation((look - camPos).normalized, Vector3.up) * Quaternion.Euler(0f, 0f, 5.5f);
-                    }
-
+                    fishermanPoseProgress = 0.92f;
                     yield return null;
                 }
             }
 
-            // Hard flash-cut to the Open Cabin Front Door memory
             if (!skipRequested)
             {
-                SetFadeColor(new Color(0.95f, 0.92f, 0.90f), 0.78f);
-                yield return new WaitForSeconds(0.09f);
-                SetFadeColor(Color.black, 0f);
+                // Sharp audio heartbeat thud + 0.72s Ending 2 audio pitch warp & chromatic glitch snap!
+                PlayHeartbeatThudSfx();
+                DeadweightAudioManager.Instance?.TriggerEnding2Warp(0.72f);
+                DeadweightVfxManager.Instance?.TriggerEnding2GlitchSnap(0.72f);
 
-                // Locate Cabin Front Door / Porch
-                Vector3 doorPos = FindCabinFrontDoorPosition(out Vector3 outwardDir);
-                TryOpenCabinFrontDoorForFlash(doorPos);
+                // ── Flicker Frame A (0.35s): Cold desaturated darkness, wet rotting pier & pitch-black water ──
+                ApplyHorrorFlickerAtmosphere();
+                horrorLightObj = new GameObject("Epilogue_HorrorPierPulse");
+                horrorLightObj.transform.position = pierPause + new Vector3(0.35f, 2.2f, 0.95f);
+                Light hl = horrorLightObj.AddComponent<Light>();
+                hl.type = LightType.Point;
+                hl.color = new Color(0.55f, 0.64f, 0.74f);
+                hl.intensity = 1.6f;
+                hl.range = 13f;
+                spawnedObjects.Add(horrorLightObj);
 
-                porchFlashLightObj = new GameObject("Epilogue_OpenDoorMemoryLight");
-                porchFlashLightObj.transform.position = doorPos - outwardDir * 0.65f + Vector3.up * 0.55f;
-                Light dl = porchFlashLightObj.AddComponent<Light>();
-                dl.type = LightType.Point;
-                dl.color = new Color(1.0f, 0.24f, 0.16f);
-                dl.intensity = 4.2f;
-                dl.range = 10f;
-                spawnedObjects.Add(porchFlashLightObj);
-
-                Vector3 cStart = doorPos + outwardDir * 5.2f + Vector3.up * 0.18f;
-                Vector3 cEnd = doorPos + outwardDir * 1.95f + Vector3.up * 0.08f;
-
-                const float dur = 2.8f;
+                const float frameADur = 0.35f;
                 float t = 0f;
-                while (t < dur && !skipRequested)
+                while (t < frameADur && !skipRequested)
                 {
-                    t += Time.deltaTime;
-                    float u = Mathf.Clamp01(t / dur);
-                    float s = Mathf.SmoothStep(0f, 1f, u);
+                    t += Time.unscaledDeltaTime;
+                    float u = Mathf.Clamp01(t / frameADur);
                     PollSkipInput();
-
-                    dl.intensity = (Mathf.Sin(t * 44f) > -0.35f) ? 4.4f : 0.8f;
 
                     if (cam != null)
                     {
-                        Vector3 jitter = new Vector3(Mathf.Sin(t * 58f) * 0.028f, Mathf.Cos(t * 51f) * 0.022f, 0f);
-                        Vector3 camPos = Vector3.Lerp(cStart, cEnd, s) + jitter;
-                        cam.fieldOfView = Mathf.Lerp(46f, 32f, s);
+                        Vector3 jitter = new Vector3(Mathf.Sin(t * 68f) * 0.022f, Mathf.Cos(t * 59f) * 0.018f, 0f);
+                        Vector3 camPos = new Vector3(-2.45f, 1.85f, 15.15f) + jitter;
+                        // Frame the wet rotting pier planks and pitch-black water around his feet
+                        Vector3 look = pierPause + new Vector3(0.10f, 0.75f, 0.0f);
+                        cam.fieldOfView = Mathf.Lerp(52f, 55f, u);
                         cam.transform.position = camPos;
-                        cam.transform.rotation = Quaternion.LookRotation((doorPos - camPos).normalized, Vector3.up) * Quaternion.Euler(0f, 0f, -5.5f);
+                        cam.transform.rotation = Quaternion.LookRotation((look - camPos).normalized, Vector3.up) * Quaternion.Euler(0f, 0f, 4.2f);
                     }
-
                     yield return null;
+                }
+
+                // ── Flicker Frame B (0.35s): Clean WIDE-ANGLE flash of night cabin porch & ajar front door ──
+                if (!skipRequested)
+                {
+                    Vector3 doorPos = FindCabinFrontDoorPosition(out Vector3 outwardDir);
+                    TryOpenCabinFrontDoorForFlash(doorPos);
+
+                    // Dim warm interior cabin light spilling out through the slightly ajar front door onto the night porch
+                    porchFlashLightObj = new GameObject("Epilogue_OpenDoorInteriorSpill");
+                    porchFlashLightObj.transform.position = doorPos - outwardDir * 1.15f + Vector3.up * 0.65f;
+                    Light dl = porchFlashLightObj.AddComponent<Light>();
+                    dl.type = LightType.Point;
+                    dl.color = new Color(1.0f, 0.76f, 0.44f);
+                    dl.intensity = 3.8f;
+                    dl.range = 11.5f;
+                    spawnedObjects.Add(porchFlashLightObj);
+
+                    // Clean wide-angle framing well back from the porch (>= 7.4m back, FOV 48°) — ZERO door-handle clipping!
+                    Vector3 widePorchCam = doorPos + outwardDir * 7.6f + Vector3.up * 1.05f + Vector3.Cross(Vector3.up, outwardDir).normalized * 1.15f;
+                    Vector3 widePorchLook = doorPos + Vector3.up * 0.20f;
+
+                    const float frameBDur = 0.35f;
+                    t = 0f;
+                    while (t < frameBDur && !skipRequested)
+                    {
+                        t += Time.unscaledDeltaTime;
+                        PollSkipInput();
+
+                        if (cam != null)
+                        {
+                            Vector3 jitter = new Vector3(Mathf.Sin(t * 72f) * 0.018f, Mathf.Cos(t * 63f) * 0.015f, 0f);
+                            cam.fieldOfView = 48f;
+                            cam.transform.position = widePorchCam + jitter;
+                            cam.transform.rotation = Quaternion.LookRotation((widePorchLook - cam.transform.position).normalized, Vector3.up);
+                        }
+                        yield return null;
+                    }
                 }
             }
         }
 
-        // Clean up horror flash props & snap back into artificial bright morning sunshine
+        // Clean up horror flash props & snap cleanly back to bright sunny daylight with a warm lens bloom pulse
         if (horrorLightObj != null) Destroy(horrorLightObj);
         if (porchFlashLightObj != null) Destroy(porchFlashLightObj);
-        if (pillBottle != null) Destroy(pillBottle);
         RestoreToggledCabinDoor();
         ApplySunnyMorningLieAtmosphere();
 
-        // Soft white medicine blink back to sunny dock
+        // Warm sunlit lens bloom snap-back as the Sanity Pill takes effect (hold caption cleanly so player finishes reading)
         if (!skipRequested)
         {
-            SetFadeColor(new Color(0.98f, 0.97f, 0.93f), 0.90f);
+            fishermanPoseMode = FishermanEnding2PoseMode.ExhaleStraighten;
+            fishermanPoseProgress = 0f;
+            PlacePlayerAt(playerTf, pierPause, Quaternion.Euler(0f, 8f, 0f));
+
+            Vector3 recoverCam = new Vector3(1.18f, 1.66f, 13.45f);
+            Vector3 recoverLook = pierPause + new Vector3(0.04f, 1.48f, 0.04f);
+            if (cam != null)
+            {
+                cam.fieldOfView = 43f;
+                cam.transform.position = recoverCam;
+                cam.transform.rotation = Quaternion.LookRotation((recoverLook - recoverCam).normalized, Vector3.up);
+            }
+
+            const float bloomDur = 1.65f;
             float blinkT = 0f;
-            while (blinkT < 0.42f && !skipRequested)
+            while (blinkT < bloomDur && !skipRequested)
             {
                 blinkT += Time.deltaTime;
-                SetFadeColor(new Color(0.98f, 0.97f, 0.93f), Mathf.Lerp(0.90f, 0f, blinkT / 0.42f));
+                float u = Mathf.Clamp01(blinkT / bloomDur);
+                PollSkipInput();
+                float bloomAlpha = Mathf.Lerp(0.84f, 0f, Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(blinkT / 0.52f)));
+                SetFadeColor(new Color(1.0f, 0.98f, 0.90f), bloomAlpha);
+                SetCaptionAlpha(1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.65f, 1.0f, u)));
+                fishermanPoseProgress = u * 0.45f;
                 yield return null;
             }
         }
-        SetFadeColor(Color.black, 0f);
+        SetFadeColor(morningWhite, 0f);
 
-        // ── Shot 4: Forced Smile & Stepping Back Onto the Boat (3.6s) ────────────
+        // ── Shot 4: Forced Smile, Actually Stepping Onto Boat Deck & Engine Hum ──
         if (!skipRequested)
         {
             SetCaption("You swallow hard, force a smile at the empty dock, and step back onto your boat to keep fishing away the memory.");
-            Vector3 cStart = new Vector3(-1.85f, 1.65f, 11.0f);
-            Vector3 cEnd = new Vector3(0.75f, 1.78f, 14.25f);
+            Vector3 cStart = new Vector3(-1.85f, 1.68f, 10.65f);
+            Vector3 cMid = new Vector3(0.55f, 2.05f, 14.35f);
+            Vector3 cEnd = new Vector3(1.65f, 2.35f, 15.10f);
 
-            const float dur = 6.0f;
+            bool engineStarted = false;
+            const float dur = 6.8f;
             float t = 0f;
             while (t < dur && !skipRequested)
             {
@@ -962,20 +1304,69 @@ public class GraveEpilogueCutscene : MonoBehaviour
                 float s = Mathf.SmoothStep(0f, 1f, u);
                 PollSkipInput();
 
-                SetCaptionAlpha(ComputeCaptionEnvelope(u, 0.12f, 0.85f));
+                SetCaptionAlpha(ComputeCaptionEnvelope(u, 0.10f, 0.88f));
 
-                float moveU = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.22f, 0.92f, u));
-                Vector3 pPos = Vector3.Lerp(pierPause, pierBoatEdge, moveU);
-                Quaternion pRot = Quaternion.Slerp(faceSea, faceBoat, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.10f, 0.45f, u)));
-                PlacePlayerAt(playerTf, pPos, pRot);
-                bool walking = u > 0.22f && u < 0.88f;
-                SetPlayerWalkAnim(anim, walking ? 0.22f : 0f);
+                if (u < 0.22f)
+                {
+                    // Exhale, straighten posture, forced bittersweet smile gazing out at the empty pier
+                    fishermanPoseMode = FishermanEnding2PoseMode.ExhaleStraighten;
+                    fishermanPoseProgress = Mathf.Lerp(0.45f, 1f, u / 0.22f);
+                    PlacePlayerAt(playerTf, pierPause, Quaternion.Slerp(Quaternion.Euler(0f, 8f, 0f), faceBoatHelm, Mathf.InverseLerp(0.14f, 0.22f, u)));
+                    SetPlayerWalkAnim(anim, 0f);
+                }
+                else if (u < 0.56f)
+                {
+                    // Walk briskly across pier planks toward the moored boat
+                    fishermanPoseMode = FishermanEnding2PoseMode.None;
+                    float walkU = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.22f, 0.56f, u));
+                    Vector3 pPos = Vector3.Lerp(pierPause, pierBoatEdge, walkU);
+                    PlacePlayerAt(playerTf, pPos, faceBoatHelm);
+                    SetPlayerWalkAnim(anim, 0.25f);
+                }
+                else if (u < 0.74f)
+                {
+                    // Step cleanly over the gunwale onto the open boat deck toward the steering helm!
+                    fishermanPoseMode = FishermanEnding2PoseMode.None;
+                    float stepU = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.56f, 0.74f, u));
+                    // Quadratic arc over the gunwale rim so his boots step cleanly into the boat (zero hull clip!)
+                    Vector3 a = Vector3.Lerp(pierBoatEdge, boatStepOverGunwalePos, stepU);
+                    Vector3 b = Vector3.Lerp(boatStepOverGunwalePos, boatHelmWorldPos, stepU);
+                    Vector3 pPos = Vector3.Lerp(a, b, stepU);
+                    Quaternion pRot = Quaternion.Slerp(faceBoatHelm, faceBoatBow, stepU);
+                    PlacePlayerAt(playerTf, pPos, pRot);
+                    SetPlayerWalkAnim(anim, 0.20f);
+                }
+                else
+                {
+                    // Planted aboard the boat at the helm: hands settle onto the steering wheel & engine hums to life!
+                    float helmU = Mathf.InverseLerp(0.74f, 0.90f, u);
+                    fishermanPoseMode = FishermanEnding2PoseMode.HoldHelm;
+                    fishermanPoseProgress = Mathf.Clamp01(helmU);
+                    PlacePlayerAt(playerTf, boatHelmWorldPos, faceBoatBow);
+                    SetPlayerWalkAnim(anim, 0f);
+
+                    if (!engineStarted)
+                    {
+                        engineStarted = true;
+                        StartBoatEngineHumSfx();
+                        if (cachedBoat != null)
+                        {
+                            playerEnding2BoatLocalPos = cachedBoat.transform.InverseTransformPoint(boatHelmWorldPos);
+                            playerEnding2BoatLocalRot = Quaternion.Inverse(cachedBoat.transform.rotation) * faceBoatBow;
+                            playerStandingOnEnding2Boat = true;
+                            boatGentleBobActive = true;
+                        }
+                    }
+                }
 
                 if (cam != null)
                 {
-                    cam.fieldOfView = Mathf.Lerp(46f, 49f, s);
-                    Vector3 camPos = Vector3.Lerp(cStart, cEnd, s);
-                    Vector3 look = Vector3.Lerp(pPos + Vector3.up * 1.15f, new Vector3(3.0f, 1.05f, 12.75f), s * 0.72f);
+                    cam.fieldOfView = Mathf.Lerp(45f, 50f, s);
+                    Vector3 camPos = s < 0.55f
+                        ? Vector3.Lerp(cStart, cMid, s / 0.55f)
+                        : Vector3.Lerp(cMid, cEnd, (s - 0.55f) / 0.45f);
+                    Vector3 playerFocus = playerTf != null ? playerTf.position + Vector3.up * 1.18f : boatHelmWorldPos + Vector3.up * 1.18f;
+                    Vector3 look = Vector3.Lerp(playerFocus, boatHelmWorldPos + Vector3.up * 1.10f, s * 0.65f);
                     cam.transform.position = camPos;
                     cam.transform.rotation = Quaternion.LookRotation((look - camPos).normalized, Vector3.up);
                 }
@@ -984,17 +1375,27 @@ public class GraveEpilogueCutscene : MonoBehaviour
             }
         }
 
-        // Guarantee final staging even if skipped
-        PlacePlayerAt(playerTf, pierBoatEdge, faceBoat);
+        // Guarantee final aboard-boat staging even if skipped
+        fishermanPoseMode = FishermanEnding2PoseMode.HoldHelm;
+        fishermanPoseProgress = 1f;
+        PlacePlayerAt(playerTf, boatHelmWorldPos, faceBoatBow);
         SetPlayerWalkAnim(anim, 0f);
+        if (cachedBoat != null)
+        {
+            playerEnding2BoatLocalPos = cachedBoat.transform.InverseTransformPoint(boatHelmWorldPos);
+            playerEnding2BoatLocalRot = Quaternion.Inverse(cachedBoat.transform.rotation) * faceBoatBow;
+            playerStandingOnEnding2Boat = true;
+            boatGentleBobActive = true;
+        }
+        StartBoatEngineHumSfx();
         skipWidget?.HideAndReset();
 
-        // ── Shot 5: Pull-Back Over the Sunlit Dock ───────────────────────────────
-        yield return GlideToFinalFrame(new Vector3(-2.65f, 3.15f, 7.60f), new Vector3(1.85f, 1.05f, 12.80f), 50f, 2.8f);
+        // ── Shot 5: Elevated Wide Pull-Back Over Sunny Empty Dock & Humming Boat ──
+        yield return GlideToFinalFrame(new Vector3(-2.85f, 4.10f, 6.80f), new Vector3(2.85f, 1.15f, 12.25f), 50f, 2.8f);
     }
 
     // =============================================================================
-    // ENDING 3: CONSUMED BY THE DEEP — HAUNTING DAWN CAMERA CUTSCENE
+    // ENDING 3: CONSUMED BY THE DEEP — TRAGIC DAWN & BOY IN YELLOW RAINCOAT
     // =============================================================================
 
     private IEnumerator RunConsumedByTheDeepCutscene()
@@ -1004,13 +1405,24 @@ public class GraveEpilogueCutscene : MonoBehaviour
         // Player is gone — no sign of them
         SetPlayerVisible(false);
 
+        // Hide ALL other NPCs (Foreman Vance, Barnaby, Rusty Pete, Sister Mara, Fishmonger, house NPCs) & Fish Coolers
+        // while keeping the original untouched BoyOnPier NPC alone on the quiet dawn pier!
+        HideAllHarborNpcsAndCoolers(keepBoyOnPier: true);
+
         ApplyConsumedDawnAtmosphere();
 
-        // Find or spawn the Boy in the Yellow Raincoat on the pier edge
-        Transform boyTf = FindOrStageBoyOnPier();
-        Vector3 boyPos = boyTf != null ? boyTf.position : HarborPathwayBuilder.BoyOnPierPos;
+        // Keep the original untouched BoyOnPier model standing on the edge of the pier
+        Transform boyTf = FindOrStageOriginalBoyOnPier();
+        Vector3 boyPos = boyTf != null ? boyTf.position : new Vector3(-1.45f, 0.56f, 13.6f);
 
-        // Place abandoned empty tackle box + rusted rifle on the boat floorboards
+        // Wire his gentle downward-gaze posture right away (wave starts softly in Shot 4)
+        AttachBoyWaveArm(boyTf, startWavingImmediately: false);
+
+        // Spawn thin shimmering dawn water ripple rings on the open black water beside the pier & boat
+        Vector3 rippleWaterCenter = new Vector3(2.85f, BlackwaterWaterPhysics.BaseWaterY + 0.03f, 14.35f);
+        BuildDawnWaterRipples(rippleWaterCenter);
+
+        // Place abandoned open empty tackle box + rusted Heavy Magnum Rifle cleanly on the open boat floorboards
         GameObject abandonedProps = null;
         if (cachedBoat != null)
         {
@@ -1019,25 +1431,26 @@ public class GraveEpilogueCutscene : MonoBehaviour
             activeDriftingBoat = cachedBoat;
         }
 
-        Vector3 boatStartPos = new Vector3(5.4f, -0.42f, 23.6f);
-        Vector3 boatMidPos = new Vector3(4.55f, -0.42f, 14.8f);
-        Vector3 boatEndPos = new Vector3(4.35f, -0.42f, 13.4f);
-        const float yawStart = 248f;
-        const float yawMid = 216f;
-        const float yawEnd = 208f;
+        Vector3 boatStartPos = new Vector3(5.8f, -0.42f, 24.4f);
+        Vector3 boatBumpPos = new Vector3(4.35f, -0.42f, 13.55f);
+        const float yawStart = 242f;
+        const float yawBump = 204f;
 
         if (cachedBoat != null)
         {
             cachedBoat.TeleportBoat(boatStartPos, yawStart);
         }
 
-        // ── Shot 1: Empty Scarred Boat Drifting Back Through Dawn Mist (4.0s) ────
+        Color abyssDark = new Color(0.01f, 0.015f, 0.025f);
+
+        // ── Shot 2: The Empty Boat Drifts Home Out of Cold Dawn Mist & Bumps Pier ─
         SetCaption("Your boat drifts back to the pier at dawn, engine dead, hull scarred.");
         {
-            Vector3 cStart = new Vector3(-1.55f, 1.48f, 22.8f);
-            Vector3 cEnd = new Vector3(0.85f, 1.65f, 17.0f);
+            Vector3 cStart = new Vector3(-1.45f, 1.85f, 23.6f);
+            Vector3 cEnd = new Vector3(0.65f, 1.95f, 16.4f);
             if (cam != null) cam.fieldOfView = 50f;
 
+            bool bumpedPier = false;
             const float dur = 5.8f;
             float t = 0f;
             while (t < dur && !skipRequested)
@@ -1049,21 +1462,37 @@ public class GraveEpilogueCutscene : MonoBehaviour
                 ShowSkipHintAfter(t, 1.0f);
                 if (t > 0.85f) PollSkipInput();
 
-                SetFadeColor(Color.black, 1f - Mathf.Clamp01(t / 1.0f));
+                SetFadeColor(abyssDark, 1f - Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t / 1.25f)));
                 SetCaptionAlpha(ComputeCaptionEnvelope(u, 0.14f, 0.85f));
 
-                Vector3 bPos = Vector3.Lerp(boatStartPos, boatMidPos, s) + Vector3.up * (Mathf.Sin(t * 1.4f) * 0.05f);
-                float bYaw = Mathf.Lerp(yawStart, yawMid, s);
+                // Drift smoothly until u = 0.84 when the hull bumps gently against the pier pilings and settles
+                float driftU = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(u / 0.86f));
+                float bumpImpulse = 0f;
+                if (u >= 0.84f)
+                {
+                    if (!bumpedPier)
+                    {
+                        bumpedPier = true;
+                        PlayWoodDockBumpSfx();
+                    }
+                    float post = (u - 0.84f) / 0.16f;
+                    bumpImpulse = Mathf.Sin(post * Mathf.PI * 2.0f) * Mathf.Exp(-post * 3.2f);
+                }
+
+                Vector3 bPos = Vector3.Lerp(boatStartPos, boatBumpPos, driftU)
+                    + Vector3.up * (Mathf.Sin(t * 1.35f) * 0.045f)
+                    + Vector3.right * (bumpImpulse * 0.11f);
+                float bYaw = Mathf.Lerp(yawStart, yawBump, driftU) + bumpImpulse * 2.8f;
                 if (cachedBoat != null)
                 {
                     cachedBoat.TeleportBoat(bPos, bYaw);
-                    cachedBoat.transform.rotation *= Quaternion.Euler(0f, 0f, Mathf.Sin(t * 1.1f) * 2.4f);
+                    cachedBoat.transform.rotation *= Quaternion.Euler(0f, 0f, Mathf.Sin(t * 1.05f) * 2.1f + bumpImpulse * 3.4f);
                 }
 
                 if (cam != null)
                 {
                     Vector3 camPos = Vector3.Lerp(cStart, cEnd, s);
-                    Vector3 look = bPos + Vector3.up * 0.65f;
+                    Vector3 look = bPos + Vector3.up * 0.62f;
                     cam.transform.position = camPos;
                     cam.transform.rotation = Quaternion.LookRotation((look - camPos).normalized, Vector3.up);
                 }
@@ -1072,12 +1501,27 @@ public class GraveEpilogueCutscene : MonoBehaviour
             }
         }
 
-        // ── Shot 2: Over-Deck Glide — Empty Tackle Box & Rusted Gun (3.8s) ───────
+        // Anchor the empty boat softly bobbing beside the pier pilings
+        boatDriftBasePos = boatBumpPos;
+        boatDriftBaseYaw = yawBump;
+        if (cachedBoat != null)
+        {
+            cachedBoat.TeleportBoat(boatBumpPos, yawBump);
+            boatGentleBobActive = true;
+        }
+
+        // ── Shot 3: High Over-the-Deck Inspection (Zero White Hull Clipping!) ────
         if (!skipRequested)
         {
             SetCaption("The tackle box is empty, and your gun lies rusted on the floorboards. There is no sign of you.");
 
-            const float dur = 5.8f;
+            // Boat-local overhead crane trajectory strictly ABOVE the gunwale/cabin looking down onto open wet floorboards & empty helm
+            Vector3 localCamStart = new Vector3(1.85f, 3.45f, 1.35f);
+            Vector3 localCamEnd = new Vector3(0.42f, 3.18f, -1.28f);
+            Vector3 localLookStart = new Vector3(0.18f, 0.30f, 0.02f);
+            Vector3 localLookEnd = new Vector3(0.62f, 0.42f, 0.0f); // Ends framing both props & empty steering helm
+
+            const float dur = 5.6f;
             float t = 0f;
             while (t < dur && !skipRequested)
             {
@@ -1086,25 +1530,16 @@ public class GraveEpilogueCutscene : MonoBehaviour
                 float s = Mathf.SmoothStep(0f, 1f, u);
                 PollSkipInput();
 
-                SetFadeColor(Color.black, 0f);
+                SetFadeColor(abyssDark, 0f);
                 SetCaptionAlpha(ComputeCaptionEnvelope(u, 0.12f, 0.86f));
 
-                Vector3 bPos = Vector3.Lerp(boatMidPos, boatEndPos, s) + Vector3.up * (Mathf.Sin(t * 1.3f) * 0.04f);
-                float bYaw = Mathf.Lerp(yawMid, yawEnd, s);
-                if (cachedBoat != null)
+                if (cam != null && cachedBoat != null)
                 {
-                    cachedBoat.TeleportBoat(bPos, bYaw);
-                    cachedBoat.transform.rotation *= Quaternion.Euler(0f, 0f, Mathf.Sin(t * 1.0f) * 1.8f);
-                }
-
-                if (cam != null)
-                {
-                    // Stay cleanly ABOVE the boat cabin/rail looking down onto the floorboards (zero hull clipping!)
-                    Vector3 offsetStart = new Vector3(-2.15f, 2.55f, -1.65f);
-                    Vector3 offsetEnd = new Vector3(1.55f, 2.25f, 1.55f);
-                    Vector3 camPos = bPos + Vector3.Lerp(offsetStart, offsetEnd, s);
-                    Vector3 look = bPos + Vector3.up * 0.35f;
-                    cam.fieldOfView = Mathf.Lerp(43f, 40f, s);
+                    Vector3 camPos = cachedBoat.transform.TransformPoint(Vector3.Lerp(localCamStart, localCamEnd, s));
+                    // Enforce strict minimum elevation well above the hull gunwale/cabin even during gentle wave roll
+                    camPos.y = Mathf.Max(camPos.y, boatBumpPos.y + 3.05f);
+                    Vector3 look = cachedBoat.transform.TransformPoint(Vector3.Lerp(localLookStart, localLookEnd, s));
+                    cam.fieldOfView = Mathf.Lerp(42f, 39f, s);
                     cam.transform.position = camPos;
                     cam.transform.rotation = Quaternion.LookRotation((look - camPos).normalized, Vector3.up);
                 }
@@ -1113,28 +1548,24 @@ public class GraveEpilogueCutscene : MonoBehaviour
             }
         }
 
-        // Anchor the empty boat softly bobbing beside the pier
-        boatDriftBasePos = boatEndPos;
-        boatDriftBaseYaw = yawEnd;
-        if (cachedBoat != null)
-        {
-            cachedBoat.TeleportBoat(boatEndPos, yawEnd);
-            boatGentleBobActive = true;
-        }
-
-        // Attach the Boy's waving yellow raincoat arm so he waves down at the dark ripples
-        AttachBoyWaveArm(boyTf);
-
-        // ── Shot 3: The Boy in the Yellow Raincoat Looking Into Black Water (3.8s)
+        // ── Shot 4: Smooth Pan to the Boy in the Dark Grey Hoodie Alone on Pier ──
         if (!skipRequested)
         {
-            SetCaption("At the edge of the dock, the Boy in the yellow raincoat looks down into the black water, smiles, and waves.");
-            Vector3 cStart = boyPos + new Vector3(1.85f, 0.78f, 2.55f);
-            Vector3 cEnd = boyPos + new Vector3(1.18f, 1.10f, 1.62f);
-            Vector3 lookWater = boyPos + new Vector3(0.55f, -0.35f, 1.45f);
-            Vector3 lookBoy = boyPos + new Vector3(0.0f, 1.12f, 0.0f);
+            SetCaption("At the edge of the dock, the boy in the dark grey hoodie looks down into the black water, smiles, and waves.");
 
-            const float dur = 6.0f;
+            // Begin his slow, gentle child's hand wave smoothly as the camera arrives on him + haunting music-box note
+            boyWaveStartTime = Time.unscaledTime;
+            boyWaveActive = true;
+            DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.Ending3BoyNote, 0.90f, 0f, 0f);
+
+            Vector3 boyForward = boyTf != null ? boyTf.forward : Vector3.right;
+            Vector3 boyRight = boyTf != null ? boyTf.right : Vector3.back;
+            Vector3 cStart = cam != null ? cam.transform.position : (boatBumpPos + new Vector3(-1.2f, 2.4f, 1.5f));
+            Vector3 cEnd = boyPos + boyForward * 2.15f + boyRight * 0.85f + Vector3.up * 1.18f;
+            Vector3 lookStart = boatBumpPos + Vector3.up * 0.55f;
+            Vector3 lookBoy = boyPos + Vector3.up * 0.92f;
+
+            const float dur = 5.8f;
             float t = 0f;
             while (t < dur && !skipRequested)
             {
@@ -1148,8 +1579,8 @@ public class GraveEpilogueCutscene : MonoBehaviour
                 if (cam != null)
                 {
                     Vector3 camPos = Vector3.Lerp(cStart, cEnd, s);
-                    Vector3 look = Vector3.Lerp(lookWater, lookBoy, Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(u * 1.35f)));
-                    cam.fieldOfView = Mathf.Lerp(44f, 40f, s);
+                    Vector3 look = Vector3.Lerp(lookStart, lookBoy, Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(u * 1.45f)));
+                    cam.fieldOfView = Mathf.Lerp(43f, 38f, s);
                     cam.transform.position = camPos;
                     cam.transform.rotation = Quaternion.LookRotation((look - camPos).normalized, Vector3.up);
                 }
@@ -1158,50 +1589,70 @@ public class GraveEpilogueCutscene : MonoBehaviour
             }
         }
 
-        // ── Shot 4: Whisper to the Ripples & Slow Pull-Back Over Black Water (3.4s)
+        // Guarantee wave active even on skip
+        boyWaveActive = true;
+
+        // ── Shot 5: Medium-Close Profile / OTS Whisper -> Quiet Wide Dawn Pull-Back
+        Vector3 finalWidePos = boyPos + new Vector3(2.95f, 2.35f, 6.45f);
+        Vector3 finalWideLook = boyPos + new Vector3(1.85f, 0.65f, -0.35f);
         if (!skipRequested)
         {
             SetCaption("\"Don't worry,\" he whispers to the ripples. \"He's with them now.\"");
-            Vector3 cStart = cam != null ? cam.transform.position : boyPos + new Vector3(1.18f, 1.10f, 1.62f);
-            Vector3 cEnd = boyPos + new Vector3(2.45f, 1.95f, 5.75f);
-            Vector3 lookStart = boyPos + new Vector3(0.0f, 1.12f, 0.0f);
-            Vector3 lookEnd = boyPos + new Vector3(1.65f, 0.72f, -0.25f);
 
-            const float dur = 5.4f;
+            Vector3 boyForward = boyTf != null ? boyTf.forward : Vector3.right;
+            Vector3 boyRight = boyTf != null ? boyTf.right : Vector3.back;
+
+            // Medium-close profile / over-the-shoulder angle framing the Boy looking down at the golden-dawn ripples on the black water
+            Vector3 otsStart = boyPos - boyForward * 1.05f + boyRight * 0.95f + Vector3.up * 1.18f;
+            Vector3 otsHold = boyPos - boyForward * 0.85f + boyRight * 1.15f + Vector3.up * 1.12f;
+            Vector3 lookRipples = Vector3.Lerp(boyPos + Vector3.up * 0.78f, rippleWaterCenter, 0.42f);
+
+            const float dur = 6.2f;
             float t = 0f;
             while (t < dur && !skipRequested)
             {
                 t += Time.deltaTime;
                 float u = Mathf.Clamp01(t / dur);
-                float s = Mathf.SmoothStep(0f, 1f, u);
                 PollSkipInput();
 
-                SetCaptionAlpha(ComputeCaptionEnvelope(u, 0.10f, 0.82f));
+                SetCaptionAlpha(ComputeCaptionEnvelope(u, 0.08f, 0.78f));
 
                 if (cam != null)
                 {
-                    Vector3 camPos = Vector3.Lerp(cStart, cEnd, s);
-                    Vector3 look = Vector3.Lerp(lookStart, lookEnd, s);
-                    cam.fieldOfView = Mathf.Lerp(42f, 49f, s);
-                    cam.transform.position = camPos;
-                    cam.transform.rotation = Quaternion.LookRotation((look - camPos).normalized, Vector3.up);
+                    if (u < 0.56f)
+                    {
+                        // Hold intimate medium-close profile/OTS shot gazing down at the golden-dawn ripples as his whisper plays
+                        float holdS = Mathf.SmoothStep(0f, 1f, u / 0.56f);
+                        Vector3 camPos = Vector3.Lerp(otsStart, otsHold, holdS);
+                        cam.fieldOfView = Mathf.Lerp(37f, 39f, holdS);
+                        cam.transform.position = camPos;
+                        cam.transform.rotation = Quaternion.LookRotation((lookRipples - camPos).normalized, Vector3.up);
+                    }
+                    else
+                    {
+                        // Smoothly pull back into the wide, quiet shot of the misty dawn pier, empty boat, and lone Boy in yellow
+                        float pullS = Mathf.SmoothStep(0f, 1f, (u - 0.56f) / 0.44f);
+                        Vector3 camPos = Vector3.Lerp(otsHold, finalWidePos, pullS);
+                        Vector3 look = Vector3.Lerp(lookRipples, finalWideLook, pullS);
+                        cam.fieldOfView = Mathf.Lerp(39f, 49f, pullS);
+                        cam.transform.position = camPos;
+                        cam.transform.rotation = Quaternion.LookRotation((look - camPos).normalized, Vector3.up);
+                    }
                 }
 
                 yield return null;
             }
         }
 
-        SetFadeColor(Color.black, 0f);
+        SetFadeColor(abyssDark, 0f);
         SetCaptionAlpha(0f);
         skipWidget?.HideAndReset();
 
         // Snap cleanly if skipped
         if (skipRequested && cam != null)
         {
-            Vector3 finalPos = boyPos + new Vector3(2.45f, 1.95f, 5.75f);
-            Vector3 finalLook = boyPos + new Vector3(1.65f, 0.72f, -0.25f);
-            cam.transform.position = finalPos;
-            cam.transform.rotation = Quaternion.LookRotation((finalLook - finalPos).normalized, Vector3.up);
+            cam.transform.position = finalWidePos;
+            cam.transform.rotation = Quaternion.LookRotation((finalWideLook - finalWidePos).normalized, Vector3.up);
             cam.fieldOfView = 49f;
         }
     }
@@ -1407,50 +1858,56 @@ public class GraveEpilogueCutscene : MonoBehaviour
 
     private void ApplySunnyMorningLieAtmosphere()
     {
-        // Drive the REAL BlackwaterAtmospherePresets + BlackwaterAtmosphereFX sky/ocean/bloom/fog
-        // so Ending 2 genuinely looks like a bright, blue-sky, peaceful sunlit morning (NOT crimson Day 5 sunset!)
+        // Warm, oversaturated sunlit morning with calm blue water for Ending 2's psychological denial
         BlackwaterAtmospherePresets.AtmosphereState sunny = BlackwaterAtmospherePresets.CreatePeacefulDawn();
-        sunny.sunLightIntensity = 1.48f;
-        sunny.skyExposure = 1.18f;
-        sunny.fogDensity = 0.0045f;
-        sunny.vignetteStrength = 0.10f;
-        sunny.saturation = 1.08f;
+        sunny.sunLightIntensity = 1.62f;
+        sunny.sunLightColor = new Color(1.0f, 0.96f, 0.85f);
+        sunny.skyExposure = 1.24f;
+        sunny.fogDensity = 0.0038f;
+        sunny.vignetteStrength = 0.08f;
+        sunny.saturation = 1.22f;
         ApplyBlackwaterAtmosphereState(sunny);
     }
 
     private void ApplyHorrorFlickerAtmosphere()
     {
+        // Cold, desaturated wet darkness — rotting pier planks and pitch-black water around his feet
         BlackwaterAtmospherePresets.AtmosphereState horror = BlackwaterAtmospherePresets.CreateMoonlitNight();
-        horror.fogDensity = 0.058f;
-        horror.fogColor = new Color(0.05f, 0.014f, 0.018f);
-        horror.fogSunColor = new Color(0.22f, 0.03f, 0.04f);
-        horror.ambientSky = new Color(0.06f, 0.02f, 0.024f);
-        horror.ambientEquator = new Color(0.05f, 0.016f, 0.020f);
-        horror.ambientGround = new Color(0.02f, 0.01f, 0.012f);
-        horror.sunLightIntensity = 0.14f;
-        horror.sunLightColor = new Color(0.85f, 0.14f, 0.12f);
-        horror.skyZenith = new Color(0.03f, 0.01f, 0.016f);
-        horror.skyMid = new Color(0.06f, 0.015f, 0.022f);
-        horror.skyHorizon = new Color(0.14f, 0.02f, 0.025f);
-        horror.skyHorizonGlow = new Color(0.24f, 0.03f, 0.03f);
-        horror.skyExposure = 0.35f;
-        horror.waterDeep = new Color(0.01f, 0.01f, 0.015f);
-        horror.waterShallow = new Color(0.03f, 0.015f, 0.02f);
-        horror.vignetteStrength = 0.68f;
-        horror.saturation = 0.65f;
+        horror.fogDensity = 0.048f;
+        horror.fogColor = new Color(0.025f, 0.030f, 0.038f);
+        horror.fogSunColor = new Color(0.06f, 0.07f, 0.09f);
+        horror.ambientSky = new Color(0.05f, 0.06f, 0.075f);
+        horror.ambientEquator = new Color(0.035f, 0.040f, 0.048f);
+        horror.ambientGround = new Color(0.015f, 0.018f, 0.022f);
+        horror.sunLightIntensity = 0.12f;
+        horror.sunLightColor = new Color(0.42f, 0.48f, 0.56f);
+        horror.skyZenith = new Color(0.015f, 0.018f, 0.024f);
+        horror.skyMid = new Color(0.028f, 0.032f, 0.040f);
+        horror.skyHorizon = new Color(0.055f, 0.062f, 0.075f);
+        horror.skyHorizonGlow = new Color(0.08f, 0.09f, 0.11f);
+        horror.skyExposure = 0.28f;
+        horror.waterDeep = new Color(0.004f, 0.005f, 0.008f);
+        horror.waterShallow = new Color(0.012f, 0.014f, 0.018f);
+        horror.vignetteStrength = 0.72f;
+        horror.saturation = 0.24f;
         ApplyBlackwaterAtmosphereState(horror);
     }
 
     private void ApplyConsumedDawnAtmosphere()
     {
+        // Cold, misty blue-grey dawn over black water with faint golden horizon shimmer
         BlackwaterAtmospherePresets.AtmosphereState dawn = BlackwaterAtmospherePresets.CreateMoonlitNight();
-        dawn.fogDensity = 0.026f;
-        dawn.fogColor = new Color(0.14f, 0.18f, 0.25f);
-        dawn.ambientSky = new Color(0.20f, 0.24f, 0.32f);
-        dawn.sunLightIntensity = 0.52f;
-        dawn.sunLightColor = new Color(0.72f, 0.80f, 0.92f);
-        dawn.skyExposure = 0.68f;
-        dawn.vignetteStrength = 0.34f;
+        dawn.fogDensity = 0.024f;
+        dawn.fogColor = new Color(0.16f, 0.20f, 0.27f);
+        dawn.ambientSky = new Color(0.22f, 0.27f, 0.35f);
+        dawn.sunLightIntensity = 0.58f;
+        dawn.sunLightColor = new Color(0.76f, 0.84f, 0.94f);
+        dawn.skyHorizon = new Color(0.32f, 0.34f, 0.40f);
+        dawn.skyHorizonGlow = new Color(0.68f, 0.58f, 0.42f);
+        dawn.skyExposure = 0.74f;
+        dawn.waterDeep = new Color(0.012f, 0.016f, 0.024f);
+        dawn.waterShallow = new Color(0.032f, 0.040f, 0.052f);
+        dawn.vignetteStrength = 0.32f;
         ApplyBlackwaterAtmosphereState(dawn);
     }
 
@@ -1670,8 +2127,52 @@ public class GraveEpilogueCutscene : MonoBehaviour
         }
     }
 
-    private Transform FindOrStageBoyOnPier()
+    private void HideAllHarborNpcsAndCoolers(bool keepBoyOnPier = false)
     {
+        // Hide ALL HarborNPCs (Foreman Vance, Barnaby, Rusty Pete, Sister Mara, etc.), optionally keeping BoyOnPier untouched
+        HarborNPC[] allNpcs = FindObjectsByType<HarborNPC>(FindObjectsInactive.Exclude);
+        for (int i = 0; i < allNpcs.Length; i++)
+        {
+            HarborNPC npc = allNpcs[i];
+            if (npc == null) continue;
+            if (keepBoyOnPier && npc.role == HarborNPC.NPCRole.BoyOnPier) continue;
+            if (npc.gameObject.activeSelf)
+            {
+                npc.gameObject.SetActive(false);
+                if (!hiddenEnding2Npcs.Contains(npc.gameObject)) hiddenEnding2Npcs.Add(npc.gameObject);
+            }
+        }
+
+        // Hide Fishmonger NPC as well so no stray background NPC stands near the pier/house
+        FishmongerNPC[] mongers = FindObjectsByType<FishmongerNPC>(FindObjectsInactive.Exclude);
+        for (int i = 0; i < mongers.Length; i++)
+        {
+            if (mongers[i] != null && mongers[i].gameObject.activeSelf)
+            {
+                mongers[i].gameObject.SetActive(false);
+                if (!hiddenEnding2Npcs.Contains(mongers[i].gameObject)) hiddenEnding2Npcs.Add(mongers[i].gameObject);
+            }
+        }
+
+        // Hide ALL Fish Cooler instances so he never carries or leaves a floating cooler during Ending 2 / Ending 3
+        FishBoxChest[] coolers = FindObjectsByType<FishBoxChest>(FindObjectsInactive.Exclude);
+        for (int i = 0; i < coolers.Length; i++)
+        {
+            if (coolers[i] != null)
+            {
+                if (coolers[i].IsCarriedByPlayer) coolers[i].PlaceOnDefaultTable();
+                if (coolers[i].gameObject.activeSelf)
+                {
+                    coolers[i].gameObject.SetActive(false);
+                    if (!hiddenEndingCoolers.Contains(coolers[i].gameObject)) hiddenEndingCoolers.Add(coolers[i].gameObject);
+                }
+            }
+        }
+    }
+
+    private Transform FindOrStageOriginalBoyOnPier()
+    {
+        // Preserve the exact original BoyOnPier NPC model untouched (dark grey hoodie & dark pants)
         HarborNPC[] npcs = FindObjectsByType<HarborNPC>(FindObjectsInactive.Include);
         for (int i = 0; i < npcs.Length; i++)
         {
@@ -1682,10 +2183,9 @@ public class GraveEpilogueCutscene : MonoBehaviour
                 savedBoyRot = cachedBoyTf.rotation;
                 savedBoyScale = cachedBoyTf.localScale;
                 cachedBoyTf.gameObject.SetActive(true);
-                // Scale to child proportions for the "Boy in the yellow raincoat" ending shot
-                cachedBoyTf.localScale = savedBoyScale * 0.78f;
-                // Face the boy toward the drifting boat / black water
-                Vector3 lookDir = new Vector3(4.35f, cachedBoyTf.position.y, 14.2f) - cachedBoyTf.position;
+
+                // Face him naturally toward the empty boat / dark water beside the pier
+                Vector3 lookDir = new Vector3(4.35f, cachedBoyTf.position.y, 14.0f) - cachedBoyTf.position;
                 lookDir.y = 0f;
                 if (lookDir.sqrMagnitude > 0.01f)
                 {
@@ -1695,11 +2195,11 @@ public class GraveEpilogueCutscene : MonoBehaviour
             }
         }
 
-        // Fallback: spawn a temporary Boy in Yellow Raincoat at the pier edge
+        // Fallback: spawn the original BoyOnPier NPC if not currently in scene
         GameObject boyObj = BlackwaterNpcFactory.SpawnNpc(
             HarborNPC.NPCRole.BoyOnPier,
             HarborPathwayBuilder.BoyOnPierPos,
-            Quaternion.Euler(0f, 35f, 0f));
+            Quaternion.Euler(0f, 65f, 0f));
         if (boyObj != null)
         {
             spawnedObjects.Add(boyObj);
@@ -1708,74 +2208,107 @@ public class GraveEpilogueCutscene : MonoBehaviour
         return null;
     }
 
-    private void AttachBoyWaveArm(Transform boyTf)
+    private static void AttachNormalizedToBone(GameObject prop, Transform bone, Vector3 worldMetersOffset, Quaternion localRot, Vector3 worldMetersScale)
     {
-        if (boyTf == null || boyWaveArmPivot != null || boyWaveRightUpperArm != null) return;
+        if (prop == null || bone == null) return;
+        Vector3 lossy = bone.lossyScale;
+        float invX = Mathf.Abs(lossy.x) > 0.0001f ? 1f / Mathf.Abs(lossy.x) : 1f;
+        float invY = Mathf.Abs(lossy.y) > 0.0001f ? 1f / Mathf.Abs(lossy.y) : 1f;
+        float invZ = Mathf.Abs(lossy.z) > 0.0001f ? 1f / Mathf.Abs(lossy.z) : 1f;
 
-        // Prefer animating the Boy's real 3D humanoid arm bones instead of spawning a primitive yellow capsule arm
+        prop.transform.SetParent(bone, false);
+        prop.transform.localPosition = new Vector3(worldMetersOffset.x * invX, worldMetersOffset.y * invY, worldMetersOffset.z * invZ);
+        prop.transform.localRotation = localRot;
+        prop.transform.localScale = new Vector3(worldMetersScale.x * invX, worldMetersScale.y * invY, worldMetersScale.z * invZ);
+    }
+
+    private void BuildDawnWaterRipples(Vector3 waterCenter)
+    {
+        dawnRippleLines.Clear();
+        dawnRippleOrigin = waterCenter;
+
+        GameObject root = new GameObject("Epilogue_GoldenDawnWaterRipples");
+        root.transform.position = waterCenter;
+        spawnedObjects.Add(root);
+
+        Shader unlit = Shader.Find("Sprites/Default")
+            ?? Shader.Find("Universal Render Pipeline/Unlit");
+
+        for (int i = 0; i < 3; i++)
+        {
+            GameObject ringObj = new GameObject($"DawnRippleRing_{i}");
+            ringObj.transform.SetParent(root.transform, false);
+            LineRenderer lr = ringObj.AddComponent<LineRenderer>();
+            lr.useWorldSpace = true;
+            lr.loop = true;
+            lr.positionCount = 40;
+            lr.startWidth = 0.032f;
+            lr.endWidth = 0.032f;
+            lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            lr.receiveShadows = false;
+            if (unlit != null)
+            {
+                lr.material = new Material(unlit);
+            }
+            Color c = new Color(0.92f, 0.80f, 0.56f, 0.30f);
+            lr.startColor = c;
+            lr.endColor = c;
+            dawnRippleLines.Add(lr);
+        }
+    }
+
+    private void AttachBoyWaveArm(Transform boyTf, bool startWavingImmediately = true)
+    {
+        if (boyTf == null) return;
+        boyWaveActorRoot = boyTf;
+        boyWaveStartTime = Time.unscaledTime;
+        boyWaveActive = startWavingImmediately;
+
+        // Wire the Child's real 3D humanoid head, neck, left arm (relaxed) & right arm (gentle wave)
         Animator[] anims = boyTf.GetComponentsInChildren<Animator>(true);
         for (int i = 0; i < anims.Length; i++)
         {
             Animator a = anims[i];
             if (a != null && a.isHuman)
             {
-                Transform upper = a.GetBoneTransform(HumanBodyBones.RightUpperArm);
-                Transform lower = a.GetBoneTransform(HumanBodyBones.RightLowerArm);
-                Transform hand = a.GetBoneTransform(HumanBodyBones.RightHand);
-                if (upper != null && lower != null && hand != null)
+                boyWaveNeck = a.GetBoneTransform(HumanBodyBones.Neck);
+                boyWaveHead = a.GetBoneTransform(HumanBodyBones.Head);
+                boyWaveLeftUpperArm = a.GetBoneTransform(HumanBodyBones.LeftUpperArm);
+                boyWaveLeftLowerArm = a.GetBoneTransform(HumanBodyBones.LeftLowerArm);
+                boyWaveLeftHand = a.GetBoneTransform(HumanBodyBones.LeftHand);
+                boyWaveRightUpperArm = a.GetBoneTransform(HumanBodyBones.RightUpperArm);
+                boyWaveRightLowerArm = a.GetBoneTransform(HumanBodyBones.RightLowerArm);
+                boyWaveRightHand = a.GetBoneTransform(HumanBodyBones.RightHand);
+                if (boyWaveRightUpperArm != null && boyWaveRightLowerArm != null && boyWaveRightHand != null)
                 {
-                    boyWaveActorRoot = boyTf;
-                    boyWaveRightUpperArm = upper;
-                    boyWaveRightLowerArm = lower;
-                    boyWaveRightHand = hand;
-                    boyWaveStartTime = Time.unscaledTime;
                     return;
                 }
             }
         }
 
         // Secondary lookup by Mixamo bone name if humanoid avatar isn't exposed on the Animator
-        Transform namedUpper = FindChildTransformRecursive(boyTf, "mixamorig:RightArm");
-        Transform namedLower = FindChildTransformRecursive(boyTf, "mixamorig:RightForeArm");
-        Transform namedHand = FindChildTransformRecursive(boyTf, "mixamorig:RightHand");
-        if (namedUpper != null && namedLower != null && namedHand != null)
-        {
-            boyWaveActorRoot = boyTf;
-            boyWaveRightUpperArm = namedUpper;
-            boyWaveRightLowerArm = namedLower;
-            boyWaveRightHand = namedHand;
-            boyWaveStartTime = Time.unscaledTime;
-            return;
-        }
-
-        // Never attach a floating primitive capsule arm onto a 3D CharacterModel
-        if (boyTf.Find("CharacterModel") != null || boyTf.GetComponentInChildren<SkinnedMeshRenderer>(true) != null)
-        {
-            return;
-        }
-
-        // Legacy primitive capsule fallback ONLY when no 3D character model is present
-        GameObject pivot = new GameObject("Epilogue_BoyWaveArmPivot");
-        pivot.transform.SetParent(boyTf, false);
-        pivot.transform.localPosition = new Vector3(0.28f, 1.02f, 0.06f);
-        boyWaveArmBaseRot = Quaternion.Euler(14f, 0f, -142f);
-        pivot.transform.localRotation = boyWaveArmBaseRot;
-
-        Material coatMat = MakeLitMat(new Color(0.94f, 0.77f, 0.10f), 0.35f, 0f);
-        Material handMat = MakeLitMat(new Color(0.84f, 0.74f, 0.66f), 0.25f, 0f);
-        CreatePropPart("Sleeve", PrimitiveType.Capsule, pivot.transform, new Vector3(0f, -0.20f, 0f), new Vector3(0.14f, 0.24f, 0.14f), Quaternion.identity, coatMat);
-        CreatePropPart("Hand", PrimitiveType.Sphere, pivot.transform, new Vector3(0f, -0.44f, 0f), new Vector3(0.11f, 0.11f, 0.11f), Quaternion.identity, handMat);
-
-        spawnedObjects.Add(pivot);
-        boyWaveArmPivot = pivot.transform;
+        boyWaveNeck = FindChildTransformRecursive(boyTf, "mixamorig:Neck");
+        boyWaveHead = FindChildTransformRecursive(boyTf, "mixamorig:Head");
+        boyWaveLeftUpperArm = FindChildTransformRecursive(boyTf, "mixamorig:LeftArm");
+        boyWaveLeftLowerArm = FindChildTransformRecursive(boyTf, "mixamorig:LeftForeArm");
+        boyWaveLeftHand = FindChildTransformRecursive(boyTf, "mixamorig:LeftHand");
+        boyWaveRightUpperArm = FindChildTransformRecursive(boyTf, "mixamorig:RightArm");
+        boyWaveRightLowerArm = FindChildTransformRecursive(boyTf, "mixamorig:RightForeArm");
+        boyWaveRightHand = FindChildTransformRecursive(boyTf, "mixamorig:RightHand");
     }
 
     private void ClearBoyRealArmWave()
     {
         boyWaveActorRoot = null;
+        boyWaveNeck = null;
+        boyWaveHead = null;
+        boyWaveLeftUpperArm = null;
+        boyWaveLeftLowerArm = null;
+        boyWaveLeftHand = null;
         boyWaveRightUpperArm = null;
         boyWaveRightLowerArm = null;
         boyWaveRightHand = null;
+        boyWaveActive = false;
     }
 
     private static Transform FindChildTransformRecursive(Transform parent, string targetName)
@@ -1803,15 +2336,28 @@ public class GraveEpilogueCutscene : MonoBehaviour
         }
         hasSavedState = true;
 
-        // Clear ALL lingering shadow enemies AND any active Boss + Boss HUD bar so nothing intrudes on ending cutscenes!
+        // Clear ALL lingering shadow enemies AND ALL Boss instances (even dying/unregistered ones!) so NO glowing red boss ever remains on the dock!
         EnemySpawner spawner = FindAnyObjectByType<EnemySpawner>();
         if (spawner != null) spawner.ClearAllEnemies();
-        for (int i = BossEnemy.ActiveBosses.Count - 1; i >= 0; i--)
+        BossEnemy[] allBosses = FindObjectsByType<BossEnemy>(FindObjectsInactive.Include);
+        for (int i = 0; i < allBosses.Length; i++)
         {
-            BossEnemy boss = BossEnemy.ActiveBosses[i];
-            if (boss != null) Destroy(boss.gameObject);
+            if (allBosses[i] != null) Destroy(allBosses[i].gameObject);
         }
         BossEnemy.ActiveBosses.Clear();
+        ShadowEnemy[] allShadows = FindObjectsByType<ShadowEnemy>(FindObjectsInactive.Include);
+        for (int i = 0; i < allShadows.Length; i++)
+        {
+            if (allShadows[i] != null) Destroy(allShadows[i].gameObject);
+        }
+        EnemyHorrorMotionOverlay.ClearAllActiveBursts();
+        GameObject strayMorningFade = GameObject.Find("BossEnding2MorningFadeCanvas");
+        if (strayMorningFade != null) Destroy(strayMorningFade);
+        GameObject strayUnderwaterVeil = GameObject.Find("ConsumedUnderwaterVeilCanvas");
+        if (strayUnderwaterVeil != null) Destroy(strayUnderwaterVeil);
+        Shader.SetGlobalVector("_BlackwaterBloodPool", Vector4.zero);
+        Shader.SetGlobalFloat("_BlackwaterWaveCalm", 0f);
+        InsanityManager.Instance?.ClearCinematicAtmosphereOverride();
         DeadweightHUD.Instance?.HideBossBar();
         DeadweightHUD.Instance?.HidePrompt();
 
@@ -1995,6 +2541,16 @@ public class GraveEpilogueCutscene : MonoBehaviour
             if (hiddenEnding2Npcs[i] != null) hiddenEnding2Npcs[i].SetActive(true);
         }
         hiddenEnding2Npcs.Clear();
+
+        for (int i = 0; i < hiddenEndingCoolers.Count; i++)
+        {
+            if (hiddenEndingCoolers[i] != null) hiddenEndingCoolers[i].SetActive(true);
+        }
+        hiddenEndingCoolers.Clear();
+
+        fishermanPoseMode = FishermanEnding2PoseMode.None;
+        playerStandingOnEnding2Boat = false;
+        StopBoatEngineHumSfx();
 
         if (cachedBoat != null)
         {
@@ -2225,12 +2781,15 @@ public class GraveEpilogueCutscene : MonoBehaviour
         Material capMat = MakeLitMat(new Color(0.92f, 0.93f, 0.94f), 0.45f, 0.02f);
         Material labelMat = MakeLitMat(new Color(0.86f, 0.92f, 0.86f), 0.20f, 0f);
         Material crossMat = MakeLitMat(new Color(0.18f, 0.62f, 0.38f), 0.30f, 0f);
+        Material pillMat = MakeLitMat(new Color(0.98f, 0.98f, 0.96f), 0.55f, 0f, new Color(0.14f, 0.14f, 0.12f));
 
-        CreatePropPart("Bottle", PrimitiveType.Cylinder, root.transform, Vector3.zero, new Vector3(0.075f, 0.09f, 0.075f), Quaternion.identity, amberMat);
-        CreatePropPart("Label", PrimitiveType.Cylinder, root.transform, Vector3.zero, new Vector3(0.078f, 0.045f, 0.078f), Quaternion.identity, labelMat);
-        CreatePropPart("Cap", PrimitiveType.Cylinder, root.transform, new Vector3(0f, 0.095f, 0f), new Vector3(0.068f, 0.022f, 0.068f), Quaternion.identity, capMat);
-        CreatePropPart("CrossH", PrimitiveType.Cube, root.transform, new Vector3(0f, 0f, 0.041f), new Vector3(0.032f, 0.010f, 0.004f), Quaternion.identity, crossMat);
-        CreatePropPart("CrossV", PrimitiveType.Cube, root.transform, new Vector3(0f, 0f, 0.041f), new Vector3(0.010f, 0.032f, 0.004f), Quaternion.identity, crossMat);
+        CreatePropPart("Bottle", PrimitiveType.Cylinder, root.transform, Vector3.zero, new Vector3(0.068f, 0.082f, 0.068f), Quaternion.identity, amberMat);
+        CreatePropPart("Label", PrimitiveType.Cylinder, root.transform, Vector3.zero, new Vector3(0.071f, 0.040f, 0.071f), Quaternion.identity, labelMat);
+        CreatePropPart("Cap", PrimitiveType.Cylinder, root.transform, new Vector3(0f, 0.086f, 0f), new Vector3(0.060f, 0.020f, 0.060f), Quaternion.identity, capMat);
+        CreatePropPart("CrossH", PrimitiveType.Cube, root.transform, new Vector3(0f, 0f, 0.037f), new Vector3(0.028f, 0.009f, 0.004f), Quaternion.identity, crossMat);
+        CreatePropPart("CrossV", PrimitiveType.Cube, root.transform, new Vector3(0f, 0f, 0.037f), new Vector3(0.009f, 0.028f, 0.004f), Quaternion.identity, crossMat);
+        // Small white Sanity Pill clearly visible pinched at the fingertips above the bottle
+        CreatePropPart("SanityPill", PrimitiveType.Capsule, root.transform, new Vector3(0.028f, 0.115f, 0.015f), new Vector3(0.018f, 0.016f, 0.018f), Quaternion.Euler(45f, 20f, 0f), pillMat);
         return root;
     }
 
@@ -2289,10 +2848,8 @@ public class GraveEpilogueCutscene : MonoBehaviour
         Transform handBone = (anim != null && anim.isHuman) ? anim.GetBoneTransform(HumanBodyBones.RightHand) : null;
         if (handBone != null)
         {
-            prop.transform.SetParent(handBone, false);
-            prop.transform.localPosition = boneOffset;
-            prop.transform.localRotation = Quaternion.Euler(22f, 0f, -15f);
-            prop.transform.localScale = Vector3.one * scale;
+            // Cancel out FBX Mixamo/Blender bone lossyScale (often 100x!) so handheld props stay strictly true-to-life size
+            AttachNormalizedToBone(prop, handBone, boneOffset, Quaternion.Euler(22f, 0f, -15f), Vector3.one * scale);
         }
         else
         {
@@ -2450,19 +3007,122 @@ public class GraveEpilogueCutscene : MonoBehaviour
 
     private void CleanupSpawnedObjects()
     {
+        DeadweightVfxManager.Instance?.SetEnding3RollingDawnMist(false, Vector3.zero);
         flickeringLights.Clear();
         flickeringBaseIntensities.Clear();
+        dawnRippleLines.Clear();
         bouquetInstance = null;
         boyWaveArmPivot = null;
         ClearBoyRealArmWave();
+        fishermanPoseMode = FishermanEnding2PoseMode.None;
+        playerStandingOnEnding2Boat = false;
         boatGentleBobActive = false;
         activeDriftingBoat = null;
+        StopBoatEngineHumSfx();
 
         for (int i = 0; i < spawnedObjects.Count; i++)
         {
             if (spawnedObjects[i] != null) Destroy(spawnedObjects[i]);
         }
         spawnedObjects.Clear();
+    }
+
+    // =============================================================================
+    // SYNTHESIZED CUTSCENE AUDIO (HEARTBEAT THUD, BOAT ENGINE HUM, DOCK BUMP)
+    // =============================================================================
+
+    private AudioSource EnsureCutsceneSfxSource()
+    {
+        if (cutsceneSfxSource == null)
+        {
+            cutsceneSfxSource = gameObject.AddComponent<AudioSource>();
+            cutsceneSfxSource.spatialBlend = 0f;
+            cutsceneSfxSource.playOnAwake = false;
+        }
+        return cutsceneSfxSource;
+    }
+
+    private void PlayHeartbeatThudSfx()
+    {
+        const int sr = 22050;
+        int samples = Mathf.RoundToInt(sr * 0.72f);
+        float[] data = new float[samples];
+        for (int i = 0; i < samples; i++)
+        {
+            float t = i / (float)sr;
+            // Double lub-dub sub-bass thump + dark shockwave transient
+            float beat1 = Mathf.Exp(-t * 14f) * Mathf.Sin(2f * Mathf.PI * Mathf.Lerp(95f, 38f, Mathf.Clamp01(t * 4f)) * t);
+            float t2 = Mathf.Max(0f, t - 0.24f);
+            float beat2 = t >= 0.24f ? Mathf.Exp(-t2 * 16f) * Mathf.Sin(2f * Mathf.PI * Mathf.Lerp(82f, 34f, Mathf.Clamp01(t2 * 4f)) * t2) * 0.85f : 0f;
+            data[i] = Mathf.Clamp((beat1 + beat2) * 0.92f, -0.98f, 0.98f);
+        }
+        AudioClip clip = AudioClip.Create("Ending2_HeartbeatThud", samples, 1, sr, false);
+        clip.SetData(data, 0);
+        EnsureCutsceneSfxSource().PlayOneShot(clip, 0.95f);
+    }
+
+    private void PlayWoodDockBumpSfx()
+    {
+        const int sr = 22050;
+        int samples = Mathf.RoundToInt(sr * 0.55f);
+        float[] data = new float[samples];
+        System.Random rng = new System.Random(42);
+        float lp = 0f;
+        for (int i = 0; i < samples; i++)
+        {
+            float t = i / (float)sr;
+            float env = Mathf.Exp(-t * 9.5f);
+            float thud = Mathf.Sin(2f * Mathf.PI * Mathf.Lerp(115f, 52f, Mathf.Clamp01(t * 5f)) * t);
+            float noise = (float)(rng.NextDouble() * 2.0 - 1.0);
+            lp += 0.08f * (noise - lp);
+            data[i] = Mathf.Clamp((thud * 0.55f + lp * 0.45f) * env * 0.78f, -0.95f, 0.95f);
+        }
+        AudioClip clip = AudioClip.Create("Ending3_WoodDockBump", samples, 1, sr, false);
+        clip.SetData(data, 0);
+        EnsureCutsceneSfxSource().PlayOneShot(clip, 0.75f);
+    }
+
+    private void StartBoatEngineHumSfx()
+    {
+        if (boatEngineLoopSource != null && boatEngineLoopSource.isPlaying) return;
+        if (boatEngineLoopSource == null)
+        {
+            boatEngineLoopSource = gameObject.AddComponent<AudioSource>();
+            boatEngineLoopSource.spatialBlend = 0f;
+            boatEngineLoopSource.loop = true;
+            boatEngineLoopSource.playOnAwake = false;
+        }
+
+        const int sr = 22050;
+        int samples = sr * 2;
+        float[] data = new float[samples];
+        System.Random rng = new System.Random(77);
+        float lp = 0f;
+        for (int i = 0; i < samples; i++)
+        {
+            float t = i / (float)sr;
+            // Warm fishing-boat diesel idle chug (harmonic low fundamental + soft chug modulation)
+            float chug = 0.72f + 0.28f * Mathf.Sin(2f * Mathf.PI * 6.5f * t);
+            float rumble = Mathf.Sin(2f * Mathf.PI * 46f * t) * 0.55f
+                         + Mathf.Sin(2f * Mathf.PI * 92f * t) * 0.28f
+                         + Mathf.Sin(2f * Mathf.PI * 138f * t) * 0.12f;
+            float noise = (float)(rng.NextDouble() * 2.0 - 1.0);
+            lp += 0.05f * (noise - lp);
+            data[i] = Mathf.Clamp((rumble * chug + lp * 0.22f) * 0.45f, -0.8f, 0.8f);
+        }
+        AudioClip clip = AudioClip.Create("Ending2_BoatEngineIdleHum", samples, 1, sr, false);
+        clip.SetData(data, 0);
+        boatEngineLoopSource.clip = clip;
+        boatEngineLoopSource.volume = 0.34f;
+        boatEngineLoopSource.Play();
+    }
+
+    private void StopBoatEngineHumSfx()
+    {
+        if (boatEngineLoopSource != null && boatEngineLoopSource.isPlaying)
+        {
+            boatEngineLoopSource.Stop();
+        }
     }
 
     // =============================================================================
@@ -2486,9 +3146,9 @@ public class GraveEpilogueCutscene : MonoBehaviour
                 "You swallow hard, force a smile at the empty dock, and step back onto your boat.",
             EndingCutsceneKind.ConsumedByTheDeep =>
                 "Your boat drifts back to the pier at dawn, engine dead, hull scarred. The tackle box is empty, and your gun lies rusted on the floorboards. There is no sign of you.\n\n" +
-                "At the edge of the dock, the Boy in the yellow raincoat looks down into the black water, smiles, and waves.\n\"Don't worry,\" he whispers to the ripples. \"He's with them now.\"",
+                "At the edge of the dock, the boy in the dark grey hoodie looks down into the black water, smiles, and waves.\n\"Don't worry,\" he whispers to the ripples. \"He's with them now.\"",
             _ =>
-                "Inside the basement were never bodies—only your wife's coat, your children's toys, and framed memories you couldn't bear to lose.\n\n" +
+                "Inside the basement were never bodies—only your wife's coat, your child's toys, and framed memories you couldn't bear to lose.\n\n" +
                 "Standing at their grave with fresh flowers in hand, you finally forgive yourself and smile at them."
         };
 

@@ -63,9 +63,8 @@ public class RifleShooter : MonoBehaviour
             || PlayerWaterSwimming.IsPlayerSwimming
             || (InsanityManager.Instance != null && InsanityManager.Instance.IsBedSequenceActive)) return;
 
-        bool aboardBoat = BoatController.ActiveBoat != null && BoatController.ActiveBoat.IsPlayerAboard;
         bool gunUnlocked = BlackwaterLoopManager.Instance == null || BlackwaterLoopManager.Instance.gunUnlocked;
-        bool carryingCooler = !aboardBoat && FishBoxChest.Instance != null && FishBoxChest.Instance.IsCarriedByPlayer;
+        bool carryingCooler = FishBoxChest.Instance != null && FishBoxChest.Instance.IsCarriedByPlayer;
         bool hasRifle = gunUnlocked && !carryingCooler && hotbar != null && hotbar.HasItemTypeEquipped(ItemType.Rifle);
         DeadweightHUD.Instance?.SetAmmoVisible(hasRifle && useMagazine);
 
@@ -93,6 +92,7 @@ public class RifleShooter : MonoBehaviour
         if (useMagazine && !infiniteAmmoOverride && currentAmmo <= 0)
         {
             if (audioSource != null && emptyClickClip != null) audioSource.PlayOneShot(emptyClickClip);
+            else DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.RifleEmptyClick, 0.72f);
             StartCoroutine(ReloadRoutine());
             return;
         }
@@ -108,17 +108,23 @@ public class RifleShooter : MonoBehaviour
         {
             audioSource.PlayOneShot(fireClip);
         }
+        else
+        {
+            DeadweightAudioManager.Instance?.PlaySfx3D(DeadweightAudioManager.SfxId.RifleShot, transform.position + Vector3.up * 1.4f, 0.92f);
+        }
 
         Camera cam = aimCamera != null ? aimCamera : Camera.main;
         if (cam == null) return;
 
         Ray ray = cam.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
         Vector3 muzzlePos = GetMuzzlePosition();
+        DeadweightVfxManager.Instance?.SpawnRifleMuzzleAndShell(muzzlePos, ray.direction, cam.transform.right);
         Vector3 endPoint = ray.origin + ray.direction * range;
 
         RaycastHit[] hits = Physics.RaycastAll(ray, range, hitMask, QueryTriggerInteraction.Ignore);
         System.Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
 
+        bool hitAnything = false;
         foreach (RaycastHit hit in hits)
         {
             // Ignore the player's own colliders
@@ -133,6 +139,7 @@ public class RifleShooter : MonoBehaviour
                 continue;
             }
 
+            hitAnything = true;
             endPoint = hit.point;
             IDamageable target = hit.collider.GetComponentInParent<IDamageable>();
             if (target != null)
@@ -144,8 +151,33 @@ public class RifleShooter : MonoBehaviour
                 float finalDamage = isHeadshot ? effectiveDamage * headshotMultiplier : effectiveDamage;
                 target.TakeDamage(finalDamage, hit.point, ray.direction);
                 DeadweightHUD.Instance?.ShowHitmarker(isHeadshot);
+                DeadweightAudioManager.Instance?.PlaySfx3D(DeadweightAudioManager.SfxId.ImpactEnemy, hit.point, 0.85f);
+                DeadweightVfxManager.Instance?.SpawnBulletImpact(hit.point, hit.normal, DeadweightVfxManager.ImpactKind.Enemy);
+            }
+            else
+            {
+                bool hitWater = hit.collider.gameObject.layer == LayerMask.NameToLayer("Water")
+                             || hit.point.y <= BlackwaterWaterPhysics.BaseWaterY + 0.35f;
+                DeadweightAudioManager.Instance?.PlaySfx3D(
+                    hitWater ? DeadweightAudioManager.SfxId.ImpactWater : DeadweightAudioManager.SfxId.ImpactRicochet,
+                    hit.point, 0.72f);
+                DeadweightVfxManager.Instance?.SpawnBulletImpact(
+                    hit.point, hit.normal,
+                    hitWater ? DeadweightVfxManager.ImpactKind.Water : DeadweightVfxManager.ImpactKind.HardSurface);
             }
             break;
+        }
+
+        if (!hitAnything && ray.direction.y < -0.02f)
+        {
+            float tWater = (BlackwaterWaterPhysics.BaseWaterY - ray.origin.y) / ray.direction.y;
+            if (tWater > 0.5f && tWater < range)
+            {
+                Vector3 waterHit = ray.origin + ray.direction * tWater;
+                endPoint = waterHit;
+                DeadweightAudioManager.Instance?.PlaySfx3D(DeadweightAudioManager.SfxId.ImpactWater, waterHit, 0.68f);
+                DeadweightVfxManager.Instance?.SpawnBulletImpact(waterHit, Vector3.up, DeadweightVfxManager.ImpactKind.Water);
+            }
         }
 
         StartCoroutine(ShowTracer(muzzlePos, endPoint));
@@ -157,6 +189,10 @@ public class RifleShooter : MonoBehaviour
         if (audioSource != null && reloadClip != null)
         {
             audioSource.PlayOneShot(reloadClip);
+        }
+        else
+        {
+            DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.RifleReload, 0.80f);
         }
 
         DeadweightHUD.Instance?.SetAmmoText("RELOADING...");
@@ -231,11 +267,19 @@ public class RifleShooter : MonoBehaviour
     /// </summary>
     public bool BotTryFireAt(Vector3 worldTargetPoint)
     {
+        if (hotbar == null) hotbar = FindAnyObjectByType<HotbarManager>();
+
+        // Strict weapon lock: never fire while swimming, while carrying the two-handed Fish Cooler, or without the Rifle equipped!
+        if (PlayerWaterSwimming.IsPlayerSwimming) return false;
+        if (FishBoxChest.Instance != null && FishBoxChest.Instance.IsCarriedByPlayer) return false;
+        if (hotbar != null && !hotbar.HasItemTypeEquipped(ItemType.Rifle)) return false;
+
         if (Time.time < nextFireTime || isReloading) return false;
 
         if (useMagazine && !infiniteAmmoOverride && currentAmmo <= 0)
         {
             if (audioSource != null && emptyClickClip != null) audioSource.PlayOneShot(emptyClickClip);
+            else DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.RifleEmptyClick, 0.72f);
             StartCoroutine(ReloadRoutine());
             return false;
         }
@@ -251,6 +295,10 @@ public class RifleShooter : MonoBehaviour
         {
             audioSource.PlayOneShot(fireClip);
         }
+        else
+        {
+            DeadweightAudioManager.Instance?.PlaySfx3D(DeadweightAudioManager.SfxId.RifleShot, transform.position + Vector3.up * 1.4f, 0.90f);
+        }
 
         Vector3 muzzlePos = GetMuzzlePosition();
         Camera cam = aimCamera != null ? aimCamera : Camera.main;
@@ -258,6 +306,8 @@ public class RifleShooter : MonoBehaviour
         Vector3 dir = (worldTargetPoint - rayOrigin);
         if (dir.sqrMagnitude < 0.0001f) dir = transform.forward;
         dir.Normalize();
+
+        DeadweightVfxManager.Instance?.SpawnRifleMuzzleAndShell(muzzlePos, dir, transform.right);
 
         Ray ray = new Ray(rayOrigin, dir);
         Vector3 endPoint = rayOrigin + dir * range;
@@ -287,6 +337,8 @@ public class RifleShooter : MonoBehaviour
                 float finalDamage = isHeadshot ? effectiveDamage * headshotMultiplier : effectiveDamage;
                 target.TakeDamage(finalDamage, hit.point, dir);
                 DeadweightHUD.Instance?.ShowHitmarker(isHeadshot);
+                DeadweightAudioManager.Instance?.PlaySfx3D(DeadweightAudioManager.SfxId.ImpactEnemy, hit.point, 0.85f);
+                DeadweightVfxManager.Instance?.SpawnBulletImpact(hit.point, hit.normal, DeadweightVfxManager.ImpactKind.Enemy);
                 hitDamageable = true;
             }
             break;

@@ -46,15 +46,15 @@ public class DeadweightInventory : MonoBehaviour
     public List<GearTier> rodTiers = new List<GearTier>
     {
         new GearTier { gearName = "Wooden Fishing Rod", description = "Starter rod. Reliable for calm waters.", price = 0, purchased = true },
-        new GearTier { gearName = "Fiberglass Rod", description = "25% faster bites & +1 reel power per tap.", price = FiberglassRodPrice, purchased = false },
-        new GearTier { gearName = "Carbon Deep-Sea Rod", description = "45% faster bites, +2 reel power & 50% less line slip.", price = CarbonRodPrice, purchased = false }
+        new GearTier { gearName = "Fiberglass Rod", description = "Faster bites, +18% reel power & 12% less line tension.", price = FiberglassRodPrice, purchased = false },
+        new GearTier { gearName = "Carbon Deep-Sea Rod", description = "Fastest bites, +38% reel power & 26% less line tension.", price = CarbonRodPrice, purchased = false }
     };
 
     public List<GearTier> gunTiers = new List<GearTier>
     {
-        new GearTier { gearName = "Old Hunting Rifle", description = "35 DMG, 12-round mag.", price = 0, purchased = true },
-        new GearTier { gearName = "Tactical Carbine", description = "55 DMG, 18-round mag, faster fire & reload.", price = TacticalCarbinePrice, purchased = false },
-        new GearTier { gearName = "Heavy Magnum Rifle", description = "90 DMG, 24-round mag, rapid fire & quick reload.", price = MagnumRiflePrice, purchased = false }
+        new GearTier { gearName = "Old Hunting Rifle", description = "38 DMG, 10-round mag, 1.45s reload.", price = 0, purchased = true },
+        new GearTier { gearName = "Tactical Carbine", description = "52 DMG, 15-round mag, faster fire & 1.15s reload.", price = TacticalCarbinePrice, purchased = false },
+        new GearTier { gearName = "Heavy Magnum Rifle", description = "68 DMG, 18-round mag, rapid fire & 0.95s reload.", price = MagnumRiflePrice, purchased = false }
     };
 
     [Header("Barnaby In-Game Perks")]
@@ -372,6 +372,7 @@ public class DeadweightInventory : MonoBehaviour
         }
         caughtItems.RemoveAt(bagIndex);
         storedFish.Add(item);
+        DeadweightAudioManager.Instance?.EaseBodyPartDread();
         OnInventoryChanged?.Invoke();
         DeadweightHUD.Instance?.UpdateBagSummary(caughtItems.Count, money);
         return true;

@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -172,6 +173,11 @@ public class EnemyHorrorMotionOverlay : MonoBehaviour
             useBloodMat: false);
     }
 
+    public static void ClearAllActiveBursts()
+    {
+        EnemyTransientVfxRunner.ClearAllActiveVfx();
+    }
+
     public void SpawnBurst(
         Vector3 origin,
         int count,
@@ -182,21 +188,22 @@ public class EnemyHorrorMotionOverlay : MonoBehaviour
         float duration,
         bool useBloodMat)
     {
-        if (!gameObject.activeInHierarchy) return;
-        StartCoroutine(BurstRoutine(origin, count, color, speed, upward, sizeRange, duration, useBloodMat));
+        Material mat = GetOrCreateBurstMaterial(color, useBloodMat);
+        EnemyTransientVfxRunner runner = EnemyTransientVfxRunner.Create("HorrorMistBurst", duration + 0.45f);
+        runner.RunRoutine(BurstRoutine(runner.transform, origin, count, mat, speed, upward, sizeRange, duration, useBloodMat));
     }
 
-    private IEnumerator BurstRoutine(
+    private static IEnumerator BurstRoutine(
+        Transform burstRoot,
         Vector3 origin,
         int count,
-        Color color,
+        Material mat,
         float speed,
         float upward,
         Vector2 sizeRange,
         float duration,
         bool useBloodMat)
     {
-        Material mat = GetOrCreateBurstMaterial(color, useBloodMat);
         Transform[] puffs = new Transform[count];
         Vector3[] vel = new Vector3[count];
         Vector3[] initScale = new Vector3[count];
@@ -205,6 +212,7 @@ public class EnemyHorrorMotionOverlay : MonoBehaviour
         {
             GameObject p = GameObject.CreatePrimitive(PrimitiveType.Sphere);
             p.name = "HorrorMistPuff";
+            p.transform.SetParent(burstRoot, false);
             Destroy(p.GetComponent<Collider>());
             Renderer r = p.GetComponent<Renderer>();
             if (r != null)
@@ -247,9 +255,9 @@ public class EnemyHorrorMotionOverlay : MonoBehaviour
             yield return null;
         }
 
-        for (int i = 0; i < count; i++)
+        if (burstRoot != null)
         {
-            if (puffs[i] != null) Destroy(puffs[i].gameObject);
+            Destroy(burstRoot.gameObject);
         }
     }
 
@@ -372,5 +380,54 @@ public class EnemyHorrorMotionOverlay : MonoBehaviour
         }
 
         sharedChaseHeartbeatSource.clip = sharedHeartbeatClip;
+    }
+}
+
+/// <summary>
+/// Standalone transient VFX host so enemy death/mist/spray bursts finish animating and self-destruct
+/// cleanly even after the owning ShadowEnemy or BossEnemy GameObject has been destroyed.
+/// </summary>
+public sealed class EnemyTransientVfxRunner : MonoBehaviour
+{
+    private static readonly List<GameObject> ActiveRoots = new List<GameObject>();
+    private readonly List<Material> ownedMaterials = new List<Material>();
+
+    public static EnemyTransientVfxRunner Create(string name, float maxLifetimeSeconds)
+    {
+        GameObject root = new GameObject(name);
+        EnemyTransientVfxRunner runner = root.AddComponent<EnemyTransientVfxRunner>();
+        ActiveRoots.Add(root);
+        Destroy(root, Mathf.Max(0.5f, maxLifetimeSeconds));
+        return runner;
+    }
+
+    public void TrackMaterial(Material mat)
+    {
+        if (mat != null) ownedMaterials.Add(mat);
+    }
+
+    public void RunRoutine(IEnumerator routine)
+    {
+        if (routine != null) StartCoroutine(routine);
+    }
+
+    public static void ClearAllActiveVfx()
+    {
+        for (int i = ActiveRoots.Count - 1; i >= 0; i--)
+        {
+            GameObject go = ActiveRoots[i];
+            if (go != null) Destroy(go);
+        }
+        ActiveRoots.Clear();
+    }
+
+    private void OnDestroy()
+    {
+        ActiveRoots.Remove(gameObject);
+        for (int i = 0; i < ownedMaterials.Count; i++)
+        {
+            if (ownedMaterials[i] != null) Destroy(ownedMaterials[i]);
+        }
+        ownedMaterials.Clear();
     }
 }

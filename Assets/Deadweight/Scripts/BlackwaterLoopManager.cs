@@ -352,6 +352,8 @@ public class BlackwaterLoopManager : MonoBehaviour
         sanityPills--;
         pillsUsedTotal++;
         RestoreSanity(pillRestoreAmount);
+        DeadweightAudioManager.Instance?.OnSanityPillTaken();
+        DeadweightVfxManager.Instance?.TriggerSanityPillRelief(1.55f);
         DeadweightHUD.Instance?.UpdateSanityPills(sanityPills);
         DeadweightHUD.Instance?.ShowNotification($"Took a Sanity Pill (+{Mathf.RoundToInt(pillRestoreAmount)}% Sanity). Pills left: {sanityPills}", 2.5f);
         return true;
@@ -537,7 +539,7 @@ public class BlackwaterLoopManager : MonoBehaviour
             bool bossActive = InsanityManager.Instance != null && (InsanityManager.Instance.IsBossActive || InsanityManager.Instance.IsBossCatchReady);
             if (bossActive)
             {
-                DeadweightHUD.Instance?.SetObjective("SURVIVE & FIGHT: Defeat the Manifestation on the water!");
+                DeadweightHUD.Instance?.SetObjective("SURVIVE & FIGHT: Defeat The Drowning Echo!");
                 yield return new WaitForSeconds(2.0f);
             }
             else
@@ -703,7 +705,7 @@ public class BlackwaterLoopManager : MonoBehaviour
         GameFlowManager.Instance?.TriggerGraveEnding(
             "ENDING 1: CLEAR WATERS",
             "After the truth of your guilt and the basement is laid to rest, she gently disappears from the water.\n\n" +
-            "Standing at your family's graves with fresh flowers in hand, the dark fog finally lifts and you smile peacefully at them.",
+            "Standing at your family's grave with fresh flowers in hand, the dark fog finally lifts and you smile peacefully at them.",
             door != null ? door.graveCameraViewPoint : null);
     }
 
@@ -722,7 +724,7 @@ public class BlackwaterLoopManager : MonoBehaviour
         GameFlowManager.Instance?.TriggerConsumedByTheDeepEnding(
             "ENDING 3: CONSUMED BY THE DEEP",
             "Your boat drifts back to the pier at dawn, engine dead, hull scarred. The tackle box is empty, and your gun lies rusted on the floorboards. There is no sign of you.\n\n" +
-            "At the edge of the dock, the Boy in the yellow raincoat looks down into the black water, smiles, and waves.\n" +
+            "At the edge of the dock, the boy in the dark grey hoodie looks down into the black water, smiles, and waves.\n" +
             "\"Don't worry,\" he whispers to the ripples. \"He's with them now.\"");
     }
 

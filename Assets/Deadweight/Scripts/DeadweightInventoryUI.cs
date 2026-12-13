@@ -285,7 +285,7 @@ public class DeadweightInventoryUI : MonoBehaviour
                 AddPerkShopButton(inv,
                     DeadweightMenuLobby.SupplyPerk.ReinforcedTackle,
                     "PERK: REINFORCED TACKLE",
-                    "Faster bites & easier boss reel struggle.",
+                    "Faster bites, +16% reel power, 14% less tension & easier boss reel.",
                     new Color(0.16f, 0.24f, 0.34f, 0.95f),
                     BlackwaterUITheme.IconNote);
 
@@ -312,7 +312,7 @@ public class DeadweightInventoryUI : MonoBehaviour
                 int spotCost = loop.boatSpotlightLevel == 0 ? 75 : 160;
                 string spotStatus = loop.boatSpotlightLevel >= 2 ? "MAX LEVEL" : $"UPGRADE ${spotCost}";
                 Button spotBtn = CreateListButton(shopListContainer,
-                    $"BOAT SPOTLIGHT Lv.{loop.boatSpotlightLevel}/2  [{spotStatus}]\n<size=14><color=#E5D8A8>Pierces dark sanity fog on the water (Sister Mara upgrade).</color></size>",
+                    $"BOAT SPOTLIGHT Lv.{loop.boatSpotlightLevel}/2  [{spotStatus}]\n<size=14><color=#E5D8A8>Pierces dark fog, lowers boat sanity drain & slows shadows in its beam.</color></size>",
                     new Color(0.22f, 0.21f, 0.14f, 0.95f), 76f, BlackwaterUITheme.IconSpotlight);
                 spotBtn.interactable = loop.boatSpotlightLevel < 2;
                 spotBtn.onClick.AddListener(() =>

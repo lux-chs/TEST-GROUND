@@ -11,6 +11,7 @@ public class UISliderDirectControl : MonoBehaviour
     private RectTransform rectTransform;
     private Canvas rootCanvas;
     private bool isDragging;
+    private int lastTickStep = -1;
 
     void Awake()
     {
@@ -38,6 +39,7 @@ public class UISliderDirectControl : MonoBehaviour
         if (Input.GetMouseButtonDown(0) && RectTransformUtility.RectangleContainsScreenPoint(rectTransform, mousePos, cam))
         {
             isDragging = true;
+            lastTickStep = Mathf.FloorToInt(slider.normalizedValue * 20f);
         }
 
         if (isDragging && Input.GetMouseButton(0))
@@ -49,6 +51,12 @@ public class UISliderDirectControl : MonoBehaviour
                 {
                     float t = Mathf.Clamp01((localPoint.x - r.xMin) / r.width);
                     slider.value = Mathf.Lerp(slider.minValue, slider.maxValue, t);
+                    int step = Mathf.FloorToInt(t * 20f); // 5% step ticks
+                    if (step != lastTickStep)
+                    {
+                        lastTickStep = step;
+                        DeadweightAudioManager.Instance?.PlayUi(DeadweightAudioManager.UiSfxId.SliderTick);
+                    }
                 }
             }
         }

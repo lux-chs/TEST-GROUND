@@ -80,6 +80,8 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
     private Image botAutoMoveBtnImg;
     private TextMeshProUGUI botGodModeBtnLabel;
     private Image botGodModeBtnImg;
+    private TextMeshProUGUI botHouseHideBtnLabel;
+    private Image botHouseHideBtnImg;
     private TextMeshProUGUI botEnding1Label;
     private Image botEnding1Img;
     private TextMeshProUGUI botEnding2Label;
@@ -776,7 +778,7 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
                 SetFreeCamActive(false);
                 ItemUnlockCutscene.PlayGearUpgradeUnlock(
                     "Fiberglass Rod",
-                    "25% faster bites & +1 reel power per tap.",
+                    "Faster bites, +18% reel power & 12% less line tension.",
                     ItemUnlockCutscene.ShowcasePropKind.FishingRod);
                 break;
 
@@ -1418,6 +1420,14 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
         });
         botGodModeBtnImg = botGodModeBtnLabel.transform.parent.GetComponent<Image>();
 
+        botHouseHideBtnLabel = CreateFullButton(parent, "HOUSE-HIDE BOSS SIM: OFF", new Color(0.28f, 0.24f, 0.32f, 1f), 31f, () =>
+        {
+            DeadweightAutoPlayBot bot = DeadweightAutoPlayBot.GetOrCreate();
+            bot.SetSimulateHouseHideBossFight(!bot.SimulateHouseHideBossFight);
+            RefreshBotCheatUI();
+        });
+        botHouseHideBtnImg = botHouseHideBtnLabel.transform.parent.GetComponent<Image>();
+
         CreateSectionHeader(parent, "CHOOSE TARGET ENDING FOR BOT");
         botEnding1Label = CreateFullButton(parent, "ENDING 1: CLEAR WATERS  [SELECTED]", new Color(0.22f, 0.46f, 0.34f, 1f), 34f, () =>
         {
@@ -1443,7 +1453,14 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
         CreateSectionHeader(parent, "QUICK BOT LAUNCH");
         CreateFullButton(parent, "SKIP TO DAY 5 BOSS & RUN BOT", new Color(0.46f, 0.20f, 0.38f, 1f), 35f, () =>
         {
-            DeadweightAutoPlayBot.GetOrCreate().StartDay5BossRunWithBot();
+            DeadweightAutoPlayBot bot = DeadweightAutoPlayBot.GetOrCreate();
+            bot.SetSimulateHouseHideBossFight(false);
+            bot.StartDay5BossRunWithBot();
+            RefreshBotCheatUI();
+        });
+        CreateFullButton(parent, "SIMULATE BOSS FIGHT (HIDE IN CABIN)", new Color(0.56f, 0.24f, 0.20f, 1f), 35f, () =>
+        {
+            DeadweightAutoPlayBot.GetOrCreate().StartDay5HouseHideBossSimWithBot();
             RefreshBotCheatUI();
         });
 
@@ -1493,6 +1510,11 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
         UpdateToggleButtonVisual(botGodModeBtnLabel, botGodModeBtnImg,
             godOn ? "GOD MODE + INF AMMO: ON" : "GOD MODE + INF AMMO: OFF",
             godOn ? new Color(0.58f, 0.48f, 0.20f, 1f) : new Color(0.26f, 0.26f, 0.30f, 1f));
+
+        bool hideSimOn = bot != null && bot.SimulateHouseHideBossFight;
+        UpdateToggleButtonVisual(botHouseHideBtnLabel, botHouseHideBtnImg,
+            hideSimOn ? "HOUSE-HIDE BOSS SIM: ON" : "HOUSE-HIDE BOSS SIM: OFF",
+            hideSimOn ? new Color(0.66f, 0.28f, 0.22f, 1f) : new Color(0.26f, 0.24f, 0.30f, 1f));
 
         bool e1 = end == DeadweightAutoPlayBot.TargetEnding.Ending1_ClearWaters;
         bool e2 = end == DeadweightAutoPlayBot.TargetEnding.Ending2_ThePillsLie;

@@ -96,6 +96,7 @@ public class SwingDoor : MonoBehaviour
     public void ToggleDoor()
     {
         isOpen = !isOpen;
+        DeadweightAudioManager.Instance?.PlaySfx3D(DeadweightAudioManager.SfxId.CabinDoorCreak, transform.position, 0.65f);
         ApplyLeafColliderState();
     }
 

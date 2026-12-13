@@ -72,6 +72,12 @@ public class DeadweightMenuLobby : MonoBehaviour
     [Header("Settings Controls")]
     public Slider volumeSlider;
     public TextMeshProUGUI volumeValueText;
+    public Slider musicVolumeSlider;
+    public TextMeshProUGUI musicVolumeValueText;
+    public Slider sfxVolumeSlider;
+    public TextMeshProUGUI sfxVolumeValueText;
+    public Slider uiVolumeSlider;
+    public TextMeshProUGUI uiVolumeValueText;
     public Slider sensitivitySlider;
     public TextMeshProUGUI sensitivityValueText;
     public Button fullscreenToggleButton;
@@ -287,12 +293,35 @@ public class DeadweightMenuLobby : MonoBehaviour
         BindButton(startRunButton, StartGameplayRun);
         BindButton(backToMenuButton, OpenMainMenu);
 
+        EnsureAudioBusSlidersInSettings();
+
         if (volumeSlider != null)
         {
             if (volumeSlider.GetComponent<UISliderDirectControl>() == null)
                 volumeSlider.gameObject.AddComponent<UISliderDirectControl>();
             volumeSlider.onValueChanged.RemoveAllListeners();
             volumeSlider.onValueChanged.AddListener(OnVolumeChanged);
+        }
+        if (musicVolumeSlider != null)
+        {
+            if (musicVolumeSlider.GetComponent<UISliderDirectControl>() == null)
+                musicVolumeSlider.gameObject.AddComponent<UISliderDirectControl>();
+            musicVolumeSlider.onValueChanged.RemoveAllListeners();
+            musicVolumeSlider.onValueChanged.AddListener(OnMusicVolumeChanged);
+        }
+        if (sfxVolumeSlider != null)
+        {
+            if (sfxVolumeSlider.GetComponent<UISliderDirectControl>() == null)
+                sfxVolumeSlider.gameObject.AddComponent<UISliderDirectControl>();
+            sfxVolumeSlider.onValueChanged.RemoveAllListeners();
+            sfxVolumeSlider.onValueChanged.AddListener(OnSfxVolumeChanged);
+        }
+        if (uiVolumeSlider != null)
+        {
+            if (uiVolumeSlider.GetComponent<UISliderDirectControl>() == null)
+                uiVolumeSlider.gameObject.AddComponent<UISliderDirectControl>();
+            uiVolumeSlider.onValueChanged.RemoveAllListeners();
+            uiVolumeSlider.onValueChanged.AddListener(OnUiVolumeChanged);
         }
         if (sensitivitySlider != null)
         {
@@ -321,9 +350,23 @@ public class DeadweightMenuLobby : MonoBehaviour
 
     private void InitializeSettingsValues()
     {
-        float vol = AudioListener.volume;
-        if (volumeSlider != null) volumeSlider.SetValueWithoutNotify(vol);
-        UpdateVolumeLabel(vol);
+        DeadweightAudioManager audio = DeadweightAudioManager.GetOrCreate();
+
+        float masterVol = audio != null ? audio.masterVolume : AudioListener.volume;
+        if (volumeSlider != null) volumeSlider.SetValueWithoutNotify(masterVol);
+        UpdateVolumeLabel(masterVol);
+
+        float musVol = audio != null ? audio.musicVolume : 0.65f;
+        if (musicVolumeSlider != null) musicVolumeSlider.SetValueWithoutNotify(musVol);
+        if (musicVolumeValueText != null) musicVolumeValueText.text = $"{Mathf.RoundToInt(musVol * 100f)}%";
+
+        float sfxVol = audio != null ? audio.sfxVolume : 0.85f;
+        if (sfxVolumeSlider != null) sfxVolumeSlider.SetValueWithoutNotify(sfxVol);
+        if (sfxVolumeValueText != null) sfxVolumeValueText.text = $"{Mathf.RoundToInt(sfxVol * 100f)}%";
+
+        float uiVol = audio != null ? audio.uiVolume : 0.78f;
+        if (uiVolumeSlider != null) uiVolumeSlider.SetValueWithoutNotify(uiVol);
+        if (uiVolumeValueText != null) uiVolumeValueText.text = $"{Mathf.RoundToInt(uiVol * 100f)}%";
 
         float sens = orbitCam != null ? orbitCam.horizontalAimingSpeed : 6f;
         if (sensitivitySlider != null)
@@ -334,6 +377,91 @@ public class DeadweightMenuLobby : MonoBehaviour
         }
         UpdateSensitivityLabel(sens);
         UpdateFullscreenLabel();
+    }
+
+    private void EnsureAudioBusSlidersInSettings()
+    {
+        if (settingsPanel == null || volumeSlider == null) return;
+        Transform root = settingsPanel.transform;
+
+        // Reposition legacy pre-saved scene rows cleanly to fit all 4 volume bus sliders without overlap
+        SetAnchoredRowY(root.Find("VolLabel"), 0.82f);
+        SetAnchoredRowY(volumeSlider.transform, 0.82f);
+        SetAnchoredRowY(volumeValueText != null ? volumeValueText.transform : null, 0.82f);
+
+        if (musicVolumeSlider == null)
+        {
+            CreateClonedAudioBusRow(root, "Music", "MUSIC VOLUME", 0.75f, out musicVolumeSlider, out musicVolumeValueText);
+        }
+        if (sfxVolumeSlider == null)
+        {
+            CreateClonedAudioBusRow(root, "Sfx", "SFX VOLUME", 0.68f, out sfxVolumeSlider, out sfxVolumeValueText);
+        }
+        if (uiVolumeSlider == null)
+        {
+            CreateClonedAudioBusRow(root, "Ui", "UI VOLUME", 0.61f, out uiVolumeSlider, out uiVolumeValueText);
+        }
+
+        SetAnchoredRowY(root.Find("SensLabel"), 0.54f);
+        SetAnchoredRowY(sensitivitySlider != null ? sensitivitySlider.transform : null, 0.54f);
+        SetAnchoredRowY(sensitivityValueText != null ? sensitivityValueText.transform : null, 0.54f);
+        SetAnchoredRowY(fullscreenToggleButton != null ? fullscreenToggleButton.transform : null, 0.45f);
+        SetAnchoredRowY(root.Find("ControlsReference"), 0.26f);
+        SetAnchoredRowY(closeSettingsButton != null ? closeSettingsButton.transform : null, 0.09f);
+    }
+
+    private void CreateClonedAudioBusRow(Transform parent, string key, string labelTitle, float anchorY, out Slider outSlider, out TextMeshProUGUI outVal)
+    {
+        outSlider = null;
+        outVal = null;
+
+        Transform existingSlider = parent.Find($"{key}VolumeSlider");
+        if (existingSlider != null)
+        {
+            outSlider = existingSlider.GetComponent<Slider>();
+            Transform existingVal = parent.Find($"{key}VolumeValue");
+            if (existingVal != null) outVal = existingVal.GetComponent<TextMeshProUGUI>();
+            return;
+        }
+
+        Transform srcLabel = parent.Find("VolLabel");
+        if (srcLabel != null)
+        {
+            GameObject lblCopy = Instantiate(srcLabel.gameObject, parent);
+            lblCopy.name = $"{key}VolLabel";
+            TextMeshProUGUI tmp = lblCopy.GetComponent<TextMeshProUGUI>();
+            if (tmp != null) { tmp.text = labelTitle; tmp.fontSize = 19; }
+            SetAnchoredRowY(lblCopy.transform, anchorY);
+        }
+
+        GameObject sliderCopy = Instantiate(volumeSlider.gameObject, parent);
+        sliderCopy.name = $"{key}VolumeSlider";
+        outSlider = sliderCopy.GetComponent<Slider>();
+        if (outSlider != null)
+        {
+            outSlider.minValue = 0f;
+            outSlider.maxValue = 1f;
+        }
+        SetAnchoredRowY(sliderCopy.transform, anchorY);
+
+        if (volumeValueText != null)
+        {
+            GameObject valCopy = Instantiate(volumeValueText.gameObject, parent);
+            valCopy.name = $"{key}VolumeValue";
+            outVal = valCopy.GetComponent<TextMeshProUGUI>();
+            if (outVal != null) { outVal.text = "80%"; outVal.fontSize = 19; }
+            SetAnchoredRowY(valCopy.transform, anchorY);
+        }
+    }
+
+    private static void SetAnchoredRowY(Transform t, float anchorY)
+    {
+        if (t == null) return;
+        RectTransform rt = t as RectTransform;
+        if (rt == null) return;
+        rt.anchorMin = new Vector2(rt.anchorMin.x, anchorY);
+        rt.anchorMax = new Vector2(rt.anchorMax.x, anchorY);
+        rt.anchoredPosition = new Vector2(rt.anchoredPosition.x, 0f);
     }
 
     public void OpenMainMenu()
@@ -682,8 +810,8 @@ public class DeadweightMenuLobby : MonoBehaviour
         if (loadoutInfoText != null)
         {
             loadoutInfoText.text = slotIndex == 1
-                ? "<b>EQUIPPED PREVIEW: OLD FISHING ROD [Slot 2]</b>\nAim over water and hold [Left Click] to cast & reel catches ([Right Click] cancels)."
-                : "<b>EQUIPPED PREVIEW: HUNTING RIFLE [Slot 3]</b>\nHold [Right Click] to aim, then press [Left Click] to fire (12-round mag, [R] reload).";
+                ? "<b>EQUIPPED PREVIEW: WOODEN FISHING ROD [Slot 2]</b>\nAim over water and hold [Left Click] to cast & reel catches ([Right Click] cancels)."
+                : "<b>EQUIPPED PREVIEW: OLD HUNTING RIFLE [Slot 3]</b>\nHold [Right Click] to aim, then press [Left Click] to fire (10-round mag, [R] reload).";
         }
     }
 
@@ -1024,8 +1152,26 @@ public class DeadweightMenuLobby : MonoBehaviour
 
     private void OnVolumeChanged(float val)
     {
-        AudioListener.volume = Mathf.Clamp01(val);
+        DeadweightAudioManager.GetOrCreate()?.SetMasterVolume(Mathf.Clamp01(val));
         UpdateVolumeLabel(val);
+    }
+
+    private void OnMusicVolumeChanged(float val)
+    {
+        DeadweightAudioManager.GetOrCreate()?.SetMusicVolume(Mathf.Clamp01(val));
+        if (musicVolumeValueText != null) musicVolumeValueText.text = $"{Mathf.RoundToInt(val * 100f)}%";
+    }
+
+    private void OnSfxVolumeChanged(float val)
+    {
+        DeadweightAudioManager.GetOrCreate()?.SetSfxVolume(Mathf.Clamp01(val));
+        if (sfxVolumeValueText != null) sfxVolumeValueText.text = $"{Mathf.RoundToInt(val * 100f)}%";
+    }
+
+    private void OnUiVolumeChanged(float val)
+    {
+        DeadweightAudioManager.GetOrCreate()?.SetUiVolume(Mathf.Clamp01(val));
+        if (uiVolumeValueText != null) uiVolumeValueText.text = $"{Mathf.RoundToInt(val * 100f)}%";
     }
 
     private void UpdateVolumeLabel(float val)

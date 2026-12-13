@@ -16,6 +16,7 @@ public class UIButtonHoverFX : MonoBehaviour, IPointerClickHandler
     private Button button;
     private Vector3 initialScale = Vector3.one;
     private bool directPressedInside;
+    private bool wasHoveredLastFrame;
     private int lastEventSystemClickFrame = -1;
 
     void Awake()
@@ -31,6 +32,7 @@ public class UIButtonHoverFX : MonoBehaviour, IPointerClickHandler
     void OnEnable()
     {
         directPressedInside = false;
+        wasHoveredLastFrame = false;
         transform.localScale = initialScale;
         ApplyBaseColor();
     }
@@ -38,6 +40,32 @@ public class UIButtonHoverFX : MonoBehaviour, IPointerClickHandler
     public void OnPointerClick(PointerEventData eventData)
     {
         lastEventSystemClickFrame = Time.frameCount;
+        PlayButtonClickSound();
+    }
+
+    private void PlayButtonClickSound()
+    {
+        DeadweightAudioManager audio = DeadweightAudioManager.Instance;
+        if (audio == null) return;
+
+        string n = gameObject.name.ToLowerInvariant();
+        TMPro.TextMeshProUGUI tmp = GetComponentInChildren<TMPro.TextMeshProUGUI>(true);
+        string txt = tmp != null && !string.IsNullOrEmpty(tmp.text) ? tmp.text.ToLowerInvariant() : "";
+
+        if (n.Contains("back") || n.Contains("close") || n.Contains("cancel") || n.Contains("quit")
+            || txt.Contains("back") || txt.Contains("close") || txt.Contains("cancel"))
+        {
+            audio.PlayUi(DeadweightAudioManager.UiSfxId.Back);
+        }
+        else if (n.Contains("toggle") || n.Contains("fullscreen") || txt.Contains(": on") || txt.Contains(": off") || txt.Contains("windowed"))
+        {
+            bool turnedOn = txt.Contains(": off") || txt.Contains("windowed");
+            audio.PlayUi(turnedOn ? DeadweightAudioManager.UiSfxId.ToggleOn : DeadweightAudioManager.UiSfxId.ToggleOff);
+        }
+        else
+        {
+            audio.PlayUi(DeadweightAudioManager.UiSfxId.Click);
+        }
     }
 
     void LateUpdate()
@@ -48,6 +76,12 @@ public class UIButtonHoverFX : MonoBehaviour, IPointerClickHandler
 
         bool interactable = button == null || button.interactable;
         bool hovered = interactable && IsMouseInside();
+
+        if (hovered && !wasHoveredLastFrame)
+        {
+            DeadweightAudioManager.Instance?.PlayUi(DeadweightAudioManager.UiSfxId.Hover);
+        }
+        wasHoveredLastFrame = hovered;
 
         if (hovered && Input.GetMouseButtonDown(0))
         {
@@ -62,6 +96,7 @@ public class UIButtonHoverFX : MonoBehaviour, IPointerClickHandler
             if (hovered && interactable && button != null && Time.frameCount != lastEventSystemClickFrame)
             {
                 lastEventSystemClickFrame = Time.frameCount;
+                PlayButtonClickSound();
                 button.onClick.Invoke();
             }
         }

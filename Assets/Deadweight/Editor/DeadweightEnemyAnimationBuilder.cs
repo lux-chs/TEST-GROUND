@@ -20,7 +20,7 @@ public static class DeadweightEnemyAnimationBuilder
 
     private const string MixamoSwimPath = "Assets/Deadweight/Animations/Swimming.fbx";
     private const string MixamoTreadPath = "Assets/Deadweight/Animations/Treading_Water.fbx";
-    private const string StraightLegsRebuildPrefKey = "Deadweight_EnemyAnimStraightLegs_V7";
+    private const string StraightLegsRebuildPrefKey = "Deadweight_EnemyAnimStraightLegs_V9_FluidWraith";
 
     private static HashSet<string> validMuscles;
 
@@ -35,6 +35,12 @@ public static class DeadweightEnemyAnimationBuilder
         if (EditorPrefs.GetBool(StraightLegsRebuildPrefKey, false)) return;
         EditorPrefs.SetBool(StraightLegsRebuildPrefKey, true);
         BuildAllEnemyAndBossAnimations();
+    }
+
+    public static void BatchRebuildAllAnimations()
+    {
+        BuildAllEnemyAndBossAnimations();
+        Debug.Log("[Deadweight] BatchRebuildAllAnimations completed cleanly.");
     }
 
     [MenuItem("Tools/Deadweight/19. Rebuild Enemy & Boss Animations")]
@@ -56,29 +62,31 @@ public static class DeadweightEnemyAnimationBuilder
         AnimationClip enemyDeath  = SaveClip("Enemy_Death",  BuildEnemyDeathClip(),  loop: false);
 
         // 2. Generate all Boss clips
-        AnimationClip bossIdle       = SaveClip("Boss_Idle",           BuildBossIdleClip(),           loop: true);
-        AnimationClip bossChase      = SaveClip("Boss_Chase",          BuildBossChaseClip(),          loop: true);
-        AnimationClip bossRoar       = SaveClip("Boss_Roar",           BuildBossRoarClip(),           loop: false);
-        AnimationClip bossSlash      = SaveClip("Boss_AttackSlash",    BuildBossSlashClip(),          loop: false);
-        AnimationClip bossHeavySmash = SaveClip("Boss_HeavySmash",     BuildBossHeavySmashClip(),     loop: false);
-        AnimationClip bossTelegraph  = SaveClip("Boss_LungeTelegraph", BuildBossLungeTelegraphClip(), loop: false);
-        AnimationClip bossLungeAir   = SaveClip("Boss_LungeAir",       BuildBossLungeAirClip(),       loop: true);
-        AnimationClip bossKill       = SaveClip("Boss_Kill",           BuildBossKillClip(),           loop: false);
-        AnimationClip bossHit        = SaveClip("Boss_Hit",            BuildEnemyHitClip(),           loop: false);
-        AnimationClip bossFakeDeath  = SaveClip("Boss_FakeDeath",      BuildBossFakeDeathClip(),      loop: false);
-        AnimationClip bossResurrect  = SaveClip("Boss_Resurrect",      BuildBossResurrectClip(),      loop: false);
-        AnimationClip bossDeath      = SaveClip("Boss_Death",          BuildBossDeathClip(),          loop: false);
+        AnimationClip bossBreachEmerge = SaveClip("Boss_BreachEmerge",      BuildBossBreachEmergeClip(),      loop: false);
+        AnimationClip bossAct2Shriek   = SaveClip("Boss_Act2StaggerShriek", BuildBossAct2StaggerShriekClip(), loop: false);
+        AnimationClip bossIdle         = SaveClip("Boss_Idle",              BuildBossIdleClip(),              loop: true);
+        AnimationClip bossChase        = SaveClip("Boss_Chase",             BuildBossChaseClip(),             loop: true);
+        AnimationClip bossRoar         = SaveClip("Boss_Roar",              BuildBossRoarClip(),              loop: false);
+        AnimationClip bossSlash        = SaveClip("Boss_AttackSlash",       BuildBossSlashClip(),             loop: false);
+        AnimationClip bossHeavySmash   = SaveClip("Boss_HeavySmash",        BuildBossHeavySmashClip(),        loop: false);
+        AnimationClip bossTelegraph    = SaveClip("Boss_LungeTelegraph",    BuildBossLungeTelegraphClip(),    loop: false);
+        AnimationClip bossLungeAir     = SaveClip("Boss_LungeAir",          BuildBossLungeAirClip(),          loop: true);
+        AnimationClip bossKill         = SaveClip("Boss_Kill",              BuildBossKillClip(),              loop: false);
+        AnimationClip bossHit          = SaveClip("Boss_Hit",               BuildEnemyHitClip(),              loop: false);
+        AnimationClip bossFakeDeath    = SaveClip("Boss_FakeDeath",         BuildBossFakeDeathClip(),         loop: false);
+        AnimationClip bossResurrect    = SaveClip("Boss_Resurrect",         BuildBossResurrectClip(),         loop: false);
+        AnimationClip bossDeath        = SaveClip("Boss_Death",             BuildBossDeathClip(),             loop: false);
 
         AnimationClip swimClip  = LoadFirstClip(MixamoSwimPath) ?? enemyChase;
         AnimationClip treadClip = LoadFirstClip(MixamoTreadPath) ?? enemyIdle;
 
         // 3. Build AnimatorControllers
         BuildEnemyAnimatorController(enemySpawn, enemyIdle, enemyChase, swimClip, treadClip, enemyClimb, enemyAttack, enemyKill, enemyHit, enemyDeath);
-        BuildBossAnimatorController(bossIdle, bossChase, swimClip, bossRoar, bossSlash, bossHeavySmash, bossTelegraph, bossLungeAir, bossKill, bossHit, bossFakeDeath, bossResurrect, bossDeath);
+        BuildBossAnimatorController(bossBreachEmerge, bossAct2Shriek, bossIdle, bossChase, swimClip, bossRoar, bossSlash, bossHeavySmash, bossTelegraph, bossLungeAir, bossKill, bossHit, bossFakeDeath, bossResurrect, bossDeath);
 
         AssetDatabase.SaveAssets();
         AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
-        Debug.Log("[Deadweight] Built all 20 Enemy & Boss Humanoid AnimationClips and AnimatorControllers.");
+        Debug.Log("[Deadweight] Built all 22 Enemy & Boss Humanoid AnimationClips and AnimatorControllers.");
     }
 
     // -------------------------------------------------------------------------
@@ -225,6 +233,7 @@ public static class DeadweightEnemyAnimationBuilder
     }
 
     private static void BuildBossAnimatorController(
+        AnimationClip breachEmerge, AnimationClip act2StaggerShriek,
         AnimationClip idle, AnimationClip chase, AnimationClip swim,
         AnimationClip roar, AnimationClip slash, AnimationClip heavySmash,
         AnimationClip telegraph, AnimationClip lungeAir, AnimationClip kill,
@@ -238,6 +247,8 @@ public static class DeadweightEnemyAnimationBuilder
         ctrl.AddParameter("IsLunging", AnimatorControllerParameterType.Bool);
         ctrl.AddParameter("IsDead", AnimatorControllerParameterType.Bool);
         ctrl.AddParameter("ActIndex", AnimatorControllerParameterType.Int);
+        ctrl.AddParameter("BreachEmerge", AnimatorControllerParameterType.Trigger);
+        ctrl.AddParameter("Act2Unleash", AnimatorControllerParameterType.Trigger);
         ctrl.AddParameter("Roar", AnimatorControllerParameterType.Trigger);
         ctrl.AddParameter("Attack", AnimatorControllerParameterType.Trigger);
         ctrl.AddParameter("HeavyAttack", AnimatorControllerParameterType.Trigger);
@@ -250,21 +261,39 @@ public static class DeadweightEnemyAnimationBuilder
 
         AnimatorStateMachine sm = ctrl.layers[0].stateMachine;
 
-        AnimatorState stIdle      = sm.AddState("Idle",           new Vector3(240, 0, 0));    stIdle.motion = idle;
-        AnimatorState stChase     = sm.AddState("Chase",          new Vector3(520, 0, 0));    stChase.motion = chase; stChase.speed = 1.25f;
-        AnimatorState stSwim      = sm.AddState("Swimming",       new Vector3(520, 120, 0));  stSwim.motion = swim;   stSwim.speed = 1.40f;
-        AnimatorState stRoar      = sm.AddState("Roar",           new Vector3(0, -120, 0));   stRoar.motion = roar;
-        AnimatorState stSlash     = sm.AddState("AttackSlash",    new Vector3(240, -140, 0)); stSlash.motion = slash; stSlash.speed = 1.20f;
-        AnimatorState stHeavy     = sm.AddState("HeavySmash",     new Vector3(480, -140, 0)); stHeavy.motion = heavySmash; stHeavy.speed = 1.12f;
-        AnimatorState stTelegraph = sm.AddState("LungeTelegraph", new Vector3(240, 220, 0));  stTelegraph.motion = telegraph;
-        AnimatorState stLungeAir  = sm.AddState("LungeAir",       new Vector3(520, 220, 0));  stLungeAir.motion = lungeAir;
-        AnimatorState stHit       = sm.AddState("HitReact",       new Vector3(740, -140, 0)); stHit.motion = hit;
-        AnimatorState stKill      = sm.AddState("KillPlayer",     new Vector3(0, -240, 0));   stKill.motion = kill;
-        AnimatorState stFakeDeath = sm.AddState("FakeDeath",      new Vector3(0, 120, 0));    stFakeDeath.motion = fakeDeath;
-        AnimatorState stResurrect = sm.AddState("Resurrect",      new Vector3(0, 220, 0));    stResurrect.motion = resurrect;
-        AnimatorState stDeath     = sm.AddState("Death",          new Vector3(0, 340, 0));    stDeath.motion = death;
+        AnimatorState stBreach    = sm.AddState("BreachEmerge",       new Vector3(-240, 0, 0));    stBreach.motion = breachEmerge;
+        AnimatorState stAct2      = sm.AddState("Act2StaggerShriek",  new Vector3(-240, -120, 0)); stAct2.motion = act2StaggerShriek;
+        AnimatorState stIdle      = sm.AddState("Idle",               new Vector3(240, 0, 0));     stIdle.motion = idle;
+        AnimatorState stChase     = sm.AddState("Chase",              new Vector3(520, 0, 0));     stChase.motion = chase; stChase.speed = 1.25f;
+        AnimatorState stSwim      = sm.AddState("Swimming",           new Vector3(520, 120, 0));   stSwim.motion = swim;   stSwim.speed = 1.40f;
+        AnimatorState stRoar      = sm.AddState("Roar",               new Vector3(0, -120, 0));    stRoar.motion = roar;
+        AnimatorState stSlash     = sm.AddState("AttackSlash",        new Vector3(240, -140, 0));  stSlash.motion = slash; stSlash.speed = 1.20f;
+        AnimatorState stHeavy     = sm.AddState("HeavySmash",         new Vector3(480, -140, 0));  stHeavy.motion = heavySmash; stHeavy.speed = 1.12f;
+        AnimatorState stTelegraph = sm.AddState("LungeTelegraph",     new Vector3(240, 220, 0));   stTelegraph.motion = telegraph;
+        AnimatorState stLungeAir  = sm.AddState("LungeAir",           new Vector3(520, 220, 0));   stLungeAir.motion = lungeAir;
+        AnimatorState stHit       = sm.AddState("HitReact",           new Vector3(740, -140, 0));  stHit.motion = hit;
+        AnimatorState stKill      = sm.AddState("KillPlayer",         new Vector3(0, -240, 0));    stKill.motion = kill;
+        AnimatorState stFakeDeath = sm.AddState("FakeDeath",          new Vector3(0, 120, 0));     stFakeDeath.motion = fakeDeath;
+        AnimatorState stResurrect = sm.AddState("Resurrect",          new Vector3(0, 220, 0));     stResurrect.motion = resurrect;
+        AnimatorState stDeath     = sm.AddState("Death",              new Vector3(0, 340, 0));     stDeath.motion = death;
 
         sm.defaultState = stIdle;
+
+        // Breach Emerge (Act I Intro) -> Idle
+        var anyBreach = sm.AddAnyStateTransition(stBreach);
+        anyBreach.canTransitionToSelf = false; anyBreach.hasExitTime = false; anyBreach.duration = 0.06f;
+        anyBreach.AddCondition(AnimatorConditionMode.If, 0f, "BreachEmerge");
+        anyBreach.AddCondition(AnimatorConditionMode.IfNot, 0f, "IsDead");
+        var breachToIdle = stBreach.AddTransition(stIdle);
+        breachToIdle.hasExitTime = true; breachToIdle.exitTime = 0.94f; breachToIdle.duration = 0.18f;
+
+        // Act II Stagger + Head-Clutch + Shockwave Shriek -> Idle
+        var anyAct2 = sm.AddAnyStateTransition(stAct2);
+        anyAct2.canTransitionToSelf = false; anyAct2.hasExitTime = false; anyAct2.duration = 0.08f;
+        anyAct2.AddCondition(AnimatorConditionMode.If, 0f, "Act2Unleash");
+        anyAct2.AddCondition(AnimatorConditionMode.IfNot, 0f, "IsDead");
+        var act2ToIdle = stAct2.AddTransition(stIdle);
+        act2ToIdle.hasExitTime = true; act2ToIdle.exitTime = 0.95f; act2ToIdle.duration = 0.18f;
 
         // Idle <-> Chase <-> Swim
         var idleToChase = stIdle.AddTransition(stChase);
@@ -593,55 +622,123 @@ public static class DeadweightEnemyAnimationBuilder
     // BOSS-SPECIFIC HUMANOID ANIMATION CLIPS
     // -------------------------------------------------------------------------
 
-    private static AnimationClip BuildBossIdleClip()
+    private static AnimationClip BuildBossBreachEmergeClip()
     {
-        float T = 2.60f;
+        // Act I Breach Intro: eerie pale spectral figure rising smoothly out of boiling black water
+        float T = 1.75f;
         var b = new HumanoidClipBuilder(T);
-        b.SetRootY((0.00f, 0.94f), (1.30f, 1.00f), (T, 0.94f));
-        b.Set("Spine Front-Back",     (0.00f, -0.16f), (1.30f,  0.06f), (T, -0.16f));
-        b.Set("Chest Front-Back",     (0.00f, -0.14f), (1.30f,  0.10f), (T, -0.14f));
-        b.Set("Head Tilt Left-Right", (0.00f,  0.28f), (1.10f,  0.34f), (1.28f, -0.34f), (2.30f, -0.28f), (T,  0.28f));
-        b.Set("Head Nod Down-Up",     (0.00f,  0.06f), (1.30f,  0.18f), (T,  0.06f));
+        b.SetRootY((0.00f, 0.34f), (0.45f, 0.56f), (1.05f, 0.92f), (1.42f, 1.00f), (T, 0.94f));
+        b.SetRootPitchDegrees((0.00f, -18f), (0.65f, -10f), (1.25f, 4f), (T, 0f));
 
-        // Eerie floating wraith arms splayed out
-        b.Set("Left Arm Down-Up",      (0.00f, -0.12f), (1.30f,  0.08f), (T, -0.12f));
-        b.Set("Right Arm Down-Up",     (0.00f, -0.12f), (1.30f,  0.08f), (T, -0.12f));
-        b.Set("Left Arm Front-Back",   (0.00f,  0.24f), (1.30f,  0.38f), (T,  0.24f));
-        b.Set("Right Arm Front-Back",  (0.00f,  0.24f), (1.30f,  0.38f), (T,  0.24f));
-        b.Set("Left Forearm Stretch",  (0.00f,  0.62f), (1.30f,  0.74f), (T,  0.62f));
-        b.Set("Right Forearm Stretch", (0.00f,  0.62f), (1.30f,  0.74f), (T,  0.62f));
+        b.Set("Spine Front-Back",     (0.00f, -0.70f), (0.55f, -0.46f), (1.15f,  0.22f), (T, -0.16f));
+        b.Set("Chest Front-Back",     (0.00f, -0.64f), (0.60f, -0.36f), (1.20f,  0.28f), (T, -0.14f));
+        b.Set("Neck Nod Down-Up",     (0.00f, -0.72f), (0.62f, -0.32f), (1.18f,  0.40f), (T,  0.06f));
+        b.Set("Head Nod Down-Up",     (0.00f, -0.68f), (0.68f, -0.22f), (1.18f,  0.46f), (T,  0.06f));
+        b.Set("Head Tilt Left-Right", (0.00f,  0.18f), (0.65f, -0.26f), (1.22f,  0.30f), (T,  0.22f));
+
+        // Arms rise dripping from the water and settle cleanly down at sides into floating wraith drift
+        b.Set("Left Arm Down-Up",      (0.00f, -0.62f), (0.60f, -0.22f), (1.20f, -0.34f), (T, -0.68f));
+        b.Set("Right Arm Down-Up",     (0.00f, -0.62f), (0.60f, -0.22f), (1.20f, -0.34f), (T, -0.68f));
+        b.Set("Left Arm Front-Back",   (0.00f,  0.35f), (0.60f,  0.30f), (1.20f, -0.18f), (T, -0.08f));
+        b.Set("Right Arm Front-Back",  (0.00f,  0.35f), (0.60f,  0.30f), (1.20f, -0.18f), (T, -0.08f));
+        b.Set("Left Forearm Stretch",  (0.00f,  0.22f), (0.60f,  0.48f), (1.20f,  0.60f), (T,  0.54f));
+        b.Set("Right Forearm Stretch", (0.00f,  0.22f), (0.60f,  0.48f), (1.20f,  0.60f), (T,  0.54f));
         b.SetClawedHands(T);
 
-        // Standing/floating tall on straight legs (NEVER kneeling in Idle!)
-        b.Set("Left Lower Leg Stretch",  (0.00f,  0.92f), (1.30f,  0.88f), (T,  0.92f));
-        b.Set("Right Lower Leg Stretch", (0.00f,  0.90f), (1.30f,  0.94f), (T,  0.90f));
+        b.Set("Left Upper Leg Front-Back",  (0.00f,  0.42f), (0.85f,  0.14f), (T,  0.04f));
+        b.Set("Right Upper Leg Front-Back", (0.00f,  0.36f), (0.85f,  0.10f), (T,  0.02f));
+        b.Set("Left Lower Leg Stretch",     (0.00f,  0.18f), (0.85f,  0.76f), (T,  0.92f));
+        b.Set("Right Lower Leg Stretch",    (0.00f,  0.22f), (0.85f,  0.78f), (T,  0.90f));
+        return b.Build();
+    }
+
+    private static AnimationClip BuildBossAct2StaggerShriekClip()
+    {
+        // Act I -> Act II ("ACT II: UNLEASHED"): staggers backward, clutches head in agony, then unleashes a shockwave shriek!
+        float T = 2.20f;
+        var b = new HumanoidClipBuilder(T);
+        b.SetRootY((0.00f, 0.94f), (0.28f, 0.84f), (0.72f, 0.78f), (1.12f, 1.06f), (1.72f, 1.02f), (T, 0.94f));
+        b.SetRootPitchDegrees((0.00f, 0f), (0.28f, -12f), (0.72f, -6f), (1.14f, 10f), (1.74f, 6f), (T, 0f));
+
+        // Phase A (0.00 - 0.80): Stagger back & hunch clutching head; Phase B (0.80 - 1.75): Arch back in shockwave shriek
+        b.Set("Spine Front-Back",       (0.00f, -0.14f), (0.28f,  0.32f), (0.68f, -0.52f), (1.10f,  0.68f), (1.68f,  0.60f), (T, -0.22f));
+        b.Set("Chest Front-Back",       (0.00f, -0.12f), (0.28f,  0.36f), (0.68f, -0.58f), (1.10f,  0.74f), (1.68f,  0.66f), (T, -0.18f));
+        b.Set("Spine Twist Left-Right", (0.00f,  0.00f), (0.30f, -0.28f), (0.58f,  0.30f), (0.85f, -0.18f), (1.20f,  0.00f), (T,  0.00f));
+        b.Set("Neck Nod Down-Up",       (0.00f,  0.05f), (0.34f, -0.42f), (0.68f, -0.62f), (1.12f,  0.80f), (1.68f,  0.74f), (T,  0.08f));
+        b.Set("Head Nod Down-Up",       (0.00f,  0.06f), (0.34f, -0.50f), (0.68f, -0.68f), (1.12f,  0.88f), (1.42f,  0.78f), (1.68f, 0.86f), (T, 0.08f));
+        b.Set("Head Tilt Left-Right",   (0.00f,  0.00f), (0.26f, -0.45f), (0.48f,  0.48f), (0.70f, -0.42f), (1.12f,  0.16f), (1.42f, -0.18f), (T, 0.00f));
+
+        // Hands clutch head in agony (0.28 - 0.78), spread moderately for shockwave shriek (1.05 - 1.65), then lower cleanly to relaxed sides!
+        b.Set("Left Arm Down-Up",      (0.00f, -0.66f), (0.30f,  0.22f), (0.72f,  0.26f), (1.12f, -0.05f), (1.65f, -0.18f), (T, -0.68f));
+        b.Set("Right Arm Down-Up",     (0.00f, -0.66f), (0.30f,  0.22f), (0.72f,  0.26f), (1.12f, -0.05f), (1.65f, -0.18f), (T, -0.68f));
+        b.Set("Left Arm Front-Back",   (0.00f, -0.08f), (0.30f,  0.52f), (0.72f,  0.56f), (1.12f, -0.35f), (1.65f, -0.28f), (T, -0.08f));
+        b.Set("Right Arm Front-Back",  (0.00f, -0.08f), (0.30f,  0.52f), (0.72f,  0.56f), (1.12f, -0.35f), (1.65f, -0.28f), (T, -0.08f));
+        b.Set("Left Forearm Stretch",  (0.00f,  0.54f), (0.30f, -0.45f), (0.72f, -0.48f), (1.12f,  0.66f), (1.65f,  0.60f), (T,  0.54f));
+        b.Set("Right Forearm Stretch", (0.00f,  0.54f), (0.30f, -0.45f), (0.72f, -0.48f), (1.12f,  0.66f), (1.65f,  0.60f), (T,  0.54f));
+        b.SetClawedHands(T);
+
+        // Staggered stance legs -> planted tall for the shriek
+        b.Set("Left Upper Leg Front-Back",  (0.00f,  0.04f), (0.32f,  0.32f), (0.72f,  0.22f), (1.12f,  0.04f), (T,  0.06f));
+        b.Set("Right Upper Leg Front-Back", (0.00f,  0.02f), (0.32f, -0.22f), (0.72f, -0.14f), (1.12f,  0.02f), (T,  0.04f));
+        b.Set("Left Lower Leg Stretch",     (0.00f,  0.90f), (0.32f,  0.54f), (0.72f,  0.62f), (1.12f,  0.94f), (T,  0.92f));
+        b.Set("Right Lower Leg Stretch",    (0.00f,  0.92f), (0.32f,  0.68f), (0.72f,  0.70f), (1.12f,  0.94f), (T,  0.92f));
+        return b.Build();
+    }
+
+    private static AnimationClip BuildBossIdleClip()
+    {
+        // Haunting weightless floating wraith idle: arms hanging naturally at sides with gentle spectral drift (ZERO Y-pose!)
+        float T = 3.20f;
+        var b = new HumanoidClipBuilder(T);
+        b.SetRootY((0.00f, 0.94f), (1.60f, 1.02f), (T, 0.94f));
+        b.Set("Spine Front-Back",     (0.00f, -0.06f), (1.60f,  0.04f), (T, -0.06f));
+        b.Set("Chest Front-Back",     (0.00f, -0.05f), (1.60f,  0.06f), (T, -0.05f));
+        b.Set("Spine Left-Right",     (0.00f, -0.04f), (1.60f,  0.04f), (T, -0.04f));
+        b.Set("Head Tilt Left-Right", (0.00f,  0.10f), (1.60f, -0.10f), (T,  0.10f));
+        b.Set("Head Nod Down-Up",     (0.00f, -0.04f), (1.60f,  0.06f), (T, -0.04f));
+
+        // Relaxed hanging spectral arms at sides (-0.68 = comfortably down at sides, elbows softly bent)
+        b.Set("Left Arm Down-Up",      (0.00f, -0.68f), (1.60f, -0.60f), (T, -0.68f));
+        b.Set("Right Arm Down-Up",     (0.00f, -0.68f), (1.60f, -0.60f), (T, -0.68f));
+        b.Set("Left Arm Front-Back",   (0.00f, -0.08f), (1.60f,  0.04f), (T, -0.08f));
+        b.Set("Right Arm Front-Back",  (0.00f, -0.08f), (1.60f,  0.04f), (T, -0.08f));
+        b.Set("Left Forearm Stretch",  (0.00f,  0.54f), (1.60f,  0.64f), (T,  0.54f));
+        b.Set("Right Forearm Stretch", (0.00f,  0.54f), (1.60f,  0.64f), (T,  0.54f));
+        b.SetClawedHands(T);
+
+        b.Set("Left Upper Leg Front-Back",  (0.00f, -0.04f), (1.60f, -0.08f), (T, -0.04f));
+        b.Set("Right Upper Leg Front-Back", (0.00f, -0.06f), (1.60f, -0.02f), (T, -0.06f));
+        b.Set("Left Lower Leg Stretch",     (0.00f,  0.86f), (1.60f,  0.80f), (T,  0.86f));
+        b.Set("Right Lower Leg Stretch",    (0.00f,  0.84f), (1.60f,  0.88f), (T,  0.84f));
         return b.Build();
     }
 
     private static AnimationClip BuildBossChaseClip()
     {
-        // High-intensity terrifying boss charge (faster, wider, arms reaching ravenously!)
-        float T = 0.56f;
+        // Fluid floating spectral glide over the waves: slight forward lean, arms trailing softly back & down (no awkward stomping!)
+        float T = 2.00f;
         var b = new HumanoidClipBuilder(T);
-        b.SetRootY((0.00f, 0.86f), (0.14f, 0.98f), (0.28f, 0.86f), (0.42f, 0.98f), (T, 0.86f));
-        b.Set("Spine Front-Back",       (0.00f, -0.48f), (0.28f, -0.52f), (T, -0.48f));
-        b.Set("Chest Front-Back",       (0.00f, -0.42f), (0.28f, -0.46f), (T, -0.42f));
-        b.Set("Spine Twist Left-Right", (0.00f, -0.38f), (0.28f,  0.38f), (T, -0.38f));
-        b.Set("Head Nod Down-Up",       (0.00f,  0.52f), (0.28f,  0.46f), (T,  0.52f));
-        b.Set("Head Tilt Left-Right",   (0.00f, -0.24f), (0.28f,  0.24f), (T, -0.24f));
+        b.SetRootY((0.00f, 0.94f), (1.00f, 1.04f), (T, 0.94f));
+        b.Set("Spine Front-Back",       (0.00f, -0.18f), (1.00f, -0.12f), (T, -0.18f));
+        b.Set("Chest Front-Back",       (0.00f, -0.14f), (1.00f, -0.08f), (T, -0.14f));
+        b.Set("Spine Twist Left-Right", (0.00f, -0.08f), (1.00f,  0.08f), (T, -0.08f));
+        b.Set("Head Nod Down-Up",       (0.00f,  0.14f), (1.00f,  0.18f), (T,  0.14f));
+        b.Set("Head Tilt Left-Right",   (0.00f, -0.08f), (1.00f,  0.08f), (T, -0.08f));
 
-        b.Set("Left Arm Down-Up",      (0.00f,  0.32f), (0.28f,  0.10f), (T,  0.32f));
-        b.Set("Right Arm Down-Up",     (0.00f,  0.10f), (0.28f,  0.32f), (T,  0.10f));
-        b.Set("Left Arm Front-Back",   (0.00f,  0.88f), (0.28f,  0.52f), (T,  0.88f));
-        b.Set("Right Arm Front-Back",  (0.00f,  0.52f), (0.28f,  0.88f), (T,  0.52f));
-        b.Set("Left Forearm Stretch",  (0.00f,  0.74f), (0.28f,  0.42f), (T,  0.74f));
-        b.Set("Right Forearm Stretch", (0.00f,  0.42f), (0.28f,  0.74f), (T,  0.42f));
+        // Arms hang relaxed & trail softly behind her gliding motion
+        b.Set("Left Arm Down-Up",      (0.00f, -0.64f), (1.00f, -0.56f), (T, -0.64f));
+        b.Set("Right Arm Down-Up",     (0.00f, -0.64f), (1.00f, -0.56f), (T, -0.64f));
+        b.Set("Left Arm Front-Back",   (0.00f, -0.24f), (1.00f, -0.16f), (T, -0.24f));
+        b.Set("Right Arm Front-Back",  (0.00f, -0.24f), (1.00f, -0.16f), (T, -0.24f));
+        b.Set("Left Forearm Stretch",  (0.00f,  0.56f), (1.00f,  0.66f), (T,  0.56f));
+        b.Set("Right Forearm Stretch", (0.00f,  0.56f), (1.00f,  0.66f), (T,  0.56f));
         b.SetClawedHands(T);
 
-        b.Set("Left Upper Leg Front-Back",  (0.00f,  0.62f), (0.14f,  0.10f), (0.28f, -0.54f), (0.42f,  0.28f), (T,  0.62f));
-        b.Set("Right Upper Leg Front-Back", (0.00f, -0.54f), (0.14f,  0.28f), (0.28f,  0.62f), (0.42f,  0.10f), (T, -0.54f));
-        b.Set("Left Lower Leg Stretch",     (0.00f,  0.86f), (0.28f,  0.24f), (0.42f,  0.18f), (T,  0.86f));
-        b.Set("Right Lower Leg Stretch",    (0.00f,  0.24f), (0.14f,  0.18f), (0.28f,  0.86f), (T,  0.24f));
+        // Weightless hovering legs trailing gently downward
+        b.Set("Left Upper Leg Front-Back",  (0.00f, -0.12f), (1.00f, -0.18f), (T, -0.12f));
+        b.Set("Right Upper Leg Front-Back", (0.00f, -0.18f), (1.00f, -0.10f), (T, -0.18f));
+        b.Set("Left Lower Leg Stretch",     (0.00f,  0.76f), (1.00f,  0.70f), (T,  0.76f));
+        b.Set("Right Lower Leg Stretch",    (0.00f,  0.72f), (1.00f,  0.78f), (T,  0.72f));
         return b.Build();
     }
 
@@ -784,56 +881,67 @@ public static class DeadweightEnemyAnimationBuilder
 
     private static AnimationClip BuildBossFakeDeathClip()
     {
-        // Act 2 -> Act 3 FAKE-OUT DEFEAT: staggers, clutches chest, drops lifelessly onto knees, head slumped down!
-        float T = 1.85f;
+        // Act II -> Act III FAKE-OUT DEFEAT: collapses smoothly backward onto the water surface, floating motionless!
+        float T = 1.50f;
         var b = new HumanoidClipBuilder(T);
-        b.SetRootY((0.00f, 0.94f), (0.42f, 0.80f), (0.98f, 0.44f), (1.42f, 0.36f), (T, 0.36f));
-        b.Set("Spine Front-Back",     (0.00f, -0.15f), (0.38f,  0.42f), (0.98f, -0.58f), (1.45f, -0.76f), (T, -0.76f));
-        b.Set("Chest Front-Back",     (0.00f, -0.12f), (0.38f,  0.38f), (0.98f, -0.55f), (1.45f, -0.72f), (T, -0.72f));
-        b.Set("Neck Nod Down-Up",     (0.00f,  0.05f), (0.38f,  0.45f), (0.98f, -0.65f), (1.45f, -0.82f), (T, -0.82f));
-        b.Set("Head Nod Down-Up",     (0.00f,  0.08f), (0.38f,  0.48f), (0.98f, -0.68f), (1.45f, -0.85f), (T, -0.85f));
-        b.Set("Head Tilt Left-Right", (0.00f,  0.00f), (0.98f,  0.22f), (1.45f,  0.34f), (T,  0.34f));
+        b.SetRootY((0.00f, 0.94f), (0.36f, 0.78f), (0.85f, 0.36f), (1.28f, 0.14f), (T, 0.13f));
+        b.SetRootPitchDegrees((0.00f, 0f), (0.36f, -18f), (0.85f, -56f), (1.28f, -84f), (T, -84f));
 
-        b.Set("Left Arm Down-Up",      (0.00f, -0.12f), (0.42f,  0.25f), (1.05f, -0.58f), (T, -0.64f));
-        b.Set("Right Arm Down-Up",     (0.00f, -0.12f), (0.42f,  0.32f), (1.05f, -0.62f), (T, -0.68f));
-        b.Set("Left Arm Front-Back",   (0.00f,  0.26f), (0.42f,  0.65f), (1.05f,  0.45f), (T,  0.35f));
-        b.Set("Right Arm Front-Back",  (0.00f,  0.26f), (0.42f,  0.62f), (1.05f,  0.40f), (T,  0.30f));
-        b.Set("Left Forearm Stretch",  (0.00f, -0.35f), (0.42f, -0.75f), (1.05f, -0.25f), (T, -0.18f));
-        b.Set("Right Forearm Stretch", (0.00f, -0.35f), (0.42f, -0.78f), (1.05f, -0.22f), (T, -0.15f));
+        b.Set("Spine Front-Back",     (0.00f, -0.15f), (0.36f,  0.42f), (0.90f, -0.10f), (T,  0.08f));
+        b.Set("Chest Front-Back",     (0.00f, -0.12f), (0.36f,  0.38f), (0.90f, -0.06f), (T,  0.06f));
+        b.Set("Neck Nod Down-Up",     (0.00f,  0.05f), (0.36f,  0.45f), (1.10f,  0.18f), (T,  0.16f));
+        b.Set("Head Nod Down-Up",     (0.00f,  0.08f), (0.36f,  0.48f), (1.10f,  0.22f), (T,  0.20f));
+        b.Set("Head Tilt Left-Right", (0.00f,  0.00f), (0.85f,  0.32f), (T,  0.42f));
 
-        b.Set("Left Upper Leg Front-Back",  (0.00f,  0.10f), (0.98f,  0.76f), (T,  0.80f));
-        b.Set("Right Upper Leg Front-Back", (0.00f,  0.08f), (0.98f,  0.72f), (T,  0.78f));
-        b.Set("Left Lower Leg Stretch",     (0.00f, -0.14f), (0.98f, -0.92f), (T, -0.94f));
-        b.Set("Right Lower Leg Stretch",    (0.00f, -0.16f), (0.98f, -0.90f), (T, -0.92f));
+        b.Set("Left Arm Down-Up",      (0.00f, -0.12f), (0.40f,  0.38f), (1.15f, -0.42f), (T, -0.46f));
+        b.Set("Right Arm Down-Up",     (0.00f, -0.12f), (0.40f,  0.42f), (1.15f, -0.46f), (T, -0.50f));
+        b.Set("Left Arm Front-Back",   (0.00f,  0.26f), (0.40f, -0.18f), (1.15f, -0.26f), (T, -0.26f));
+        b.Set("Right Arm Front-Back",  (0.00f,  0.26f), (0.40f, -0.16f), (1.15f, -0.22f), (T, -0.22f));
+        b.Set("Left Forearm Stretch",  (0.00f,  0.60f), (0.40f,  0.35f), (1.15f,  0.80f), (T,  0.82f));
+        b.Set("Right Forearm Stretch", (0.00f,  0.60f), (0.40f,  0.32f), (1.15f,  0.78f), (T,  0.80f));
+
+        b.Set("Left Upper Leg Front-Back",  (0.00f,  0.06f), (0.75f,  0.22f), (T,  0.06f));
+        b.Set("Right Upper Leg Front-Back", (0.00f,  0.04f), (0.75f,  0.14f), (T,  0.04f));
+        b.Set("Left Lower Leg Stretch",     (0.00f,  0.90f), (0.75f,  0.52f), (T,  0.84f));
+        b.Set("Right Lower Leg Stretch",    (0.00f,  0.92f), (0.75f,  0.58f), (T,  0.86f));
         return b.Build();
     }
 
     private static AnimationClip BuildBossResurrectClip()
     {
-        // Act 3 AWAKENING: slumped lifeless -> sudden violent neck-snap stare -> explosive rise & skyward rage scream!
-        float T = 1.95f;
+        // Act III CONTINUOUS 3-SECOND RESURRECTION:
+        // 0.00 - 0.85s: floating motionless -> violent spasmodic twitching on water
+        // 0.85 - 2.35s: levitates smoothly upright out of water with arched back & head tilted far back
+        // 2.35 - 3.00s: snaps gaze down toward the fisherman, landing into combat hover!
+        float T = 3.00f;
         var b = new HumanoidClipBuilder(T);
-        b.SetRootY((0.00f, 0.36f), (0.42f, 0.38f), (0.78f, 0.56f), (1.18f, 1.08f), (1.62f, 1.04f), (T, 0.94f));
+        b.SetRootY((0.00f, 0.13f), (0.45f, 0.16f), (0.85f, 0.28f), (1.45f, 0.88f), (2.10f, 1.12f), (2.55f, 1.04f), (T, 0.94f));
+        b.SetRootPitchDegrees((0.00f, -84f), (0.42f, -80f), (0.82f, -68f), (1.45f, -22f), (2.05f, 12f), (2.55f, 4f), (T, 0f));
 
-        b.Set("Spine Front-Back",     (0.00f, -0.76f), (0.42f, -0.72f), (0.72f, -0.45f), (1.16f,  0.72f), (1.62f,  0.62f), (T, -0.22f));
-        b.Set("Chest Front-Back",     (0.00f, -0.72f), (0.42f, -0.66f), (0.72f, -0.35f), (1.16f,  0.78f), (1.62f,  0.68f), (T, -0.18f));
-        // Sudden creepy head snap straight up at 0.32s while body is still kneeling!
-        b.Set("Neck Nod Down-Up",     (0.00f, -0.82f), (0.24f, -0.80f), (0.36f,  0.52f), (0.72f,  0.40f), (1.16f,  0.82f), (1.62f,  0.72f), (T, 0.08f));
-        b.Set("Head Nod Down-Up",     (0.00f, -0.85f), (0.24f, -0.82f), (0.36f,  0.62f), (0.72f,  0.48f), (1.16f,  0.88f), (1.62f,  0.78f), (T, 0.08f));
-        b.Set("Head Tilt Left-Right", (0.00f,  0.34f), (0.28f,  0.34f), (0.38f, -0.48f), (0.56f,  0.44f), (0.76f, -0.26f), (1.16f,  0.00f), (T, 0.00f));
+        // Spine arches dramatically as she levitates upward
+        b.Set("Spine Front-Back",     (0.00f,  0.08f), (0.35f, -0.18f), (0.65f,  0.26f), (1.35f,  0.64f), (2.05f,  0.76f), (2.55f,  0.40f), (T, -0.18f));
+        b.Set("Chest Front-Back",     (0.00f,  0.06f), (0.35f, -0.22f), (0.65f,  0.32f), (1.35f,  0.70f), (2.05f,  0.82f), (2.55f,  0.46f), (T, -0.15f));
+        b.Set("Spine Twist Left-Right", (0.00f, 0.00f), (0.20f, -0.34f), (0.38f, 0.36f), (0.56f, -0.32f), (0.76f, 0.28f), (1.20f, 0.00f), (T, 0.00f));
 
-        b.Set("Left Arm Down-Up",      (0.00f, -0.64f), (0.55f, -0.22f), (1.16f,  0.86f), (1.62f,  0.78f), (T, -0.12f));
-        b.Set("Right Arm Down-Up",     (0.00f, -0.68f), (0.55f, -0.22f), (1.16f,  0.86f), (1.62f,  0.78f), (T, -0.12f));
-        b.Set("Left Arm Front-Back",   (0.00f,  0.35f), (0.55f,  0.65f), (1.16f, -0.68f), (1.62f, -0.58f), (T,  0.26f));
-        b.Set("Right Arm Front-Back",  (0.00f,  0.30f), (0.55f,  0.65f), (1.16f, -0.68f), (1.62f, -0.58f), (T,  0.26f));
-        b.Set("Left Forearm Stretch",  (0.00f, -0.18f), (0.60f, -0.78f), (1.16f, -0.10f), (T, -0.35f));
-        b.Set("Right Forearm Stretch", (0.00f, -0.15f), (0.60f, -0.78f), (1.16f, -0.10f), (T, -0.35f));
+        // Violent erratic neck/head spasms early, then head tilted far back skyward during levitation, then sharp snap forward
+        b.Set("Neck Nod Down-Up",     (0.00f,  0.16f), (0.22f, -0.35f), (0.42f,  0.48f), (0.66f, -0.24f), (1.25f,  0.84f), (2.15f,  0.88f), (2.60f,  0.14f), (T, 0.06f));
+        b.Set("Head Nod Down-Up",     (0.00f,  0.20f), (0.22f, -0.45f), (0.42f,  0.58f), (0.66f, -0.32f), (1.25f,  0.92f), (2.15f,  0.94f), (2.60f,  0.10f), (T, 0.06f));
+        b.Set("Head Tilt Left-Right", (0.00f,  0.42f), (0.18f, -0.58f), (0.34f,  0.56f), (0.50f, -0.52f), (0.68f,  0.48f), (0.86f, -0.38f), (1.35f, 0.14f), (1.85f, -0.16f), (2.45f, 0.00f), (T, 0.00f));
+
+        // Arms twitch, spread moderately during levitation, then lower cleanly back to relaxed hanging sides (NEVER locked up!)
+        b.Set("Left Arm Down-Up",      (0.00f, -0.54f), (0.26f, -0.22f), (0.52f, -0.44f), (0.82f, -0.18f), (1.50f, -0.05f), (2.15f, -0.12f), (T, -0.68f));
+        b.Set("Right Arm Down-Up",     (0.00f, -0.54f), (0.32f, -0.20f), (0.58f, -0.42f), (0.86f, -0.18f), (1.50f, -0.05f), (2.15f, -0.12f), (T, -0.68f));
+        b.Set("Left Arm Front-Back",   (0.00f, -0.18f), (0.38f,  0.24f), (0.72f, -0.20f), (1.50f, -0.34f), (2.15f, -0.28f), (T, -0.08f));
+        b.Set("Right Arm Front-Back",  (0.00f, -0.18f), (0.44f,  0.24f), (0.76f, -0.20f), (1.50f, -0.34f), (2.15f, -0.28f), (T, -0.08f));
+        b.Set("Left Forearm Stretch",  (0.00f,  0.68f), (0.40f,  0.25f), (0.78f,  0.55f), (1.55f,  0.68f), (2.20f,  0.64f), (T,  0.54f));
+        b.Set("Right Forearm Stretch", (0.00f,  0.68f), (0.46f,  0.25f), (0.82f,  0.55f), (1.55f,  0.68f), (2.20f,  0.64f), (T,  0.54f));
         b.SetClawedHands(T);
 
-        b.Set("Left Upper Leg Front-Back",  (0.00f,  0.80f), (0.62f,  0.68f), (1.16f,  0.08f), (T,  0.10f));
-        b.Set("Right Upper Leg Front-Back", (0.00f,  0.78f), (0.62f,  0.64f), (1.16f,  0.06f), (T,  0.08f));
-        b.Set("Left Lower Leg Stretch",     (0.00f, -0.48f), (0.62f,  0.12f), (1.16f,  0.92f), (T,  0.92f));
-        b.Set("Right Lower Leg Stretch",    (0.00f, -0.46f), (0.62f,  0.16f), (1.16f,  0.92f), (T,  0.92f));
+        // Legs hang eerily downward during levitation, then straighten cleanly for water glide
+        b.Set("Left Upper Leg Front-Back",  (0.00f,  0.06f), (0.80f, -0.14f), (1.65f, -0.22f), (2.35f,  0.04f), (T,  0.06f));
+        b.Set("Right Upper Leg Front-Back", (0.00f,  0.04f), (0.80f, -0.10f), (1.65f, -0.16f), (2.35f,  0.02f), (T,  0.04f));
+        b.Set("Left Lower Leg Stretch",     (0.00f,  0.84f), (0.80f,  0.52f), (1.65f,  0.68f), (2.35f,  0.92f), (T,  0.92f));
+        b.Set("Right Lower Leg Stretch",    (0.00f,  0.86f), (0.80f,  0.56f), (1.65f,  0.72f), (2.35f,  0.92f), (T,  0.92f));
         return b.Build();
     }
 

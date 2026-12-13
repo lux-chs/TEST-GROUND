@@ -105,7 +105,7 @@ public class AimBehaviourBasic : GenericBehaviour
 
         // Aiming is reserved for the unlocked rifle; other held items or carrying the cooler must not enter ADS.
         bool gunUnlocked = BlackwaterLoopManager.Instance == null || BlackwaterLoopManager.Instance.gunUnlocked;
-        bool carryingCooler = !aboardBoat && FishBoxChest.Instance != null && FishBoxChest.Instance.IsCarriedByPlayer;
+        bool carryingCooler = FishBoxChest.Instance != null && FishBoxChest.Instance.IsCarriedByPlayer;
         bool hasRifle = gunUnlocked && !carryingCooler && hotbarManager != null && hotbarManager.HasItemTypeEquipped(ItemType.Rifle);
         bool hasFishingRod = hotbarManager != null && hotbarManager.HasItemTypeEquipped(ItemType.FishingRod);
         if (hasFishingRod || !hasRifle)

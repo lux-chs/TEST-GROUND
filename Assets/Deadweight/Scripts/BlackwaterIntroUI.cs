@@ -329,7 +329,7 @@ public class BlackwaterIntroUI : MonoBehaviour
             {
                 chapterTag = "DAY 1 — MORNING",
                 titleBig = null,
-                subtitle = "Keep your eyes on your bobber. Keep your pills close. And whatever you pull up from the bottom...\ndon't let it break your mind before you make it back to shore.",
+                subtitle = "Keep your eyes on your bobber. Keep your nerve steady. And whatever you pull up from the bottom...\ndon't let it break your mind before you make it back to shore.",
                 startPos = playerPos + playerRight * 3.0f + playerFwd * 2.2f + Vector3.up * 1.95f,
                 endPos = playerPos - playerFwd * 3.1f + playerRight * 0.45f + Vector3.up * 1.85f,
                 lookStart = playerPos + Vector3.up * 1.45f,

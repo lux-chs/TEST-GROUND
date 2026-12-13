@@ -25,6 +25,7 @@ public class HarborNPC : MonoBehaviour
 
     void Awake()
     {
+        BlackwaterNpcFactory.EnsureNpcModelScaleAndOrientation(transform, role);
         BlackwaterNpcFactory.EnsureSolidBodyColliderOnNpc(transform, role);
         BlackwaterNpcFactory.AdaptNpcForInteriorStore(this);
         Transform legacyNameplate = transform.Find("Nameplate");
@@ -41,8 +42,10 @@ public class HarborNPC : MonoBehaviour
 
     System.Collections.IEnumerator Start()
     {
+        BlackwaterNpcFactory.EnsureNpcModelScaleAndOrientation(transform, role);
         BlackwaterNpcFactory.GroundSnapNpcToSurface(transform);
         yield return null;
+        BlackwaterNpcFactory.EnsureNpcModelScaleAndOrientation(transform, role);
         BlackwaterNpcFactory.GroundSnapNpcToSurface(transform);
         if (interactOutline != null) interactOutline.RefreshRenderers();
     }
@@ -239,7 +242,7 @@ public class HarborNPC : MonoBehaviour
             if (day >= 3 && loop != null && !loop.gunUnlocked)
             {
                 DeadweightHUD.Instance?.ShowNotification(
-                    "Foreman Vance: \"Hold on — grab the gun Rusty Pete left for you by the pier before you step aboard! Things wake up at sunset now.\"",
+                    "Foreman Vance: \"Hold on — stop by Rusty Pete's Gunsmith shop and grab the rifle he left for you before you step aboard! Things wake up at sunset now.\"",
                     day == 3 ? 8.5f : 6.2f);
                 return;
             }
@@ -248,7 +251,7 @@ public class HarborNPC : MonoBehaviour
             {
                 1 => "Foreman Vance: \"Done walking the dock? Sun's starting to dip—best time to cast a line and clear your head. Today's quota is 5 fish. Hop in the boat, I'll cast off the ropes.\"",
                 2 => "Foreman Vance: \"Hope you stocked up while the sun was high. Fog's rolling in for sunset, and the buyers want 8 fish tonight. Ready to head out?\"",
-                3 => "Foreman Vance: \"Grab the gun Pete left by the pier before you step aboard—things wake up at sunset now. Get me 10 fish and make it back in one piece.\"",
+                3 => "Foreman Vance: \"Keep that rifle from Rusty Pete close before you step aboard—things wake up at sunset now. Get me 10 fish and make it back in one piece.\"",
                 4 => "Foreman Vance: \"You've got that hollow look in your eyes already. Folks are whispering about your basement—just keep your head straight. I need 12 fish before pitch-black.\"",
                 _ => "Foreman Vance: \"This is it. Final sunset. Catch 10 fish, face whatever's waiting for you out in the deep, and maybe you'll finally get some peace.\""
             };
@@ -282,7 +285,7 @@ public class HarborNPC : MonoBehaviour
                     1 => $"Foreman Vance: \"One, two, three... five. Clean catch. Here's your pay: {payBreakdown}. The job is done—go home and get some rest.\"",
                     2 => $"Foreman Vance: \"Eight fish. Wait... what are you staring at? They're just mackerel—stop looking at the bucket like you've seen a corpse. {payBreakdown}. Go rest.\"",
                     3 => $"Foreman Vance: \"Ten fish, and you're still breathing. Heard gunshots off the water. Visit Barnaby for pills if your head's spinning. {payBreakdown}—you may now rest.\"",
-                    _ => $"Foreman Vance: \"Twelve on the dot. Your hands are shaking. Spend every coin you have on ammo and pills tomorrow morning. {payBreakdown}—go rest.\""
+                    _ => $"Foreman Vance: \"Twelve on the dot. Your hands are shaking. Spend every coin you have on gun upgrades, perks, and pills tomorrow morning. {payBreakdown}—go rest.\""
                 };
             }
             DeadweightHUD.Instance?.ShowNotification(turnInLine, day == 3 ? 9.0f : 6.2f);
@@ -314,9 +317,9 @@ public class HarborNPC : MonoBehaviour
     {
         string line = day switch
         {
-            1 => "Barnaby: \"Quiet one, aren't you? Bring me whatever you pull out of Blackwater—cod, mackerel, anything. Good work keeps an idle mind busy.\"",
-            2 => "Barnaby: \"You look like you didn't sleep a wink. Pull up anything strange out there? Toss it in the crate and I'll still pay coin for it.\"",
-            3 => "Barnaby: \"You're looking pale around the edges, friend. I just stocked Sanity Pills, HP Pills, and harbor perks under the counter.\"",
+            1 => "Barnaby: \"Quiet one, aren't you? Bring me whatever you pull out of Blackwater—bass, mackerel, trout, anything. Good work keeps an idle mind busy.\"",
+            2 => "Barnaby: \"You look like you didn't sleep a wink. Pull up anything strange out there? Toss it in your cooler and I'll still pay coin for it.\"",
+            3 => "Barnaby: \"You're looking pale around the edges, friend. I just stocked Sanity Pills and HP Pills under the counter alongside my rods and harbor perks.\"",
             4 => "Barnaby: \"People around the dock are uneasy—saying you've been locking yourself in your basement. Buy your pills and perks before sunset.\"",
             _ => "Barnaby: \"One more shift, right? Take every pill and perk you can afford. Don't look at what's hanging off your hook when the water turns black.\""
         };
@@ -340,7 +343,7 @@ public class HarborNPC : MonoBehaviour
     {
         string line = day switch
         {
-            1 => "Sister Mara: \"Blessings on your voyage, traveler. Keep your lantern trimmed—the deep water reflects what a man carries in his heart.\"",
+            1 => "Sister Mara: \"Blessings on your voyage, traveler. May the lighthouse beam watch over you—the deep water reflects what a man carries in his heart.\"",
             2 => "Sister Mara: \"The lighthouse beam barely cut through last night's mist. When the fog thickens, it isn't just weather—it's grief trying to blind you.\"",
             3 => "Sister Mara: \"Medicine only hides the guilt; it doesn't forgive you. Let me reinforce your boat's spotlight so you can see the truth beneath the surface.\"",
             4 => "Sister Mara: \"Can you hear it beneath the floorboards? People fear what they think you hide in your house... only you know what's really down there.\"",
@@ -358,7 +361,7 @@ public class HarborNPC : MonoBehaviour
         }
         else if (day == 1)
         {
-            line = "Boy on the Pier: \"You're the fisherman from the house up the hill. Don't drop your rod in the deep part—nobody ever goes down to get it.\"";
+            line = "Boy on the Pier: \"You're the fisherman from the cabin by the shore. Don't drop your rod in the deep part—nobody ever goes down to get it.\"";
         }
         else if (day == 2)
         {

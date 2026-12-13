@@ -29,12 +29,24 @@ public class DeadweightAutoPlayBot : MonoBehaviour
     [SerializeField] private bool autoMoveEnabled;
     [SerializeField] private bool autoFinishGameEnabled;
     [SerializeField] private bool botGodModeAndInfAmmo = false;
+    [SerializeField] private bool simulateHouseHideBossFight = false;
     [SerializeField] private TargetEnding selectedEnding = TargetEnding.Ending1_ClearWaters;
+
+    private enum HouseHideSimStage
+    {
+        None,
+        RetreatToCabin,
+        HidingInsideCabin,
+        FlushedOutToYard
+    }
+    private HouseHideSimStage houseHideStage = HouseHideSimStage.None;
+    private float houseHideIndoorTimer;
 
     public bool AutoFireEnabled => autoFireEnabled;
     public bool AutoMoveEnabled => autoMoveEnabled;
     public bool AutoFinishGameEnabled => autoFinishGameEnabled;
     public bool BotGodModeAndInfAmmo => botGodModeAndInfAmmo;
+    public bool SimulateHouseHideBossFight => simulateHouseHideBossFight;
     public TargetEnding SelectedEnding => selectedEnding;
     public bool IsAnyBotModeActive => autoFireEnabled || autoMoveEnabled || autoFinishGameEnabled;
     public string CurrentActionStatus { get; private set; } = "IDLE";
@@ -168,6 +180,8 @@ public class DeadweightAutoPlayBot : MonoBehaviour
         {
             autoFireEnabled = false;
             autoMoveEnabled = false;
+            houseHideStage = HouseHideSimStage.None;
+            houseHideIndoorTimer = 0f;
             ReleaseAllBotOverrides();
             DeadweightHUD.Instance?.ShowNotification("[BOT] Auto-Play stopped. Manual control restored.", 2.4f);
         }
@@ -189,8 +203,38 @@ public class DeadweightAutoPlayBot : MonoBehaviour
     public void SetTargetEnding(TargetEnding ending)
     {
         selectedEnding = ending;
+        // Selecting an ending resets any leftover House-Hide retreat simulation so the bot fights head-on!
+        simulateHouseHideBossFight = false;
+        houseHideStage = HouseHideSimStage.None;
+        houseHideIndoorTimer = 0f;
         DeadweightHUD.Instance?.ShowNotification($"[BOT] Target Ending set: {GetEndingDisplayName(ending)}", 2.4f);
         RefreshHudBadge();
+    }
+
+    public void SetSimulateHouseHideBossFight(bool enabled)
+    {
+        simulateHouseHideBossFight = enabled;
+        houseHideStage = enabled ? HouseHideSimStage.RetreatToCabin : HouseHideSimStage.None;
+        houseHideIndoorTimer = 0f;
+        DeadweightHUD.Instance?.ShowNotification(
+            enabled
+                ? "[BOT] House-Hide Boss Sim ON — bot will retreat into Cabin House during Boss fight to test Boss Cabin Siege!"
+                : "[BOT] House-Hide Boss Sim OFF — standard boat/open-water Boss combat.",
+            3.2f);
+        RefreshHudBadge();
+    }
+
+    /// <summary>
+    /// One-click launcher: jumps to Day 5 Boss with House-Hide Simulation enabled so the Bot hooks the Boss,
+    /// sails back to shore, runs inside Cabin_House to hide, survives the Boss's Cabin Siege (door breach,
+    /// telegraphed crimson floor eruptions, door-breaching Shadow minions), then gets flushed out for the yard showdown!
+    /// </summary>
+    public void StartDay5HouseHideBossSimWithBot()
+    {
+        StartDay5BossRunInternal(keepHouseHideSim: true);
+        DeadweightHUD.Instance?.ShowNotification(
+            "[BOT] House-Hide Boss Siege Simulation started! Bot will hook Boss -> retreat into Cabin House -> fight Boss Siege!",
+            4.2f);
     }
 
     /// <summary>
@@ -199,6 +243,15 @@ public class DeadweightAutoPlayBot : MonoBehaviour
     /// </summary>
     public void StartDay5BossRunWithBot()
     {
+        StartDay5BossRunInternal(keepHouseHideSim: false);
+    }
+
+    private void StartDay5BossRunInternal(bool keepHouseHideSim)
+    {
+        simulateHouseHideBossFight = keepHouseHideSim;
+        houseHideStage = keepHouseHideSim ? HouseHideSimStage.RetreatToCabin : HouseHideSimStage.None;
+        houseHideIndoorTimer = 0f;
+
         EnsureUnpausedForBot();
 
         // Close lobby/menu if open
@@ -429,37 +482,61 @@ public class DeadweightAutoPlayBot : MonoBehaviour
         }
 
         // ------------------------------------------------------------------
-        // PRIORITY 1: COMBAT (Auto Fire and/or Auto Move Kiting — works on foot AND aboard the boat!)
+        // PRIORITY 1: COMBAT (Auto Fire and/or Auto Move Kiting — works on boat, on land, AND during Cabin House Siege!)
         // ------------------------------------------------------------------
         if (hasThreat)
         {
             // Cancel any in-progress fishing cast cleanly so the player equips the Rifle to fight
             fishingController?.CancelFishingForBot();
 
-            Transform threatTf = activeBoss != null ? activeBoss.transform : nearestShadow.transform;
-            Vector3 aimPoint = GetTargetAimPoint(threatTf, isBoss: activeBoss != null);
-            bool isBossTarget = activeBoss != null;
+            // Auto-use HP Pills during combat if God Mode is OFF and HP drops below 60%
+            if (!botGodModeAndInfAmmo && playerHealth != null && !playerHealth.IsDead
+                && playerHealth.NormalizedHealth < 0.60f
+                && BlackwaterLoopManager.Instance != null && BlackwaterLoopManager.Instance.hpPills > 0)
+            {
+                BlackwaterLoopManager.Instance.UseHpPill();
+            }
 
             // Ending 3 special case on Day 5: ONLY hold fire against the Boss so Sanity drains cleanly to 0%
             // (NEVER hold fire against Shadow Enemies, or Night Ambush deadlocks!)
-            bool holdFireForEnding3 = isBossTarget
+            bool holdFireForEnding3 = activeBoss != null
+                                      && nearestShadow == null
                                       && autoFinishGameEnabled
                                       && selectedEnding == TargetEnding.Ending3_ConsumedByTheDeep
                                       && InsanityManager.Instance != null
                                       && InsanityManager.Instance.IsLastDay;
 
-            if (autoFireEnabled && !holdFireForEnding3)
+            // ── HOUSE-HIDE BOSS SIMULATION & ANTI-SIEGE INDOOR COMBAT HANDLER ──
+            if (activeBoss != null && !holdFireForEnding3 && TryRunCabinHideBossCombatStep(activeBoss, nearestShadow, aboardBoat))
             {
-                EnsureRifleEquippedForCombat();
-                AimCameraAndPlayerAt(aimPoint);
-                if (aimBehaviour != null)
+                RefreshHudBadge();
+                return;
+            }
+
+            // When both a breaching Shadow minion AND the Boss are present, prioritize a close Shadow minion first!
+            bool prioritizeShadow = nearestShadow != null && (activeBoss == null || Vector3.Distance(playerBehaviour.transform.position, nearestShadow.transform.position) < 9.0f);
+            bool isBossTarget = activeBoss != null && !prioritizeShadow;
+            Transform threatTf = isBossTarget ? activeBoss.transform : nearestShadow.transform;
+            Vector3 aimPoint = GetTargetAimPoint(threatTf, isBoss: isBossTarget);
+
+            if (autoFireEnabled && !holdFireForEnding3 && !PlayerWaterSwimming.IsPlayerSwimming)
+            {
+                if (EnsureRifleEquippedForCombat())
                 {
-                    aimBehaviour.SetBotForceAim(true);
-                    wasDrivingAim = true;
+                    AimCameraAndPlayerAt(aimPoint);
+                    if (aimBehaviour != null)
+                    {
+                        aimBehaviour.SetBotForceAim(true);
+                        wasDrivingAim = true;
+                    }
+                    if (rifleShooter != null)
+                    {
+                        rifleShooter.BotTryFireAt(aimPoint);
+                    }
                 }
-                if (rifleShooter != null)
+                else
                 {
-                    rifleShooter.BotTryFireAt(aimPoint);
+                    ReleaseAimOnly();
                 }
             }
             else
@@ -469,14 +546,6 @@ public class DeadweightAutoPlayBot : MonoBehaviour
                 {
                     AimCameraAndPlayerAt(aimPoint);
                 }
-            }
-
-            // Auto-use HP Pills during combat if God Mode is OFF and HP drops below 60%
-            if (!botGodModeAndInfAmmo && playerHealth != null && !playerHealth.IsDead
-                && playerHealth.NormalizedHealth < 0.60f
-                && BlackwaterLoopManager.Instance != null && BlackwaterLoopManager.Instance.hpPills > 0)
-            {
-                BlackwaterLoopManager.Instance.UseHpPill();
             }
 
             if (aboardBoat)
@@ -1135,6 +1204,250 @@ public class DeadweightAutoPlayBot : MonoBehaviour
         CurrentActionStatus = $"DAY {mgr.currentDay}: {mgr.CurrentPhase}";
     }
 
+    // -------------------------------------------------------------------------
+    // HOUSE-HIDING BOSS FIGHT SIMULATION & ANTI-CABIN-SIEGE COMBAT AI
+    // -------------------------------------------------------------------------
+    private bool IsPlayerInsideCabinForBot()
+    {
+        if (playerBehaviour == null || !CabinNavigationGrid.HasValidGrid) return false;
+        Vector3 p = playerBehaviour.transform.position;
+        if (p.y < -1.1f) return true;
+        bool outside = CabinNavigationGrid.HasMainDoor && CabinNavigationGrid.IsPositionOnOutsideOfMainDoor(p, 0.70f);
+        return !outside && CabinNavigationGrid.IsPositionInsideCabinFootprint(p, extraPadding: 0.25f);
+    }
+
+    private static Vector3 GetCabinHideSpot()
+    {
+        if (CabinNavigationGrid.HasValidGrid && CabinNavigationGrid.HasMainDoor)
+        {
+            // Shelter inside the living room just inside the front door so we can watch the Boss loom outside & breach!
+            return CabinNavigationGrid.MainDoorInsideEntryWorld - CabinNavigationGrid.MainDoorOutwardWorld * 2.15f;
+        }
+        return new Vector3(-14.0f, 0.1f, -2.0f);
+    }
+
+    private bool HasClearLineOfSightToBoss(BossEnemy boss)
+    {
+        if (boss == null || playerBehaviour == null) return false;
+        Vector3 eye = playerBehaviour.transform.position + Vector3.up * 1.45f;
+        Vector3 target = boss.GetCenterMassWorldPoint();
+        Vector3 dir = target - eye;
+        float dist = dir.magnitude;
+        if (dist < 0.5f) return true;
+
+        RaycastHit[] hits = Physics.RaycastAll(eye, dir / dist, dist - 0.5f, ~0, QueryTriggerInteraction.Ignore);
+        for (int i = 0; i < hits.Length; i++)
+        {
+            Collider c = hits[i].collider;
+            if (c == null) continue;
+            if (c.transform.IsChildOf(playerBehaviour.transform)) continue;
+            if (c.transform.IsChildOf(boss.transform)) continue;
+            if (c.GetComponentInParent<ShadowEnemy>() != null) continue;
+            if (c.GetComponentInParent<FurnishedCabinDoor>() != null) continue;
+            return false;
+        }
+        return true;
+    }
+
+    private bool TryGetNearestActiveIndoorHazard(Vector3 playerPos, float dangerRadius, out Vector3 hazardPos)
+    {
+        hazardPos = Vector3.zero;
+        float bestDist = dangerRadius;
+        bool found = false;
+        for (int i = 0; i < BossEnemy.ActiveIndoorHazards.Count; i++)
+        {
+            Vector3 h = BossEnemy.ActiveIndoorHazards[i];
+            float d = Vector2.Distance(new Vector2(playerPos.x, playerPos.z), new Vector2(h.x, h.z));
+            if (d < bestDist)
+            {
+                bestDist = d;
+                hazardPos = h;
+                found = true;
+            }
+        }
+        return found;
+    }
+
+    private bool TryRunCabinHideBossCombatStep(BossEnemy activeBoss, ShadowEnemy nearestShadow, bool aboardBoat)
+    {
+        if (activeBoss == null || playerBehaviour == null) return false;
+
+        Vector3 playerPos = playerBehaviour.transform.position;
+        bool insideCabin = !aboardBoat && IsPlayerInsideCabinForBot();
+
+        // 1. Explicit House-Hide Simulation mode (launched from Dev Panel or toggled ON)
+        if (simulateHouseHideBossFight)
+        {
+            if (houseHideStage == HouseHideSimStage.None)
+            {
+                houseHideStage = HouseHideSimStage.RetreatToCabin;
+                houseHideIndoorTimer = 0f;
+            }
+
+            // Stage A: Retreat from boat back to shore & sprint inside the Cabin House!
+            if (houseHideStage == HouseHideSimStage.RetreatToCabin)
+            {
+                ReleaseAimOnly();
+                BoatController boat = BoatController.ActiveBoat;
+                if (aboardBoat && boat != null)
+                {
+                    if (SailBoatBackToPierAndDisembark(boat))
+                    {
+                        CurrentActionStatus = "SIM (HIDE IN CABIN): DISEMBARKING AT PIER";
+                    }
+                    else
+                    {
+                        CurrentActionStatus = "SIM (HIDE IN CABIN): SAILING TO PIER TO HIDE";
+                    }
+                    ReleaseMovementOnly();
+                    return true;
+                }
+
+                // Drop the Fish Cooler cleanly before running into the cabin to fight
+                EnsureRifleEquippedForCombat();
+
+                Vector3 hideSpot = GetCabinHideSpot();
+                if (insideCabin || MoveTowardWorldPoint(hideSpot, stopDistance: 1.35f, sprint: true))
+                {
+                    houseHideStage = HouseHideSimStage.HidingInsideCabin;
+                    houseHideIndoorTimer = 0f;
+                    ReleaseMovementOnly();
+                    CurrentActionStatus = "SIM (CABIN SIEGE): HIDING INSIDE HOUSE!";
+                }
+                else
+                {
+                    CurrentActionStatus = "SIM (HIDE IN CABIN): SPRINTING INTO HOUSE";
+                }
+                return true;
+            }
+
+            // Stage B: Hiding inside Cabin House while the Boss launches her Cabin Siege!
+            if (houseHideStage == HouseHideSimStage.HidingInsideCabin)
+            {
+                houseHideIndoorTimer += Time.deltaTime;
+                float remaining = Mathf.Max(0f, 12.5f - houseHideIndoorTimer);
+
+                // Dodge telegraphed crimson floor eruptions inside the house!
+                if (TryGetNearestActiveIndoorHazard(playerPos, dangerRadius: 2.85f, out Vector3 hazardPos))
+                {
+                    Vector3 away = playerPos - hazardPos;
+                    away.y = 0f;
+                    if (away.sqrMagnitude < 0.05f) away = CabinNavigationGrid.HasMainDoor ? CabinNavigationGrid.MainDoorOutwardWorld : Vector3.right;
+                    away.Normalize();
+                    Vector3 dodgeSpot = playerPos + away * 2.8f;
+                    MoveTowardWorldPoint(dodgeSpot, stopDistance: 0.45f, sprint: true);
+                    CurrentActionStatus = $"SIM (CABIN SIEGE): DODGING FLOOR ERUPTION ({Mathf.CeilToInt(remaining)}s)";
+                }
+                else if (insideCabin)
+                {
+                    // Stay near doorway vantage point inside the cabin so we see the Boss looming outside & breaching Shadows
+                    // Drop the Fish Cooler cleanly before running into the cabin to fight
+                EnsureRifleEquippedForCombat();
+
+                Vector3 hideSpot = GetCabinHideSpot();
+                    if (Vector2.Distance(new Vector2(playerPos.x, playerPos.z), new Vector2(hideSpot.x, hideSpot.z)) > 2.4f)
+                    {
+                        MoveTowardWorldPoint(hideSpot, stopDistance: 1.4f, sprint: false);
+                    }
+                    else
+                    {
+                        ReleaseMovementOnly();
+                    }
+                }
+                else
+                {
+                    MoveTowardWorldPoint(GetCabinHideSpot(), stopDistance: 1.25f, sprint: true);
+                }
+
+                // Combat inside cabin: prioritize door-breaching Shadow minions first, then peek-fire at Boss if LOS is clear!
+                if (autoFireEnabled && nearestShadow != null && EnsureRifleEquippedForCombat())
+                {
+                    Vector3 sAim = GetTargetAimPoint(nearestShadow.transform, isBoss: false);
+                    AimCameraAndPlayerAt(sAim);
+                    if (aimBehaviour != null) { aimBehaviour.SetBotForceAim(true); wasDrivingAim = true; }
+                    rifleShooter?.BotTryFireAt(sAim);
+                    CurrentActionStatus = $"SIM (CABIN SIEGE): FIGHTING BREACHING SHADOW ({Mathf.CeilToInt(remaining)}s)";
+                }
+                else if (autoFireEnabled && HasClearLineOfSightToBoss(activeBoss) && EnsureRifleEquippedForCombat())
+                {
+                    Vector3 bAim = GetTargetAimPoint(activeBoss.transform, isBoss: true);
+                    AimCameraAndPlayerAt(bAim);
+                    if (aimBehaviour != null) { aimBehaviour.SetBotForceAim(true); wasDrivingAim = true; }
+                    rifleShooter?.BotTryFireAt(bAim);
+                    CurrentActionStatus = $"SIM (CABIN SIEGE): PEEK-FIRING AT BOSS ({Mathf.CeilToInt(remaining)}s)";
+                }
+                else
+                {
+                    ReleaseAimOnly();
+                    Vector3 lookDir = activeBoss.GetCenterMassWorldPoint() - playerPos;
+                    AimCameraAtDirection(lookDir, pitchDeg: 4f, lerpSpeed: 6f);
+                    CurrentActionStatus = $"SIM (CABIN SIEGE): BOSS BESIEGING HOUSE ({Mathf.CeilToInt(remaining)}s)";
+                }
+
+                // After ~12.5s of surviving the indoor siege (or if Boss shifts to Act II), get flushed outside into the yard!
+                if (houseHideIndoorTimer >= 12.5f || activeBoss.CurrentAct >= 2)
+                {
+                    houseHideStage = HouseHideSimStage.FlushedOutToYard;
+                    DeadweightHUD.Instance?.ShowNotification(
+                        "[BOT] Flushed out of the Cabin! Sprinting into the open yard to fight the giant Boss on land!",
+                        3.5f);
+                }
+                return true;
+            }
+
+            // Stage C: Flushed out of the Cabin -> exit cleanly to open yard & resume standard land Boss kiting!
+            if (houseHideStage == HouseHideSimStage.FlushedOutToYard && insideCabin)
+            {
+                Vector3 doorOut = CabinNavigationGrid.HasMainDoor
+                    ? CabinNavigationGrid.MainDoorOutsideApproachWorld + CabinNavigationGrid.MainDoorOutwardWorld * 5.2f
+                    : new Vector3(-6.5f, 0.1f, 5.5f);
+                MoveTowardWorldPoint(doorOut, stopDistance: 1.5f, sprint: true);
+                if (autoFireEnabled && nearestShadow != null && EnsureRifleEquippedForCombat())
+                {
+                    Vector3 sAim = GetTargetAimPoint(nearestShadow.transform, isBoss: false);
+                    AimCameraAndPlayerAt(sAim);
+                    if (aimBehaviour != null) { aimBehaviour.SetBotForceAim(true); wasDrivingAim = true; }
+                    rifleShooter?.BotTryFireAt(sAim);
+                }
+                else
+                {
+                    ReleaseAimOnly();
+                }
+                CurrentActionStatus = "SIM (CABIN SIEGE): FLUSHED OUT -> EXITING HOUSE!";
+                return true;
+            }
+            return false;
+        }
+
+        // 2. General fallback when player is inside the Cabin during Boss fight even WITHOUT sim mode enabled:
+        //    dodge floor eruptions, clear breaching Shadows, and step out of the cabin if Boss is behind a wall!
+        if (insideCabin && autoMoveEnabled)
+        {
+            if (TryGetNearestActiveIndoorHazard(playerPos, dangerRadius: 2.85f, out Vector3 hazardPos))
+            {
+                Vector3 away = playerPos - hazardPos;
+                away.y = 0f;
+                if (away.sqrMagnitude < 0.05f) away = CabinNavigationGrid.HasMainDoor ? CabinNavigationGrid.MainDoorOutwardWorld : Vector3.right;
+                MoveTowardWorldPoint(playerPos + away.normalized * 2.8f, stopDistance: 0.45f, sprint: true);
+                CurrentActionStatus = "CABIN SIEGE: DODGING FLOOR SURGE!";
+                return true;
+            }
+
+            if (nearestShadow == null && !HasClearLineOfSightToBoss(activeBoss))
+            {
+                Vector3 doorOut = CabinNavigationGrid.HasMainDoor
+                    ? CabinNavigationGrid.MainDoorOutsideApproachWorld + CabinNavigationGrid.MainDoorOutwardWorld * 4.5f
+                    : new Vector3(-6.5f, 0.1f, 5.5f);
+                MoveTowardWorldPoint(doorOut, stopDistance: 1.5f, sprint: true);
+                ReleaseAimOnly();
+                CurrentActionStatus = "CABIN SIEGE: EXITING HOUSE FOR CLEAR SHOT";
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>
     /// Drives the real FishingController state machine (Charging -> Casting -> Waiting -> Hooked -> Reeling)
     /// with tension-safe reeling during calm/thrash cycles, handling both quota catches and the Day 5 Boss haul.
@@ -1434,46 +1747,98 @@ public class DeadweightAutoPlayBot : MonoBehaviour
     {
         if (playerBehaviour == null) return;
 
+        Vector3 playerPos = playerBehaviour.transform.position;
+
+        // 1. Emergency water guard: NEVER swim out into deep ocean past the red buoy!
+        //    If we ever end up in the water during land combat, immediately swim straight back onto dry shore!
+        if (PlayerWaterSwimming.IsPlayerSwimming)
+        {
+            ReleaseAimOnly();
+            Vector3 safeShoreTarget = new Vector3(
+                Mathf.Clamp(playerPos.x, -16f, 16f),
+                0f,
+                BlackwaterWaterPhysics.ShorelineZ - 3.8f);
+            SwimTowardWorldPoint(safeShoreTarget, sprint: true);
+            return;
+        }
+
         if (Time.time >= nextStrafeFlipTime)
         {
             strafeDirection = -strafeDirection;
             nextStrafeFlipTime = Time.time + Random.Range(1.6f, 2.9f);
         }
 
-        Vector3 playerPos = playerBehaviour.transform.position;
+        float safeShoreMaxZ = BlackwaterWaterPhysics.ShorelineZ - 1.55f; // ~5.95f (safely on dry land)
+        bool onPierCorridor = Mathf.Abs(playerPos.x) <= 2.35f && playerPos.z > safeShoreMaxZ;
+
+        // 2. If fighting on the narrow wooden pier, cleanly step inland off the pier onto open dry ground
+        //    so the player never backpedals off the pier edge or end into the ocean!
+        if (onPierCorridor)
+        {
+            Vector3 inlandMove = new Vector3(-Mathf.Clamp(playerPos.x * 0.9f, -0.8f, 0.8f), 0f, -1.0f).normalized;
+            ApplyWorldMoveToPlayer(inlandMove, sprint: true);
+            wasDrivingMovement = true;
+            return;
+        }
+
         Vector3 toThreat = threatWorldPos - playerPos;
         toThreat.y = 0f;
         float dist = toThreat.magnitude;
         Vector3 dirToThreat = dist > 0.05f ? toThreat / dist : Vector3.forward;
         Vector3 rightOfThreat = Vector3.Cross(Vector3.up, dirToThreat).normalized;
 
-        float desiredMinDist = isBoss ? 10.5f : 8.5f;
-        float desiredMaxDist = isBoss ? 16.5f : 14.5f;
+        float desiredMinDist = isBoss ? 9.5f : 7.8f;
+        float desiredMaxDist = isBoss ? 15.5f : 13.8f;
 
-        Vector3 desiredWorldMove = rightOfThreat * (strafeDirection * 0.85f);
+        // Prioritize smooth lateral circling around the Boss on safe dry ground
+        Vector3 desiredWorldMove = rightOfThreat * (strafeDirection * 0.95f);
         if (dist < desiredMinDist)
         {
-            desiredWorldMove -= dirToThreat * 1.0f;
+            Vector3 retreat = -dirToThreat;
+            // Never backpedal into the ocean when near the shoreline — convert retreat into lateral + inland pivot!
+            if (playerPos.z > safeShoreMaxZ - 2.0f && retreat.z > 0f)
+            {
+                retreat.z = -0.35f;
+            }
+            desiredWorldMove += retreat * 0.90f;
         }
         else if (dist > desiredMaxDist)
         {
-            desiredWorldMove += dirToThreat * 0.75f;
+            desiredWorldMove += dirToThreat * 0.72f;
         }
 
-        // Keep bot safely on land or centered on the wooden pier (never back off into deep ocean!)
-        bool onPierX = Mathf.Abs(playerPos.x) < 1.85f;
-        if (playerPos.z > 6.2f && !onPierX)
+        // 3. Constrain strictly to safe playable harbor land (shore, yard, around cabin) — NEVER into water!
+        if (playerPos.z > safeShoreMaxZ - 0.8f)
         {
-            desiredWorldMove.z = Mathf.Min(desiredWorldMove.z, -0.9f);
+            desiredWorldMove.z = Mathf.Min(desiredWorldMove.z, -0.95f);
         }
-        else if (playerPos.z > 13.5f)
+        else if (playerPos.z > safeShoreMaxZ - 2.2f && desiredWorldMove.z > 0f)
         {
-            desiredWorldMove.z = Mathf.Min(desiredWorldMove.z, -0.9f);
+            desiredWorldMove.z = 0f;
         }
-        else if (playerPos.z > 7.5f && onPierX)
+        if (playerPos.z < -15.5f)
         {
-            // On the narrow wooden pier: stay near center X so we never strafe off the side into water!
-            desiredWorldMove.x = -Mathf.Clamp(playerPos.x * 0.85f, -0.9f, 0.9f);
+            desiredWorldMove.z = Mathf.Max(desiredWorldMove.z, 0.75f);
+        }
+        if (playerPos.x < -22.0f)
+        {
+            desiredWorldMove.x = Mathf.Max(desiredWorldMove.x, 0.85f);
+        }
+        else if (playerPos.x > 20.0f)
+        {
+            desiredWorldMove.x = Mathf.Min(desiredWorldMove.x, -0.85f);
+        }
+
+        // Avoid strafing straight into Cabin_House outer walls
+        if (desiredWorldMove.sqrMagnitude > 0.01f)
+        {
+            Vector3 probe = playerPos + desiredWorldMove.normalized * 1.65f;
+            if (CabinNavigationGrid.HasValidGrid && CabinNavigationGrid.IsPositionInsideCabinFootprint(probe, extraPadding: 0.75f))
+            {
+                strafeDirection = -strafeDirection;
+                desiredWorldMove = rightOfThreat * (strafeDirection * 0.95f);
+                if (playerPos.z > safeShoreMaxZ - 1.5f) desiredWorldMove.z = Mathf.Min(desiredWorldMove.z, -0.4f);
+            }
         }
 
         if (desiredWorldMove.sqrMagnitude < 0.01f)
@@ -1483,7 +1848,7 @@ public class DeadweightAutoPlayBot : MonoBehaviour
         else
         {
             desiredWorldMove.Normalize();
-            ApplyWorldMoveToPlayer(desiredWorldMove, sprint: dist < desiredMinDist * 0.75f);
+            ApplyWorldMoveToPlayer(desiredWorldMove, sprint: dist < desiredMinDist * 0.78f);
         }
         wasDrivingMovement = true;
     }
@@ -2078,14 +2443,53 @@ public class DeadweightAutoPlayBot : MonoBehaviour
         orbitCam.SetAngles(smoothYaw, pitchDeg);
     }
 
-    private void EnsureRifleEquippedForCombat()
+    private bool EnsureRifleEquippedForCombat()
     {
+        // Step 1: If the player is carrying the two-handed Fish Cooler, FIRST drop/stow it onto the boat deck or ground!
+        FishBoxChest cooler = FishBoxChest.Instance != null ? FishBoxChest.Instance : FindAnyObjectByType<FishBoxChest>();
+        if (cooler != null && cooler.IsCarriedByPlayer)
+        {
+            cooler.PlaceOnGroundInFrontOfPlayer();
+            if (playerBehaviour != null)
+            {
+                PlayerCarryPickupAnimator.GetOrAdd(playerBehaviour.transform)?.SetCarrying(false);
+            }
+            if (cooler.IsCarriedByPlayer)
+            {
+                return false;
+            }
+        }
+
+        // Step 2: Ensure firearm is unlocked and equip the highest owned gun tier (e.g., Heavy Magnum Rifle)
         BlackwaterLoopManager loop = BlackwaterLoopManager.Instance;
         if (loop != null && !loop.gunUnlocked)
         {
             loop.UnlockGunFromStory(null, playCutscene: false);
         }
+
+        DeadweightInventory inv = DeadweightInventory.Instance;
+        if (inv != null && inv.gunTiers != null)
+        {
+            int bestOwnedTier = inv.equippedGunTier;
+            for (int i = inv.gunTiers.Count - 1; i >= 0; i--)
+            {
+                if (inv.gunTiers[i] != null && inv.gunTiers[i].purchased)
+                {
+                    bestOwnedTier = i;
+                    break;
+                }
+            }
+            if (bestOwnedTier != inv.equippedGunTier)
+            {
+                inv.EquipGun(bestOwnedTier);
+            }
+        }
+
+        // Step 3: Select the Rifle slot in the hotbar so the proper two-handed rifle hold is active before aiming/firing
         EquipItemType(ItemType.Rifle);
+
+        if (hotbar == null) hotbar = FindAnyObjectByType<HotbarManager>();
+        return hotbar == null || hotbar.HasItemTypeEquipped(ItemType.Rifle);
     }
 
     private void EquipItemType(ItemType itemType)
@@ -2141,6 +2545,16 @@ public class DeadweightAutoPlayBot : MonoBehaviour
     private static Vector3 GetTargetAimPoint(Transform targetTf, bool isBoss)
     {
         if (targetTf == null) return Vector3.zero;
+
+        // For the giant scaling Boss (2.5x / 4.0x / 5.5x), target center-mass/chest reliably so rifle shots never overshoot!
+        if (isBoss)
+        {
+            BossEnemy boss = targetTf.GetComponent<BossEnemy>() ?? targetTf.GetComponentInParent<BossEnemy>();
+            if (boss != null)
+            {
+                return boss.GetCenterMassWorldPoint();
+            }
+        }
 
         // Prefer a Head collider for crisp headshot multiplier if present
         Collider[] cols = targetTf.GetComponentsInChildren<Collider>(false);

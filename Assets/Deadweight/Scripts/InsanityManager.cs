@@ -120,6 +120,15 @@ public class InsanityManager : MonoBehaviour
     private float lastGiUpdateTime = -10f;
     private float lastGiTimeOfDay = -1f;
 
+    // Optional cinematic override used by Boss transitions & Ending 1 cutscenes
+    private bool hasCinematicAtmoOverride;
+    private BlackwaterAtmospherePresets.AtmosphereState cinematicAtmoState;
+    private float cinematicAtmoWeight;
+    private float cinematicFilmGrain;
+    private float cinematicWaveCalm;
+    private static readonly int PropGlobalWaveCalm = Shader.PropertyToID("_BlackwaterWaveCalm");
+    private static readonly int PropGlobalBloodPool = Shader.PropertyToID("_BlackwaterBloodPool");
+
     public bool IsBedSequenceActive => isBedSequenceActive;
     public DailyPhase CurrentPhase => currentPhase;
     public bool IsQuestActive => currentPhase == DailyPhase.Sunset_QuestActive;
@@ -305,7 +314,10 @@ public class InsanityManager : MonoBehaviour
             {
                 currentTimeOfDay = Mathf.MoveTowards(currentTimeOfDay, targetTimeOfDay, Time.deltaTime * 0.65f);
             }
-            ApplyAtmosphereBlended(Time.deltaTime * atmosphereLerpSpeed);
+            float atmoStep = hasCinematicAtmoOverride
+                ? Mathf.Max(Time.unscaledDeltaTime * 5.0f, Time.deltaTime * atmosphereLerpSpeed)
+                : Time.deltaTime * atmosphereLerpSpeed;
+            ApplyAtmosphereBlended(atmoStep);
         }
 
         if (heartbeatSource != null)
@@ -1940,6 +1952,43 @@ public class InsanityManager : MonoBehaviour
         return target;
     }
 
+    public BlackwaterAtmospherePresets.AtmosphereState GetCurrentBaseAtmosphereState()
+    {
+        return ComputeTargetAtmosphereState();
+    }
+
+    public void SetCinematicAtmosphereOverride(
+        BlackwaterAtmospherePresets.AtmosphereState overrideState,
+        float weight,
+        float filmGrain = 0f,
+        float waveCalm = 0f)
+    {
+        cinematicAtmoState = overrideState;
+        cinematicAtmoWeight = Mathf.Clamp01(weight);
+        hasCinematicAtmoOverride = cinematicAtmoWeight > 0.001f || filmGrain > 0.001f || waveCalm > 0.001f;
+        cinematicFilmGrain = Mathf.Clamp(filmGrain, 0f, 0.35f);
+        cinematicWaveCalm = Mathf.Clamp01(waveCalm);
+        Shader.SetGlobalFloat(PropGlobalWaveCalm, cinematicWaveCalm);
+        if (cachedAtmosphereFX != null)
+        {
+            cachedAtmosphereFX.filmGrainStrength = cinematicFilmGrain;
+        }
+    }
+
+    public void ClearCinematicAtmosphereOverride()
+    {
+        hasCinematicAtmoOverride = false;
+        cinematicAtmoWeight = 0f;
+        cinematicFilmGrain = 0f;
+        cinematicWaveCalm = 0f;
+        Shader.SetGlobalFloat(PropGlobalWaveCalm, 0f);
+        Shader.SetGlobalVector(PropGlobalBloodPool, Vector4.zero);
+        if (cachedAtmosphereFX != null)
+        {
+            cachedAtmosphereFX.filmGrainStrength = 0f;
+        }
+    }
+
     private void ApplyAtmosphereBlended(float lerpFactor)
     {
         if (!controlFogAndLighting) return;
@@ -1950,6 +1999,11 @@ public class InsanityManager : MonoBehaviour
         }
 
         BlackwaterAtmospherePresets.AtmosphereState target = ComputeTargetAtmosphereState();
+        if (hasCinematicAtmoOverride && cinematicAtmoWeight > 0.001f)
+        {
+            target = BlackwaterAtmospherePresets.Lerp(target, cinematicAtmoState, cinematicAtmoWeight);
+        }
+
         if (!hasInitializedAtmosphere)
         {
             activeAtmosphere = target;
@@ -1975,6 +2029,12 @@ public class InsanityManager : MonoBehaviour
             cachedAtmosphereFX,
             enableFog: true,
             updateEnvironmentGI: shouldRefreshGI);
+
+        if (cachedAtmosphereFX != null)
+        {
+            cachedAtmosphereFX.filmGrainStrength = hasCinematicAtmoOverride ? cinematicFilmGrain : 0f;
+        }
+        Shader.SetGlobalFloat(PropGlobalWaveCalm, hasCinematicAtmoOverride ? cinematicWaveCalm : 0f);
     }
 
     public void ApplyAtmosphereImmediate(bool updateGI = true)

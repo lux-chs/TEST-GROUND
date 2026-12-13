@@ -200,19 +200,19 @@ public class DeadweightAchievementManager : MonoBehaviour
 
         // ── COMBAT & SURVIVAL ────────────────────────────────────────────────
         AddDef("first_shadow_kill", "Back to the Dark",
-            "Defeat your first Shadow creature on the water.",
+            "Defeat your first Drowned Shadow or Cabin Intruder.",
             AchievementCategory.Combat, 1);
 
         AddDef("shadow_slayer_15", "Harbor Watchman",
-            "Defeat 15 Shadow creatures across all voyages.",
+            "Defeat 15 Drowned Shadows or Cabin Intruders across all voyages.",
             AchievementCategory.Combat, 15);
 
-        AddDef("boss_slayer", "Face the Manifestation",
-            "Defeat the Day 5 Manifestation.",
+        AddDef("boss_slayer", "Face the Echo",
+            "Defeat The Drowning Echo on Day 5.",
             AchievementCategory.Combat, 1);
 
         AddDef("nightmare_survivor", "Blackwater Nightmare",
-            "Defeat the Day 5 Manifestation and finish on Nightmare difficulty.",
+            "Defeat The Drowning Echo and finish on Nightmare difficulty.",
             AchievementCategory.Combat, 1);
 
         // ── ECONOMY, GEAR & HARBOR ───────────────────────────────────────────
@@ -221,7 +221,7 @@ public class DeadweightAchievementManager : MonoBehaviour
             AchievementCategory.Harbor, 1500, progressPrefix: "$");
 
         AddDef("max_rod", "Carbon Mastery",
-            "Purchase the Carbon Deep-Sea Rod from Rusty Pete.",
+            "Purchase the Carbon Deep-Sea Rod from the harbor gear shop.",
             AchievementCategory.Harbor, 1);
 
         AddDef("max_rifle", "Heavy Caliber",
@@ -237,7 +237,7 @@ public class DeadweightAchievementManager : MonoBehaviour
             AchievementCategory.Harbor, 1);
 
         AddDef("mara_blessing", "Grace in the Fog",
-            "Receive Sister Mara's blessing at the harbor.",
+            "Receive Sister Mara's blessing at Lighthouse Island.",
             AchievementCategory.Harbor, 1);
 
         // ── COMPLETIONIST META ───────────────────────────────────────────────
@@ -549,6 +549,7 @@ public class DeadweightAchievementManager : MonoBehaviour
         }
 
         OnAchievementUnlocked?.Invoke(def);
+        DeadweightAudioManager.Instance?.PlayUi(DeadweightAudioManager.UiSfxId.Achievement);
 
         // Check platinum completionist achievement
         if (!def.isPlatinum && !unlockedSet.Contains("platinum_deadweight"))

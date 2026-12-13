@@ -383,8 +383,13 @@ public class DeadweightHUD : MonoBehaviour
     {
         if (objectiveText != null)
         {
+            bool changed = !string.Equals(objectiveText.text, text, System.StringComparison.Ordinal);
             objectiveText.text = text;
             RefreshObjectiveBoxSize();
+            if (changed && !string.IsNullOrWhiteSpace(text))
+            {
+                DeadweightAudioManager.Instance?.PlayUi(DeadweightAudioManager.UiSfxId.ObjectiveChime);
+            }
         }
     }
 
@@ -568,6 +573,10 @@ public class DeadweightHUD : MonoBehaviour
                 if (charInfos != null && infoIdx >= 0 && infoIdx < charInfos.Length)
                 {
                     char ch = charInfos[infoIdx].character;
+                    if (!char.IsWhiteSpace(ch) && (c % 2 == 0))
+                    {
+                        DeadweightAudioManager.Instance?.PlayUi(DeadweightAudioManager.UiSfxId.DialogueTick);
+                    }
                     if (ch == '.' || ch == '!' || ch == '?' || ch == '—') stepWait += 0.13f;
                     else if (ch == ',' || ch == ';') stepWait += 0.055f;
                 }
@@ -1427,7 +1436,18 @@ public class DeadweightHUD : MonoBehaviour
         AddCutsceneGroup(pickupPromptRoot);
         AddCutsceneGroup(controlsQuickStripRoot);
         AddCutsceneGroup(fishingProgressRoot);
-        AddCutsceneGroup(bossHealthRoot);
+        if (!BlackwaterInputGuard.KeepBossBarVisibleDuringTransition)
+        {
+            AddCutsceneGroup(bossHealthRoot);
+        }
+        else if (bossHealthRoot != null)
+        {
+            CanvasGroup bossCg = bossHealthRoot.GetComponent<CanvasGroup>();
+            if (bossCg != null)
+            {
+                bossCg.alpha = 1f;
+            }
+        }
         AddCutsceneGroup(hitmarkerObj);
         AddCutsceneGroup(notificationRoot);
 

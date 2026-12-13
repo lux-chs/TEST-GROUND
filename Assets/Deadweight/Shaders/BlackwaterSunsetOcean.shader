@@ -89,6 +89,8 @@ Shader "Deadweight/BlackwaterSunsetOcean"
             float4 _BlackwaterFogColor;
             float4 _BlackwaterFogSunColor;
             float4 _BlackwaterAtmosphereParams; // x = fogDensity, y = sunGlowStrength, z = skyActiveFlag, w = waterSpecularMult
+            float _BlackwaterWaveCalm;          // 0 = normal waves, 1 = mirror-like calm golden sea
+            float4 _BlackwaterBloodPool;        // xyz = boss world center, w = blood-red water stain intensity (0..1)
 
             struct appdata
             {
@@ -145,7 +147,8 @@ Shader "Deadweight/BlackwaterSunsetOcean"
             float evalVertexWave(float2 xz, float t)
             {
                 float deepFactor = saturate((xz.y - 10.0) / 42.0);
-                float amp = lerp(0.25, 1.0, deepFactor) * _VertexWaveAmp;
+                float calmScale = lerp(1.0, 0.10, saturate(_BlackwaterWaveCalm));
+                float amp = lerp(0.25, 1.0, deepFactor) * _VertexWaveAmp * calmScale;
                 float w1 = sin(xz.y * 0.18 - t * 1.15 + xz.x * 0.07);
                 float w2 = cos(xz.x * 0.21 + t * 0.88 - xz.y * 0.11) * 0.5;
                 return (w1 + w2) * amp;
@@ -188,8 +191,9 @@ Shader "Deadweight/BlackwaterSunsetOcean"
                 float3 bB = UnpackNormal(tex2D(_BumpMap, uvB));
                 float2 texGrad = (bA.xy + bB.xy) * (0.32 * (0.22 + 0.78 * midFade));
 
-                float2 totalGrad = (g1 + g2 + g3 + texGrad) * _WaveStrength;
-                crestMask = saturate(n1.x * 0.55 + n2.x * 0.35 + n3.x * 0.10);
+                float calmWaveMult = lerp(1.0, 0.14, saturate(_BlackwaterWaveCalm));
+                float2 totalGrad = (g1 + g2 + g3 + texGrad) * (_WaveStrength * calmWaveMult);
+                crestMask = saturate(n1.x * 0.55 + n2.x * 0.35 + n3.x * 0.10) * lerp(1.0, 0.15, saturate(_BlackwaterWaveCalm));
 
                 return normalize(float3(-totalGrad.x, 1.0, -totalGrad.y));
             }
@@ -248,7 +252,21 @@ Shader "Deadweight/BlackwaterSunsetOcean"
                 float3 reflSky = lerp(skyHorizon * 0.78, skyMid * 0.90, saturate(pow(reflY, 0.35) * 1.35));
                 reflSky = lerp(reflSky, skyZenith * 0.95, pow(reflY, 0.78));
 
-                float3 col = lerp(waterBody, reflSky * _ReflectionStrength, fresnel);
+                float reflBoost = lerp(_ReflectionStrength, max(_ReflectionStrength, 0.92), saturate(_BlackwaterWaveCalm));
+                float3 col = lerp(waterBody, reflSky * reflBoost, fresnel);
+
+                // Localized blood-red water stain around the Boss during Act III Resurrection
+                if (_BlackwaterBloodPool.w > 0.001)
+                {
+                    float2 dBlood = i.worldPos.xz - _BlackwaterBloodPool.xz;
+                    float distBlood = length(dBlood);
+                    float pulse = sin(distBlood * 1.45 - _Time.y * 4.2) * 0.18 + 0.82;
+                    float bloodMask = (1.0 - smoothstep(1.2, 11.5, distBlood)) * saturate(_BlackwaterBloodPool.w);
+                    float innerCore = (1.0 - smoothstep(0.4, 5.2, distBlood)) * saturate(_BlackwaterBloodPool.w);
+                    float3 crimsonWater = lerp(float3(0.32, 0.015, 0.02), float3(0.68, 0.04, 0.05), pulse);
+                    col = lerp(col, crimsonWater, bloodMask * 0.88);
+                    col += float3(0.45, 0.02, 0.03) * (innerCore * pulse * 0.45);
+                }
 
                 // 3. Focused Shimmering Golden Sun Path (localized strictly beneath the sun, NOT whole-screen!)
                 float2 viewForwardXZ = safeNormalize2(-viewDir.xz);

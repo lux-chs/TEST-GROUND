@@ -36,6 +36,31 @@ public class ThirdPersonOrbitCamBasic : MonoBehaviour
 	private float targetMaxVerticalAngle;                               // Custom camera max vertical clamp angle.
 	private SphereCollider probeSphere;                                 // Hidden trigger-only sphere used for Physics.ComputePenetration push-out.
 
+	// Smooth boss-combat pull-back offset (scales smoothly as Boss grows from 2.5x -> 4.0x -> 5.5x)
+	private float bossExtraBackDist;
+	private float bossExtraHeight;
+	private float bossExtraFov;
+	private float bossExtraMaxPitch;
+	private float smoothBossBackDist;
+	private float smoothBossHeight;
+	private float smoothBossFov;
+
+	public void SetBossCombatZoomOut(float extraBackDist, float extraHeight, float extraFov, float extraMaxPitch = 18f)
+	{
+		bossExtraBackDist = Mathf.Max(0f, extraBackDist);
+		bossExtraHeight = Mathf.Max(0f, extraHeight);
+		bossExtraFov = Mathf.Max(0f, extraFov);
+		bossExtraMaxPitch = Mathf.Max(0f, extraMaxPitch);
+	}
+
+	public void ResetBossCombatZoomOut()
+	{
+		bossExtraBackDist = 0f;
+		bossExtraHeight = 0f;
+		bossExtraFov = 0f;
+		bossExtraMaxPitch = 0f;
+	}
+
 	// Get the camera horizontal angle.
 	public float GetH => angleH;
 
@@ -110,8 +135,15 @@ public class ThirdPersonOrbitCamBasic : MonoBehaviour
 		angleH += Mathf.Clamp(Input.GetAxis(XAxis), -1, 1) * 60 * horizontalAimingSpeed * Time.deltaTime;
 		angleV += Mathf.Clamp(Input.GetAxis(YAxis), -1, 1) * 60 * verticalAimingSpeed * Time.deltaTime;
 
-		// Set vertical movement limit.
-		angleV = Mathf.Clamp(angleV, minVerticalAngle, targetMaxVerticalAngle);
+		// Set vertical movement limit (allow looking higher during giant boss encounters).
+		float effectiveMaxV = targetMaxVerticalAngle + bossExtraMaxPitch;
+		angleV = Mathf.Clamp(angleV, minVerticalAngle, effectiveMaxV);
+
+		// Smoothly interpolate giant-boss combat pull-back offsets
+		float bossLerp = 1f - Mathf.Exp(-3.2f * Time.deltaTime);
+		smoothBossBackDist = Mathf.Lerp(smoothBossBackDist, bossExtraBackDist, bossLerp);
+		smoothBossHeight = Mathf.Lerp(smoothBossHeight, bossExtraHeight, bossLerp);
+		smoothBossFov = Mathf.Lerp(smoothBossFov, bossExtraFov, bossLerp);
 
 		// Set camera orientation.
 		Quaternion camYRotation = Quaternion.Euler(0, angleH, 0);
@@ -122,12 +154,14 @@ public class ThirdPersonOrbitCamBasic : MonoBehaviour
 		if (camComponent == null) camComponent = cam.GetComponent<Camera>();
 		if (camComponent != null)
 		{
-			camComponent.fieldOfView = Mathf.Lerp(camComponent.fieldOfView, targetFOV, Time.deltaTime);
+			camComponent.fieldOfView = Mathf.Lerp(camComponent.fieldOfView, targetFOV + smoothBossFov, Time.deltaTime * 3.5f);
 		}
 
 		// Safe origin strictly inside the player's upper chest/head capsule (never inside an exterior wall)
 		Vector3 safeHeadOrigin = player.position + Vector3.up * 1.46f;
-		Vector3 desiredPivotWorld = player.position + camYRotation * targetPivotOffset;
+		Vector3 effectivePivotOffset = targetPivotOffset + Vector3.up * smoothBossHeight;
+		Vector3 effectiveCamOffset = targetCamOffset + new Vector3(0f, 0f, -smoothBossBackDist);
+		Vector3 desiredPivotWorld = player.position + camYRotation * effectivePivotOffset;
 
 		// Ensure the pivot itself never pokes through a wall/shed/ceiling
 		Vector3 originToPivot = desiredPivotWorld - safeHeadOrigin;
@@ -138,7 +172,7 @@ public class ThirdPersonOrbitCamBasic : MonoBehaviour
 			clampedPivotWorld = safeHeadOrigin + (originToPivot / pivotDist) * Mathf.Max(0f, pivotHitDist - 0.16f);
 		}
 
-		Vector3 desiredCamWorld = clampedPivotWorld + aimRotation * targetCamOffset;
+		Vector3 desiredCamWorld = clampedPivotWorld + aimRotation * effectiveCamOffset;
 		Vector3 castVec = desiredCamWorld - clampedPivotWorld;
 		float desiredDist = castVec.magnitude;
 		float safeDist = desiredDist;
@@ -155,12 +189,12 @@ public class ThirdPersonOrbitCamBasic : MonoBehaviour
 		}
 
 		Vector3 noCollisionOffset = desiredDist > 0.001f
-			? (targetCamOffset / desiredDist) * Mathf.Min(desiredDist, safeDist)
+			? (effectiveCamOffset / desiredDist) * Mathf.Min(desiredDist, safeDist)
 			: Vector3.zero;
 
 		// Instant pull-in when obstructed (zero frames clipping into Basement Shed / walls / cooler!),
 		// smooth ease-out when space behind camera opens back up.
-		smoothPivotOffset = Vector3.Lerp(smoothPivotOffset, targetPivotOffset, Time.deltaTime * smooth);
+		smoothPivotOffset = Vector3.Lerp(smoothPivotOffset, effectivePivotOffset, Time.deltaTime * smooth);
 		if (blocked && noCollisionOffset.sqrMagnitude < smoothCamOffset.sqrMagnitude)
 		{
 			smoothCamOffset = noCollisionOffset;

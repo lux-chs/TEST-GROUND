@@ -43,6 +43,11 @@ public class BlackwaterAtmosphereFX : MonoBehaviour
     [Range(0.8f, 1.35f)] public float contrast = 1.06f;
     [Range(0.6f, 1.4f)] public float saturation = 1.08f;
     [Range(0f, 1.2f)] public float vignetteStrength = 0.32f;
+    [Range(0f, 0.35f)] public float filmGrainStrength = 0f;
+    [Range(0f, 1.2f)] public float horrorVignettePulse = 0f;
+    [Range(0f, 0.04f)] public float chromaticAberrationStrength = 0f;
+    [Range(0f, 1.0f)] public float pillReliefWarmBloom = 0f;
+    [Range(0f, 1.0f)] public float glitchSnapStrength = 0f;
     public Color shadowTint = new Color(0.95f, 0.88f, 0.94f, 1f);
     public Color highlightTint = new Color(1.06f, 0.98f, 0.88f, 1f);
 
@@ -64,6 +69,8 @@ public class BlackwaterAtmosphereFX : MonoBehaviour
     private static readonly int PropGradeParams = Shader.PropertyToID("_GradeParams");
     private static readonly int PropShadowTint = Shader.PropertyToID("_ShadowTint");
     private static readonly int PropHighlightTint = Shader.PropertyToID("_HighlightTint");
+    private static readonly int PropMemoryFxParams = Shader.PropertyToID("_MemoryFxParams");
+    private static readonly int PropHorrorFxParams = Shader.PropertyToID("_HorrorFxParams");
 
     public static BlackwaterAtmosphereFX EnsureOnMainCamera()
     {
@@ -281,6 +288,8 @@ public class BlackwaterAtmosphereFX : MonoBehaviour
             postFxMaterial.SetVector(PropGradeParams, new Vector4(postExposure, contrast, saturation, vignetteStrength));
             postFxMaterial.SetColor(PropShadowTint, shadowTint);
             postFxMaterial.SetColor(PropHighlightTint, highlightTint);
+            postFxMaterial.SetVector(PropMemoryFxParams, new Vector4(filmGrainStrength, Time.unscaledTime, 0f, 0f));
+            postFxMaterial.SetVector(PropHorrorFxParams, new Vector4(horrorVignettePulse, chromaticAberrationStrength, pillReliefWarmBloom, glitchSnapStrength));
             Graphics.Blit(working, destination, postFxMaterial, 4);
         }
         else
@@ -288,6 +297,8 @@ public class BlackwaterAtmosphereFX : MonoBehaviour
             postFxMaterial.SetVector(PropGradeParams, new Vector4(1f, 1f, 1f, 0f));
             postFxMaterial.SetColor(PropShadowTint, Color.white);
             postFxMaterial.SetColor(PropHighlightTint, Color.white);
+            postFxMaterial.SetVector(PropMemoryFxParams, new Vector4(filmGrainStrength, Time.unscaledTime, 0f, 0f));
+            postFxMaterial.SetVector(PropHorrorFxParams, new Vector4(horrorVignettePulse, chromaticAberrationStrength, pillReliefWarmBloom, glitchSnapStrength));
             Graphics.Blit(working, destination, postFxMaterial, 4);
         }
 

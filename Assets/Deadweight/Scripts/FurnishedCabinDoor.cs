@@ -122,6 +122,7 @@ public class FurnishedCabinDoor : MonoBehaviour
         }
 
         isOpen = open;
+        DeadweightAudioManager.Instance?.PlaySfx3D(DeadweightAudioManager.SfxId.CabinDoorCreak, transform.position, 0.65f);
         if (doorAnimator != null)
         {
             if (!doorAnimator.enabled) doorAnimator.enabled = true;

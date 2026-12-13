@@ -32,6 +32,8 @@ Shader "Deadweight/BlackwaterAtmospherePostFX"
     float4 _GradeParams;        // x = exposure, y = contrast, z = saturation, w = vignetteStrength
     float4 _ShadowTint;         // rgb = shadow color balance
     float4 _HighlightTint;      // rgb = highlight color balance
+    float4 _MemoryFxParams;     // x = filmGrainStrength, y = timeSeed, z = unused, w = unused
+    float4 _HorrorFxParams;     // x = redBlackVignette, y = chromaticAberration, z = pillWarmBloom, w = glitchSnap
 
     struct v2f_ray
     {
@@ -179,11 +181,33 @@ Shader "Deadweight/BlackwaterAtmospherePostFX"
         return fixed4(sum, 1.0);
     }
 
-    // Pass 4: Final Composite (Warm Sunset Bloom + ACES Filmic Tonemapping + Split Tone + Gentle Vignette)
+    // Pass 4: Final Composite (Warm Sunset Bloom + ACES Filmic Tonemapping + Split Tone + Gentle Vignette + Horror/Pill FX)
     fixed4 fragComposite(v2f_simple i) : SV_Target
     {
-        float4 col = tex2D(_MainTex, i.uv);
-        float3 bloom = tex2D(_BloomTex, i.uv).rgb * _BloomTint.rgb * _BloomParams.z;
+        float2 uv = i.uv;
+
+        // Ending 2 harsh horizontal glitch jitter snap
+        if (_HorrorFxParams.w > 0.001)
+        {
+            float band = floor(uv.y * 42.0);
+            float rnd = frac(sin(dot(float2(band, floor(_MemoryFxParams.y * 48.0)), float2(12.9898, 78.233))) * 43758.5453);
+            uv.x += (rnd - 0.5) * 0.036 * _HorrorFxParams.w;
+        }
+
+        float4 col = tex2D(_MainTex, uv);
+
+        // Subtle chromatic aberration RGB edge split (psychological horror pulse or Ending 2 glitch snap)
+        float chroma = _HorrorFxParams.y + _HorrorFxParams.w * 0.014;
+        if (chroma > 0.0002)
+        {
+            float2 dir = (uv - 0.5);
+            float edge = saturate(length(dir) * 1.45);
+            float2 offset = dir * chroma * edge;
+            col.r = tex2D(_MainTex, uv + offset).r;
+            col.b = tex2D(_MainTex, uv - offset).b;
+        }
+
+        float3 bloom = tex2D(_BloomTex, uv).rgb * _BloomTint.rgb * _BloomParams.z;
 
         // Add soft warm bloom before tonemapping so glow rolls off photographically
         float3 hdr = max(float3(0.0, 0.0, 0.0), col.rgb + bloom);
@@ -210,8 +234,34 @@ Shader "Deadweight/BlackwaterAtmospherePostFX"
 
         // Subtle cinematic vignette (softly frames the sunset horizon without darkening center)
         float2 centered = i.uv - 0.5;
-        float vig = 1.0 - dot(centered, centered) * _GradeParams.w;
+        float distSq = dot(centered, centered);
+        float vig = 1.0 - distSq * _GradeParams.w;
         mapped *= saturate(vig);
+
+        // Psychological dread red/black pulsing edge vignette
+        if (_HorrorFxParams.x > 0.001)
+        {
+            float edgeMask = smoothstep(0.14, 0.58, sqrt(distSq));
+            float3 dreadCol = lerp(float3(0.42, 0.02, 0.03), float3(0.02, 0.0, 0.0), smoothstep(0.32, 0.62, sqrt(distSq)));
+            mapped = lerp(mapped, dreadCol, saturate(edgeMask * _HorrorFxParams.x * 0.88));
+        }
+
+        // Sanity Pill warm golden-white relief edge bloom
+        if (_HorrorFxParams.z > 0.001)
+        {
+            float edgeGlow = smoothstep(0.12, 0.65, sqrt(distSq));
+            mapped = saturate(mapped + float3(1.0, 0.92, 0.72) * (edgeGlow * 0.45 + 0.14) * _HorrorFxParams.z);
+        }
+
+        // Optional animated organic film grain (used for desaturated memory flashbacks)
+        if (_MemoryFxParams.x > 0.001)
+        {
+            float2 grainUv = floor(i.uv * _ScreenParams.xy * 0.65);
+            float tSeed = frac(_MemoryFxParams.y * 17.31);
+            float n = frac(sin(dot(grainUv + tSeed * 91.7, float2(12.9898, 78.233))) * 43758.5453);
+            float grain = (n - 0.5) * 2.0 * _MemoryFxParams.x;
+            mapped = saturate(mapped + grain * lerp(0.55, 1.0, finalLum));
+        }
 
         #ifdef UNITY_COLORSPACE_GAMMA
         mapped = LinearToGammaSpace(saturate(mapped));

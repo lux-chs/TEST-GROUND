@@ -554,6 +554,7 @@ public class FishBoxChest : MonoBehaviour
         transform.localScale = originalScale * carriedScale;
 
         PlayerCarryPickupAnimator.GetOrAdd(player)?.SetCarrying(true);
+        DeadweightAudioManager.Instance?.PlaySfx3D(DeadweightAudioManager.SfxId.CoolerPickup, transform.position, 0.78f);
 
         // Show Fish Cooler in the hotbar while carrying
         HotbarManager hotbar = FindAnyObjectByType<HotbarManager>();
@@ -636,6 +637,7 @@ public class FishBoxChest : MonoBehaviour
         // Remove Fish Cooler from the hotbar when dropped
         HotbarManager hotbar = FindAnyObjectByType<HotbarManager>();
         hotbar?.SetCoolerCarriedInHotbar(false);
+        DeadweightAudioManager.Instance?.PlaySfx3D(DeadweightAudioManager.SfxId.CoolerDrop, dropPos, 0.82f);
 
         DeadweightHUD.Instance?.ShowNotification("Dropped Fish Cooler. Fish near it or press [E] to pick it back up.", 2.6f);
     }
