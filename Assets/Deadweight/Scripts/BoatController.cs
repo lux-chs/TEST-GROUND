@@ -38,7 +38,7 @@ public class BoatController : MonoBehaviour
     public float minPivotTurnFactor = 0.85f;
 
     [Header("2. Water Buoyancy & Hull Stability")]
-    public float waterSurfaceY = -0.10f;
+    public float waterSurfaceY = -0.42f;
     public float bobAmplitude = 0.06f;
     public float bobFrequency = 1.4f;
     public float maxBankAngle = 4.5f;
@@ -273,6 +273,8 @@ public class BoatController : MonoBehaviour
     {
         ActiveBoat = this;
         UpgradeLegacyHandlingDefaults();
+        // Keep the keel seated inside the water surface rather than levitating above BaseWaterY (-0.15f)
+        if (waterSurfaceY > -0.32f) waterSurfaceY = -0.42f;
         baseY = waterSurfaceY;
         currentYaw = transform.eulerAngles.y;
 
@@ -813,15 +815,26 @@ public class BoatController : MonoBehaviour
             {
                 playerTransform.position = BlackwaterTownBuilder.GetLiveLighthouseDisembarkPos();
                 playerTransform.rotation = Quaternion.Euler(0f, -90f, 0f);
+
+                // Moor the boat cleanly beside the Lighthouse Island dock so the player & bot can always re-board without swimming!
+                Vector3 lhDock = BlackwaterTownBuilder.GetLiveLighthouseDockCenter();
+                TeleportBoat(new Vector3(lhDock.x + 1.5f, baseY, lhDock.z - 4.2f), 180f);
             }
             else
             {
                 // Place the player safely on the pier or nearest shoreline land spot
-                Vector3 exitPos = Vector3.Distance(transform.position, pierDisembarkPosition) <= pierDockRadius
+                bool nearPier = Vector3.Distance(transform.position, pierDisembarkPosition) <= pierDockRadius;
+                Vector3 exitPos = nearPier
                     ? pierDisembarkPosition
                     : new Vector3(Mathf.Clamp(transform.position.x, -100f, 100f), 0.5f, 6.2f);
                 playerTransform.position = exitPos;
                 playerTransform.rotation = Quaternion.Euler(0f, 180f, 0f);
+
+                // Moor the boat cleanly right beside the wooden pier edge so it can be boarded directly next morning without swimming!
+                if (nearPier)
+                {
+                    TeleportBoat(new Vector3(4.2f, baseY, 12.6f), 90f);
+                }
             }
             FishBoxChest.Instance?.OnPlayerDisembarkBoat(playerTransform);
         }
@@ -1144,6 +1157,7 @@ public class BoatController : MonoBehaviour
                 if (interactableLayer >= 0 && other.gameObject.layer == interactableLayer) continue;
                 if (other.GetComponentInParent<ShadowEnemy>() != null || other.GetComponentInParent<BossEnemy>() != null) continue;
                 if (other.GetComponentInParent<FishingZone>() != null && other.isTrigger) continue;
+                if (IsBuoyCollider(other)) continue;
 
                 if (Physics.ComputePenetration(
                     hullCollisionProxy,
@@ -1412,9 +1426,30 @@ public class BoatController : MonoBehaviour
         bowSpotlight.shadows = LightShadows.Soft;
     }
 
+    private static bool IsBuoyCollider(Collider col)
+    {
+        Transform t = col != null ? col.transform : null;
+        for (int depth = 0; depth < 4 && t != null; depth++, t = t.parent)
+        {
+            if (t.name.IndexOf("Buoy", System.StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private void EnsureDeepWaterBuoy()
     {
-        if (GameObject.Find("DeepWater_FishingBuoy") != null) return;
+        GameObject existingBuoy = GameObject.Find("DeepWater_FishingBuoy");
+        if (existingBuoy != null)
+        {
+            foreach (Collider c in existingBuoy.GetComponentsInChildren<Collider>(true))
+            {
+                if (c != null) Destroy(c);
+            }
+            return;
+        }
 
         GameObject buoy = new GameObject("DeepWater_FishingBuoy");
         buoy.transform.position = deepWaterBuoyPosition;
@@ -1423,6 +1458,8 @@ public class BoatController : MonoBehaviour
         baseFloat.name = "BuoyBase";
         baseFloat.transform.SetParent(buoy.transform, false);
         baseFloat.transform.localScale = new Vector3(1.4f, 0.5f, 1.4f);
+        Collider baseCol = baseFloat.GetComponent<Collider>();
+        if (baseCol != null) Destroy(baseCol);
         Renderer br = baseFloat.GetComponent<Renderer>();
         if (br != null) br.sharedMaterial = CreateColoredMat(new Color(0.75f, 0.18f, 0.14f));
 
@@ -1431,6 +1468,8 @@ public class BoatController : MonoBehaviour
         mast.transform.SetParent(buoy.transform, false);
         mast.transform.localPosition = new Vector3(0f, 1.4f, 0f);
         mast.transform.localScale = new Vector3(0.16f, 1.4f, 0.16f);
+        Collider mastCol = mast.GetComponent<Collider>();
+        if (mastCol != null) Destroy(mastCol);
         Renderer mr = mast.GetComponent<Renderer>();
         if (mr != null) mr.sharedMaterial = CreateColoredMat(new Color(0.85f, 0.82f, 0.78f));
 
@@ -1439,6 +1478,8 @@ public class BoatController : MonoBehaviour
         beacon.transform.SetParent(buoy.transform, false);
         beacon.transform.localPosition = new Vector3(0f, 2.8f, 0f);
         beacon.transform.localScale = Vector3.one * 0.45f;
+        Collider beaconCol = beacon.GetComponent<Collider>();
+        if (beaconCol != null) Destroy(beaconCol);
         Renderer lr = beacon.GetComponent<Renderer>();
         if (lr != null)
         {

@@ -27,6 +27,7 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
         SwimmingNearPier,
         DrowningPastBuoy,
         RifleAndTestEnemy,
+        RifleAndTestRobber,
         HarborNpcs,
         CabinBasement,
         ResetToPierHealthy,
@@ -42,7 +43,11 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
         CutsceneUnlockBoatSpotlight,
         CutsceneUnlockGearUpgrade,
         CutsceneMythicCatchShowcase,
-        CutsceneLeviathanAmbush
+        CutsceneLeviathanAmbush,
+        CutsceneJumpscareDay2,
+        CutsceneJumpscareKillShadow,
+        CutsceneJumpscareKillRobber,
+        CutsceneJumpscareKillBoss
     }
 
     [Header("Free Cam Settings")]
@@ -242,6 +247,7 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
         if (LeviathanAmbushCutscene.Instance != null && LeviathanAmbushCutscene.Instance.IsPlaying) return true;
         if (ItemUnlockCutscene.Instance != null && ItemUnlockCutscene.Instance.IsPlaying) return true;
         if (BasementDoor.IsAnyCutscenePlaying) return true;
+        if (EnemyKillSequence.IsPlaying || Day2ScreenJumpscare.IsPlaying) return true;
         if (BlackwaterInputGuard.IsCameraTransitionActive) return true;
         return false;
     }
@@ -536,10 +542,24 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
                 TeleportPlayerSafely(player, new Vector3(0f, 0.08f, -1.5f), Vector3.forward);
                 BlackwaterLoopManager.Instance?.UnlockGunFromStory(playCutscene: false);
                 if (hotbar != null) hotbar.SelectSlot(2);
-                EnemySpawner spawner = FindAnyObjectByType<EnemySpawner>();
-                if (spawner != null) spawner.SpawnEnemy();
+                {
+                    EnemySpawner spawner = FindAnyObjectByType<EnemySpawner>();
+                    if (spawner != null) spawner.SpawnShadowEnemy(new Vector3(0f, 0.08f, 6.2f));
+                }
                 SetFreeCamActive(false);
-                DeadweightHUD.Instance?.ShowNotification("[DEV] Rifle unlocked & equipped + test Shadow Enemy spawned! Hold [RMB] to ADS, [LMB] to fire, [R] reload.", 3.4f);
+                DeadweightHUD.Instance?.ShowNotification("[DEV] Rifle equipped + Drowned Shadow spawned! Hold [RMB] to ADS, [LMB] to fire, [R] reload.", 3.4f);
+                break;
+
+            case PreviewScenario.RifleAndTestRobber:
+                TeleportPlayerSafely(player, new Vector3(0f, 0.08f, -1.5f), Vector3.forward);
+                BlackwaterLoopManager.Instance?.UnlockGunFromStory(playCutscene: false);
+                if (hotbar != null) hotbar.SelectSlot(2);
+                {
+                    EnemySpawner spawner = FindAnyObjectByType<EnemySpawner>();
+                    if (spawner != null) spawner.SpawnRobberEnemy(new Vector3(0f, 0.08f, 6.2f));
+                }
+                SetFreeCamActive(false);
+                DeadweightHUD.Instance?.ShowNotification("[DEV] Rifle equipped + Cabin Intruder (Robber) spawned! Hold [RMB] to ADS, [LMB] to fire.", 3.4f);
                 break;
 
             case PreviewScenario.HarborNpcs:
@@ -778,7 +798,67 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
                 SetFreeCamActive(false);
                 LeviathanAmbushCutscene.PlayAmbush(player, new Vector3(0f, -0.15f, 23.0f), 840.0f);
                 break;
+
+            case PreviewScenario.CutsceneJumpscareDay2:
+                SetFreeCamActive(false);
+                Day2ScreenJumpscare.Trigger(0.62f, "[DEV] Day 2 Jumpscare Flash preview.", 1.25f);
+                break;
+
+            case PreviewScenario.CutsceneJumpscareKillShadow:
+                PreviewKillJumpscare(player, "Deadweight/Shadow_Enemy", Day2ScreenJumpscare.JumpscareFace.Shadow, "Drowned Shadow");
+                break;
+
+            case PreviewScenario.CutsceneJumpscareKillRobber:
+                PreviewKillJumpscare(player, "Deadweight/Robber_Enemy", Day2ScreenJumpscare.JumpscareFace.Robber, "Cabin Robber");
+                break;
+
+            case PreviewScenario.CutsceneJumpscareKillBoss:
+                PreviewKillJumpscare(player, "Deadweight/Wife_Boss", Day2ScreenJumpscare.JumpscareFace.Boss, "The Drowning Echo (Boss)");
+                break;
         }
+    }
+
+    private void PreviewKillJumpscare(Transform player, string resourcePath, Day2ScreenJumpscare.JumpscareFace faceType, string label)
+    {
+        TeleportPlayerSafely(player, new Vector3(0f, 0.08f, -1.5f), Vector3.forward);
+        SetFreeCamActive(false);
+
+        Vector3 spawnPos = player != null
+            ? player.position + player.forward * 2.1f
+            : new Vector3(0f, 0.08f, 0.6f);
+        Quaternion spawnRot = player != null
+            ? Quaternion.LookRotation((player.position - spawnPos).normalized, Vector3.up)
+            : Quaternion.Euler(0f, 180f, 0f);
+
+        GameObject prefab = Resources.Load<GameObject>(resourcePath);
+        if (prefab == null)
+        {
+            Day2ScreenJumpscare.TriggerFace(faceType, 0.65f, $"[DEV] {label} Jumpscare preview.", 1.30f, true);
+            return;
+        }
+
+        GameObject tempAttacker = Instantiate(prefab, spawnPos, spawnRot);
+        // Disable combat AI on temporary preview attacker so it never damages the player during preview
+        foreach (ShadowEnemy se in tempAttacker.GetComponentsInChildren<ShadowEnemy>(true)) se.enabled = false;
+        foreach (BossEnemy be in tempAttacker.GetComponentsInChildren<BossEnemy>(true)) be.enabled = false;
+        Animator killerAnim = tempAttacker.GetComponentInChildren<Animator>(true);
+
+        Camera cam = Camera.main;
+        ThirdPersonOrbitCamBasic orbit = cam != null ? cam.GetComponent<ThirdPersonOrbitCamBasic>() : null;
+        float savedFov = cam != null ? cam.fieldOfView : 60f;
+
+        EnemyKillSequence.TryPlayKillSequence(
+            tempAttacker.transform,
+            killerAnim,
+            faceType,
+            () =>
+            {
+                if (tempAttacker != null) Destroy(tempAttacker);
+                if (cam != null) cam.fieldOfView = savedFov;
+                if (orbit != null && !IsFreeCamActive) orbit.enabled = true;
+                DeadweightHUD.Instance?.HideBossBar();
+                DeadweightHUD.Instance?.ShowNotification($"[DEV] {label} Kill Jumpscare preview complete.", 2.6f);
+            });
     }
 
     private static Transform FindHarborNpcTransform(HarborNPC.NPCRole role)
@@ -1248,6 +1328,15 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
             ("Easter Egg: Leviathan Ambush", PreviewScenario.CutsceneLeviathanAmbush, new Color(0.62f, 0.22f, 0.12f, 1f)),
         });
 
+        CreateSectionHeader(cutscenesListRoot.transform, "JUMPSCARES & KILL SCENES");
+        AddScenarioButtons(cutscenesListRoot.transform, new List<(string label, PreviewScenario id, Color col)>
+        {
+            ("Jumpscare: Day 2 Screen Flash", PreviewScenario.CutsceneJumpscareDay2, new Color(0.54f, 0.16f, 0.22f, 1f)),
+            ("Kill Jumpscare: Shadow Enemy", PreviewScenario.CutsceneJumpscareKillShadow, new Color(0.46f, 0.14f, 0.18f, 1f)),
+            ("Kill Jumpscare: Cabin Robber", PreviewScenario.CutsceneJumpscareKillRobber, new Color(0.52f, 0.22f, 0.16f, 1f)),
+            ("Kill Jumpscare: Boss (Drowning Echo)", PreviewScenario.CutsceneJumpscareKillBoss, new Color(0.62f, 0.12f, 0.18f, 1f)),
+        });
+
         // Container 2: ANIMATIONS & GAMEPLAY SCENES TAB
         animationsListRoot = CreateTabListContainer(content.transform, "AnimationsList");
         CreateSectionHeader(animationsListRoot.transform, "PLAYER ANIMATIONS");
@@ -1265,7 +1354,8 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
         {
             ("Boat Sailing & Dock Collisions", PreviewScenario.BoatSailingAndDock, new Color(0.22f, 0.38f, 0.46f, 1f)),
             ("Deep Water Boat Fishing (Buoy)", PreviewScenario.DeepWaterBoatFishing, new Color(0.20f, 0.34f, 0.46f, 1f)),
-            ("Rifle Aim + Spawn Test Enemy", PreviewScenario.RifleAndTestEnemy, new Color(0.46f, 0.24f, 0.22f, 1f)),
+            ("Rifle Aim + Spawn Test Shadow", PreviewScenario.RifleAndTestEnemy, new Color(0.46f, 0.24f, 0.22f, 1f)),
+            ("Rifle Aim + Spawn Cabin Robber", PreviewScenario.RifleAndTestRobber, new Color(0.54f, 0.28f, 0.18f, 1f)),
             ("Harbor NPCs  (Barnaby / Pete / Mara)", PreviewScenario.HarborNpcs, new Color(0.32f, 0.34f, 0.24f, 1f)),
             ("Cabin Basement  (3D Underground)", PreviewScenario.CabinBasement, new Color(0.30f, 0.24f, 0.36f, 1f)),
             ("Reset & Heal Player on Pier", PreviewScenario.ResetToPierHealthy, new Color(0.22f, 0.40f, 0.26f, 1f)),
@@ -1320,7 +1410,7 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
         }, flex: 1f);
         botAutoMoveBtnImg = botAutoMoveBtnLabel.transform.parent.GetComponent<Image>();
 
-        botGodModeBtnLabel = CreateFullButton(parent, "BOT GOD MODE + INF AMMO: ON", new Color(0.36f, 0.30f, 0.16f, 1f), 31f, () =>
+        botGodModeBtnLabel = CreateFullButton(parent, "GOD MODE + INF AMMO: OFF", new Color(0.26f, 0.26f, 0.30f, 1f), 31f, () =>
         {
             DeadweightAutoPlayBot bot = DeadweightAutoPlayBot.GetOrCreate();
             bot.SetBotGodModeAndInfAmmo(!bot.BotGodModeAndInfAmmo);
@@ -1401,7 +1491,7 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
             moveOn ? new Color(0.24f, 0.56f, 0.78f, 1f) : new Color(0.24f, 0.28f, 0.34f, 1f));
 
         UpdateToggleButtonVisual(botGodModeBtnLabel, botGodModeBtnImg,
-            godOn ? "BOT GOD MODE + INF AMMO: ON" : "BOT GOD MODE + INF AMMO: OFF",
+            godOn ? "GOD MODE + INF AMMO: ON" : "GOD MODE + INF AMMO: OFF",
             godOn ? new Color(0.58f, 0.48f, 0.20f, 1f) : new Color(0.26f, 0.26f, 0.30f, 1f));
 
         bool e1 = end == DeadweightAutoPlayBot.TargetEnding.Ending1_ClearWaters;

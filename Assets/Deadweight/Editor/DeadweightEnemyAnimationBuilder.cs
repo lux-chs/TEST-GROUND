@@ -11,6 +11,7 @@ using UnityEngine;
 /// AnimatorControllers for Shadow/Robber enemies (Enemy_Shadow.controller) and the 3-Act Boss
 /// (Boss_Monster.controller), combining custom horror clips with Mixamo Swimming/TreadingWater.
 /// </summary>
+[InitializeOnLoad]
 public static class DeadweightEnemyAnimationBuilder
 {
     public const string EnemyAnimFolder = "Assets/Deadweight/Animations/Enemies";
@@ -19,8 +20,22 @@ public static class DeadweightEnemyAnimationBuilder
 
     private const string MixamoSwimPath = "Assets/Deadweight/Animations/Swimming.fbx";
     private const string MixamoTreadPath = "Assets/Deadweight/Animations/Treading_Water.fbx";
+    private const string StraightLegsRebuildPrefKey = "Deadweight_EnemyAnimStraightLegs_V7";
 
     private static HashSet<string> validMuscles;
+
+    static DeadweightEnemyAnimationBuilder()
+    {
+        EditorApplication.delayCall += AutoRebuildIfNeeded;
+    }
+
+    private static void AutoRebuildIfNeeded()
+    {
+        if (Application.isPlaying || EditorApplication.isPlayingOrWillChangePlaymode) return;
+        if (EditorPrefs.GetBool(StraightLegsRebuildPrefKey, false)) return;
+        EditorPrefs.SetBool(StraightLegsRebuildPrefKey, true);
+        BuildAllEnemyAndBossAnimations();
+    }
 
     [MenuItem("Tools/Deadweight/19. Rebuild Enemy & Boss Animations")]
     public static void BuildAllEnemyAndBossAnimations()
@@ -377,74 +392,75 @@ public static class DeadweightEnemyAnimationBuilder
         b.Set("Right Arm Down-Up",     (0.00f, -0.50f), (0.46f,  0.42f), (0.88f,  0.62f), (1.35f, -0.20f));
         b.Set("Left Arm Front-Back",   (0.00f,  0.65f), (0.45f,  0.75f), (0.88f, -0.25f), (1.35f,  0.45f));
         b.Set("Right Arm Front-Back",  (0.00f,  0.62f), (0.48f,  0.70f), (0.88f, -0.28f), (1.35f,  0.48f));
-        b.Set("Left Forearm Stretch",  (0.00f, -0.70f), (0.50f, -0.45f), (0.88f,  0.15f), (1.35f, -0.42f));
-        b.Set("Right Forearm Stretch", (0.00f, -0.72f), (0.50f, -0.40f), (0.88f,  0.15f), (1.35f, -0.45f));
+        b.Set("Left Forearm Stretch",  (0.00f, -0.15f), (0.50f,  0.35f), (0.88f,  0.85f), (1.35f,  0.55f));
+        b.Set("Right Forearm Stretch", (0.00f, -0.18f), (0.50f,  0.40f), (0.88f,  0.85f), (1.35f,  0.52f));
         b.SetClawedHands(1.35f);
 
-        // Deep crouch -> standing straight
-        b.Set("Left Upper Leg Front-Back",  (0.00f,  0.85f), (0.55f,  0.55f), (1.00f,  0.10f), (1.35f,  0.12f));
-        b.Set("Right Upper Leg Front-Back", (0.00f,  0.80f), (0.55f,  0.48f), (1.00f,  0.04f), (1.35f,  0.08f));
-        b.Set("Left Lower Leg Stretch",     (0.00f, -0.88f), (0.55f, -0.55f), (1.00f, -0.05f), (1.35f, -0.14f));
-        b.Set("Right Lower Leg Stretch",    (0.00f, -0.85f), (0.55f, -0.50f), (1.00f, -0.08f), (1.35f, -0.12f));
+        // Deep crouch -> standing tall & upright (+0.92 Lower Leg Stretch = straight legs in Unity Humanoid Muscle Space!)
+        b.Set("Left Upper Leg Front-Back",  (0.00f,  0.75f), (0.55f,  0.38f), (1.00f,  0.04f), (1.35f,  0.05f));
+        b.Set("Right Upper Leg Front-Back", (0.00f,  0.70f), (0.55f,  0.32f), (1.00f,  0.02f), (1.35f,  0.03f));
+        b.Set("Left Lower Leg Stretch",     (0.00f, -0.45f), (0.55f,  0.28f), (1.00f,  0.92f), (1.35f,  0.90f));
+        b.Set("Right Lower Leg Stretch",    (0.00f, -0.42f), (0.55f,  0.32f), (1.00f,  0.90f), (1.35f,  0.92f));
         return b.Build();
     }
 
     private static AnimationClip BuildEnemyIdleClip()
     {
         var b = new HumanoidClipBuilder(2.40f);
-        b.SetRootY((0.0f, 0.90f), (0.6f, 0.93f), (1.2f, 0.89f), (1.8f, 0.92f), (2.4f, 0.90f));
-        b.Set("Spine Front-Back",     (0.0f, -0.24f), (0.8f, -0.16f), (1.6f, -0.28f), (2.4f, -0.24f));
-        b.Set("Chest Front-Back",     (0.0f, -0.22f), (0.9f, -0.10f), (1.7f, -0.26f), (2.4f, -0.22f));
-        b.Set("Spine Left-Right",     (0.0f, -0.08f), (1.2f,  0.09f), (2.4f, -0.08f));
-        b.Set("Head Tilt Left-Right", (0.0f,  0.22f), (0.7f,  0.26f), (0.85f, -0.32f), (1.6f, -0.26f), (1.78f, 0.28f), (2.4f, 0.22f));
-        b.Set("Head Nod Down-Up",     (0.0f,  0.10f), (1.1f,  0.22f), (2.4f,  0.10f));
+        b.SetRootY((0.0f, 0.96f), (0.6f, 0.98f), (1.2f, 0.95f), (1.8f, 0.97f), (2.4f, 0.96f));
+        b.Set("Spine Front-Back",     (0.0f, -0.16f), (0.8f, -0.10f), (1.6f, -0.20f), (2.4f, -0.16f));
+        b.Set("Chest Front-Back",     (0.0f, -0.14f), (0.9f, -0.08f), (1.7f, -0.18f), (2.4f, -0.14f));
+        b.Set("Spine Left-Right",     (0.0f, -0.06f), (1.2f,  0.07f), (2.4f, -0.06f));
+        b.Set("Head Tilt Left-Right", (0.0f,  0.18f), (0.7f,  0.22f), (0.85f, -0.26f), (1.6f, -0.20f), (1.78f, 0.24f), (2.4f, 0.18f));
+        b.Set("Head Nod Down-Up",     (0.0f,  0.08f), (1.1f,  0.16f), (2.4f,  0.08f));
 
-        b.Set("Left Arm Down-Up",      (0.0f, -0.32f), (1.2f, -0.22f), (2.4f, -0.32f));
-        b.Set("Right Arm Down-Up",     (0.0f, -0.28f), (1.2f, -0.38f), (2.4f, -0.28f));
-        b.Set("Left Arm Front-Back",   (0.0f,  0.42f), (1.2f,  0.54f), (2.4f,  0.42f));
-        b.Set("Right Arm Front-Back",  (0.0f,  0.50f), (1.2f,  0.38f), (2.4f,  0.50f));
-        b.Set("Left Forearm Stretch",  (0.0f, -0.42f), (1.2f, -0.52f), (2.4f, -0.42f));
-        b.Set("Right Forearm Stretch", (0.0f, -0.48f), (1.2f, -0.36f), (2.4f, -0.48f));
+        b.Set("Left Arm Down-Up",      (0.0f, -0.52f), (1.2f, -0.44f), (2.4f, -0.52f));
+        b.Set("Right Arm Down-Up",     (0.0f, -0.48f), (1.2f, -0.56f), (2.4f, -0.48f));
+        b.Set("Left Arm Front-Back",   (0.0f,  0.22f), (1.2f,  0.32f), (2.4f,  0.22f));
+        b.Set("Right Arm Front-Back",  (0.0f,  0.28f), (1.2f,  0.18f), (2.4f,  0.28f));
+        b.Set("Left Forearm Stretch",  (0.0f,  0.58f), (1.2f,  0.48f), (2.4f,  0.58f));
+        b.Set("Right Forearm Stretch", (0.0f,  0.52f), (1.2f,  0.62f), (2.4f,  0.52f));
         b.SetClawedHands(2.40f);
 
-        b.Set("Left Upper Leg Front-Back",  (0.0f,  0.12f), (1.2f,  0.16f), (2.4f,  0.12f));
-        b.Set("Right Upper Leg Front-Back", (0.0f,  0.06f), (1.2f,  0.10f), (2.4f,  0.06f));
-        b.Set("Left Lower Leg Stretch",     (0.0f, -0.18f), (1.2f, -0.22f), (2.4f, -0.18f));
-        b.Set("Right Lower Leg Stretch",    (0.0f, -0.15f), (1.2f, -0.19f), (2.4f, -0.15f));
+        // Standing upright on feet (+0.90 to +0.94 Lower Leg Stretch = natural straight knees, NO kneeling/squatting!)
+        b.Set("Left Upper Leg Front-Back",  (0.0f,  0.05f), (1.2f,  0.07f), (2.4f,  0.05f));
+        b.Set("Right Upper Leg Front-Back", (0.0f, -0.02f), (1.2f,  0.02f), (2.4f, -0.02f));
+        b.Set("Left Lower Leg Stretch",     (0.0f,  0.90f), (1.2f,  0.88f), (2.4f,  0.90f));
+        b.Set("Right Lower Leg Stretch",    (0.0f,  0.92f), (1.2f,  0.90f), (2.4f,  0.92f));
         return b.Build();
     }
 
     private static AnimationClip BuildEnemyChaseClip()
     {
-        // Fast 0.64s feral horror sprint cycle (arms lunging forward, aggressive strides, hunched predatory lean)
+        // Fast 0.64s feral horror sprint cycle (upright sprinting legs, arms lunging forward, predatory lean)
         float T = 0.64f;
         var b = new HumanoidClipBuilder(T);
-        b.SetRootY((0.00f, 0.84f), (0.16f, 0.94f), (0.32f, 0.84f), (0.48f, 0.94f), (T, 0.84f));
+        b.SetRootY((0.00f, 0.90f), (0.16f, 0.97f), (0.32f, 0.90f), (0.48f, 0.97f), (T, 0.90f));
 
         // Hunched forward aggressively with frantic torso twist
-        b.Set("Spine Front-Back",       (0.00f, -0.44f), (0.16f, -0.38f), (0.32f, -0.46f), (0.48f, -0.38f), (T, -0.44f));
-        b.Set("Chest Front-Back",       (0.00f, -0.36f), (0.32f, -0.40f), (T, -0.36f));
-        b.Set("Spine Twist Left-Right", (0.00f, -0.32f), (0.32f,  0.32f), (T, -0.32f));
-        b.Set("Chest Twist Left-Right", (0.00f, -0.28f), (0.32f,  0.28f), (T, -0.28f));
-        b.Set("Head Nod Down-Up",       (0.00f,  0.46f), (0.16f,  0.36f), (0.32f,  0.48f), (0.48f,  0.36f), (T,  0.46f));
-        b.Set("Head Tilt Left-Right",   (0.00f, -0.18f), (0.32f,  0.22f), (T, -0.18f));
+        b.Set("Spine Front-Back",       (0.00f, -0.32f), (0.16f, -0.26f), (0.32f, -0.34f), (0.48f, -0.26f), (T, -0.32f));
+        b.Set("Chest Front-Back",       (0.00f, -0.26f), (0.32f, -0.28f), (T, -0.26f));
+        b.Set("Spine Twist Left-Right", (0.00f, -0.28f), (0.32f,  0.28f), (T, -0.28f));
+        b.Set("Chest Twist Left-Right", (0.00f, -0.24f), (0.32f,  0.24f), (T, -0.24f));
+        b.Set("Head Nod Down-Up",       (0.00f,  0.34f), (0.16f,  0.26f), (0.32f,  0.36f), (0.48f,  0.26f), (T,  0.34f));
+        b.Set("Head Tilt Left-Right",   (0.00f, -0.16f), (0.32f,  0.18f), (T, -0.16f));
 
         // Outstretched reaching/clawing arms alternating hungrily toward the player
-        b.Set("Left Arm Down-Up",      (0.00f,  0.14f), (0.32f,  0.02f), (T,  0.14f));
-        b.Set("Right Arm Down-Up",     (0.00f,  0.02f), (0.32f,  0.14f), (T,  0.02f));
-        b.Set("Left Arm Front-Back",   (0.00f,  0.78f), (0.32f,  0.46f), (T,  0.78f));
-        b.Set("Right Arm Front-Back",  (0.00f,  0.46f), (0.32f,  0.78f), (T,  0.46f));
-        b.Set("Left Forearm Stretch",  (0.00f, -0.28f), (0.32f, -0.58f), (T, -0.28f));
-        b.Set("Right Forearm Stretch", (0.00f, -0.58f), (0.32f, -0.28f), (T, -0.58f));
+        b.Set("Left Arm Down-Up",      (0.00f,  0.04f), (0.32f, -0.18f), (T,  0.04f));
+        b.Set("Right Arm Down-Up",     (0.00f, -0.18f), (0.32f,  0.04f), (T, -0.18f));
+        b.Set("Left Arm Front-Back",   (0.00f,  0.72f), (0.32f,  0.34f), (T,  0.72f));
+        b.Set("Right Arm Front-Back",  (0.00f,  0.34f), (0.32f,  0.72f), (T,  0.34f));
+        b.Set("Left Forearm Stretch",  (0.00f,  0.72f), (0.32f,  0.36f), (T,  0.72f));
+        b.Set("Right Forearm Stretch", (0.00f,  0.36f), (0.32f,  0.72f), (T,  0.36f));
         b.SetClawedHands(T);
 
-        // Powerful sprinting leg cycle (opposite phase)
-        b.Set("Left Upper Leg Front-Back",  (0.00f,  0.66f), (0.16f,  0.12f), (0.32f, -0.58f), (0.48f,  0.34f), (T,  0.66f));
-        b.Set("Right Upper Leg Front-Back", (0.00f, -0.58f), (0.16f,  0.34f), (0.32f,  0.66f), (0.48f,  0.12f), (T, -0.58f));
-        b.Set("Left Lower Leg Stretch",     (0.00f, -0.22f), (0.16f, -0.14f), (0.32f, -0.78f), (0.48f, -0.82f), (T, -0.22f));
-        b.Set("Right Lower Leg Stretch",    (0.00f, -0.78f), (0.16f, -0.82f), (0.32f, -0.22f), (0.48f, -0.14f), (T, -0.78f));
-        b.Set("Left Foot Up-Down",          (0.00f,  0.22f), (0.16f, -0.35f), (0.32f, -0.45f), (0.48f,  0.12f), (T,  0.22f));
-        b.Set("Right Foot Up-Down",         (0.00f, -0.45f), (0.16f,  0.12f), (0.32f,  0.22f), (0.48f, -0.35f), (T, -0.45f));
+        // Powerful upright sprinting leg cycle (+0.92 planted stance leg, +0.22 bent swing knee)
+        b.Set("Left Upper Leg Front-Back",  (0.00f,  0.58f), (0.16f,  0.08f), (0.32f, -0.52f), (0.48f,  0.26f), (T,  0.58f));
+        b.Set("Right Upper Leg Front-Back", (0.00f, -0.52f), (0.16f,  0.26f), (0.32f,  0.58f), (0.48f,  0.08f), (T, -0.52f));
+        b.Set("Left Lower Leg Stretch",     (0.00f,  0.84f), (0.16f,  0.94f), (0.32f,  0.28f), (0.48f,  0.18f), (T,  0.84f));
+        b.Set("Right Lower Leg Stretch",    (0.00f,  0.28f), (0.16f,  0.18f), (0.32f,  0.84f), (0.48f,  0.94f), (T,  0.28f));
+        b.Set("Left Foot Up-Down",          (0.00f,  0.18f), (0.16f, -0.18f), (0.32f, -0.28f), (0.48f,  0.10f), (T,  0.18f));
+        b.Set("Right Foot Up-Down",         (0.00f, -0.28f), (0.16f,  0.10f), (0.32f,  0.18f), (0.48f, -0.18f), (T, -0.28f));
         return b.Build();
     }
 
@@ -489,17 +505,17 @@ public static class DeadweightEnemyAnimationBuilder
 
         b.Set("Right Arm Down-Up",     (0.00f, -0.22f), (0.18f,  0.76f), (0.36f, -0.18f), (0.58f, -0.32f), (T, -0.22f));
         b.Set("Right Arm Front-Back",  (0.00f,  0.42f), (0.18f, -0.58f), (0.36f,  0.94f), (0.58f,  0.52f), (T,  0.42f));
-        b.Set("Right Forearm Stretch", (0.00f, -0.45f), (0.18f, -0.78f), (0.36f,  0.10f), (T, -0.45f));
+        b.Set("Right Forearm Stretch", (0.00f,  0.52f), (0.18f,  0.15f), (0.36f,  0.94f), (T,  0.52f));
 
         b.Set("Left Arm Down-Up",      (0.00f, -0.26f), (0.36f,  0.58f), (0.56f, -0.14f), (T, -0.26f));
         b.Set("Left Arm Front-Back",   (0.00f,  0.45f), (0.36f, -0.32f), (0.56f,  0.88f), (T,  0.45f));
-        b.Set("Left Forearm Stretch",  (0.00f, -0.44f), (0.36f, -0.70f), (0.56f,  0.06f), (T, -0.44f));
+        b.Set("Left Forearm Stretch",  (0.00f,  0.52f), (0.36f,  0.18f), (0.56f,  0.92f), (T,  0.52f));
         b.SetClawedHands(T);
 
-        b.Set("Left Upper Leg Front-Back",  (0.00f,  0.12f), (0.36f,  0.48f), (T,  0.12f));
-        b.Set("Right Upper Leg Front-Back", (0.00f,  0.08f), (0.36f, -0.36f), (T,  0.08f));
-        b.Set("Left Lower Leg Stretch",     (0.00f, -0.16f), (0.36f, -0.42f), (T, -0.16f));
-        b.Set("Right Lower Leg Stretch",    (0.00f, -0.14f), (0.36f, -0.22f), (T, -0.14f));
+        b.Set("Left Upper Leg Front-Back",  (0.00f,  0.06f), (0.36f,  0.34f), (T,  0.06f));
+        b.Set("Right Upper Leg Front-Back", (0.00f,  0.02f), (0.36f, -0.28f), (T,  0.02f));
+        b.Set("Left Lower Leg Stretch",     (0.00f,  0.90f), (0.36f,  0.56f), (T,  0.90f));
+        b.Set("Right Lower Leg Stretch",    (0.00f,  0.92f), (0.36f,  0.82f), (T,  0.92f));
         return b.Build();
     }
 
@@ -520,8 +536,10 @@ public static class DeadweightEnemyAnimationBuilder
         b.Set("Right Arm Down-Up",     (0.00f,  0.20f), (0.22f,  0.48f), (0.55f, -0.10f), (0.82f,  0.70f), (1.15f, -0.15f), (T,  0.78f));
         b.Set("Left Arm Front-Back",   (0.00f,  0.50f), (0.22f,  0.96f), (0.55f,  0.82f), (0.82f,  0.95f), (1.15f,  0.88f), (T, -0.35f));
         b.Set("Right Arm Front-Back",  (0.00f,  0.50f), (0.22f,  0.96f), (0.55f,  0.94f), (0.82f,  0.80f), (1.15f,  0.96f), (T, -0.35f));
-        b.Set("Left Forearm Stretch",  (0.00f, -0.35f), (0.22f,  0.05f), (0.55f, -0.75f), (0.82f,  0.05f), (1.15f, -0.65f), (T, -0.25f));
-        b.Set("Right Forearm Stretch", (0.00f, -0.35f), (0.22f,  0.05f), (0.55f,  0.05f), (0.82f, -0.75f), (1.15f,  0.05f), (T, -0.25f));
+        b.Set("Left Forearm Stretch",  (0.00f,  0.55f), (0.22f,  0.92f), (0.55f,  0.15f), (0.82f,  0.92f), (1.15f,  0.22f), (T,  0.65f));
+        b.Set("Right Forearm Stretch", (0.00f,  0.55f), (0.22f,  0.92f), (0.55f,  0.92f), (0.82f,  0.15f), (1.15f,  0.92f), (T,  0.65f));
+        b.Set("Left Lower Leg Stretch",  (0.00f, 0.92f), (T, 0.92f));
+        b.Set("Right Lower Leg Stretch", (0.00f, 0.92f), (T, 0.92f));
         b.SetClawedHands(T);
         return b.Build();
     }
@@ -561,13 +579,13 @@ public static class DeadweightEnemyAnimationBuilder
         b.Set("Right Arm Down-Up",     (0.00f, -0.25f), (0.28f,  0.55f), (0.68f, -0.18f), (1.08f, -0.62f), (1.32f, -0.48f), (T, -0.62f));
         b.Set("Left Arm Front-Back",   (0.00f,  0.42f), (0.28f, -0.28f), (1.08f, -0.20f), (T, -0.20f));
         b.Set("Right Arm Front-Back",  (0.00f,  0.45f), (0.28f, -0.35f), (1.08f, -0.15f), (T, -0.15f));
-        b.Set("Left Forearm Stretch",  (0.00f, -0.42f), (0.28f, -0.65f), (1.08f, -0.12f), (T, -0.12f));
-        b.Set("Right Forearm Stretch", (0.00f, -0.45f), (0.28f, -0.70f), (1.08f, -0.18f), (T, -0.18f));
+        b.Set("Left Forearm Stretch",  (0.00f,  0.55f), (0.28f,  0.25f), (1.08f,  0.86f), (T,  0.86f));
+        b.Set("Right Forearm Stretch", (0.00f,  0.52f), (0.28f,  0.22f), (1.08f,  0.82f), (T,  0.82f));
 
-        b.Set("Left Upper Leg Front-Back",  (0.00f,  0.12f), (0.60f,  0.58f), (1.08f,  0.10f), (T,  0.08f));
-        b.Set("Right Upper Leg Front-Back", (0.00f,  0.08f), (0.60f,  0.42f), (1.08f,  0.04f), (T,  0.02f));
-        b.Set("Left Lower Leg Stretch",     (0.00f, -0.18f), (0.60f, -0.82f), (1.08f, -0.16f), (T, -0.14f));
-        b.Set("Right Lower Leg Stretch",    (0.00f, -0.15f), (0.60f, -0.74f), (1.08f, -0.10f), (T, -0.10f));
+        b.Set("Left Upper Leg Front-Back",  (0.00f,  0.06f), (0.60f,  0.48f), (1.08f,  0.06f), (T,  0.04f));
+        b.Set("Right Upper Leg Front-Back", (0.00f,  0.04f), (0.60f,  0.34f), (1.08f,  0.02f), (T,  0.02f));
+        b.Set("Left Lower Leg Stretch",     (0.00f,  0.90f), (0.60f, -0.35f), (1.08f,  0.86f), (T,  0.88f));
+        b.Set("Right Lower Leg Stretch",    (0.00f,  0.92f), (0.60f, -0.28f), (1.08f,  0.88f), (T,  0.90f));
         return b.Build();
     }
 
@@ -590,12 +608,13 @@ public static class DeadweightEnemyAnimationBuilder
         b.Set("Right Arm Down-Up",     (0.00f, -0.12f), (1.30f,  0.08f), (T, -0.12f));
         b.Set("Left Arm Front-Back",   (0.00f,  0.24f), (1.30f,  0.38f), (T,  0.24f));
         b.Set("Right Arm Front-Back",  (0.00f,  0.24f), (1.30f,  0.38f), (T,  0.24f));
-        b.Set("Left Forearm Stretch",  (0.00f, -0.36f), (1.30f, -0.22f), (T, -0.36f));
-        b.Set("Right Forearm Stretch", (0.00f, -0.36f), (1.30f, -0.22f), (T, -0.36f));
+        b.Set("Left Forearm Stretch",  (0.00f,  0.62f), (1.30f,  0.74f), (T,  0.62f));
+        b.Set("Right Forearm Stretch", (0.00f,  0.62f), (1.30f,  0.74f), (T,  0.62f));
         b.SetClawedHands(T);
 
-        b.Set("Left Lower Leg Stretch",  (0.00f, -0.14f), (1.30f, -0.22f), (T, -0.14f));
-        b.Set("Right Lower Leg Stretch", (0.00f, -0.18f), (1.30f, -0.12f), (T, -0.18f));
+        // Standing/floating tall on straight legs (NEVER kneeling in Idle!)
+        b.Set("Left Lower Leg Stretch",  (0.00f,  0.92f), (1.30f,  0.88f), (T,  0.92f));
+        b.Set("Right Lower Leg Stretch", (0.00f,  0.90f), (1.30f,  0.94f), (T,  0.90f));
         return b.Build();
     }
 
@@ -615,14 +634,14 @@ public static class DeadweightEnemyAnimationBuilder
         b.Set("Right Arm Down-Up",     (0.00f,  0.10f), (0.28f,  0.32f), (T,  0.10f));
         b.Set("Left Arm Front-Back",   (0.00f,  0.88f), (0.28f,  0.52f), (T,  0.88f));
         b.Set("Right Arm Front-Back",  (0.00f,  0.52f), (0.28f,  0.88f), (T,  0.52f));
-        b.Set("Left Forearm Stretch",  (0.00f, -0.20f), (0.28f, -0.52f), (T, -0.20f));
-        b.Set("Right Forearm Stretch", (0.00f, -0.52f), (0.28f, -0.20f), (T, -0.52f));
+        b.Set("Left Forearm Stretch",  (0.00f,  0.74f), (0.28f,  0.42f), (T,  0.74f));
+        b.Set("Right Forearm Stretch", (0.00f,  0.42f), (0.28f,  0.74f), (T,  0.42f));
         b.SetClawedHands(T);
 
-        b.Set("Left Upper Leg Front-Back",  (0.00f,  0.72f), (0.14f,  0.12f), (0.28f, -0.62f), (0.42f,  0.36f), (T,  0.72f));
-        b.Set("Right Upper Leg Front-Back", (0.00f, -0.62f), (0.14f,  0.36f), (0.28f,  0.72f), (0.42f,  0.12f), (T, -0.62f));
-        b.Set("Left Lower Leg Stretch",     (0.00f, -0.24f), (0.28f, -0.82f), (0.42f, -0.84f), (T, -0.24f));
-        b.Set("Right Lower Leg Stretch",    (0.00f, -0.82f), (0.14f, -0.84f), (0.28f, -0.24f), (T, -0.82f));
+        b.Set("Left Upper Leg Front-Back",  (0.00f,  0.62f), (0.14f,  0.10f), (0.28f, -0.54f), (0.42f,  0.28f), (T,  0.62f));
+        b.Set("Right Upper Leg Front-Back", (0.00f, -0.54f), (0.14f,  0.28f), (0.28f,  0.62f), (0.42f,  0.10f), (T, -0.54f));
+        b.Set("Left Lower Leg Stretch",     (0.00f,  0.86f), (0.28f,  0.24f), (0.42f,  0.18f), (T,  0.86f));
+        b.Set("Right Lower Leg Stretch",    (0.00f,  0.24f), (0.14f,  0.18f), (0.28f,  0.86f), (T,  0.24f));
         return b.Build();
     }
 
@@ -643,8 +662,10 @@ public static class DeadweightEnemyAnimationBuilder
         b.Set("Right Arm Down-Up",     (0.00f, -0.20f), (0.26f, -0.40f), (0.58f,  0.75f), (1.18f,  0.68f), (T, -0.12f));
         b.Set("Left Arm Front-Back",   (0.00f,  0.40f), (0.26f,  0.72f), (0.58f, -0.62f), (1.18f, -0.55f), (T,  0.26f));
         b.Set("Right Arm Front-Back",  (0.00f,  0.40f), (0.26f,  0.72f), (0.58f, -0.62f), (1.18f, -0.55f), (T,  0.26f));
-        b.Set("Left Forearm Stretch",  (0.00f, -0.45f), (0.26f, -0.78f), (0.58f, -0.18f), (1.18f, -0.25f), (T, -0.35f));
-        b.Set("Right Forearm Stretch", (0.00f, -0.45f), (0.26f, -0.78f), (0.58f, -0.18f), (1.18f, -0.25f), (T, -0.35f));
+        b.Set("Left Forearm Stretch",  (0.00f,  0.55f), (0.26f,  0.20f), (0.58f,  0.82f), (1.18f,  0.76f), (T,  0.62f));
+        b.Set("Right Forearm Stretch", (0.00f,  0.55f), (0.26f,  0.20f), (0.58f,  0.82f), (1.18f,  0.76f), (T,  0.62f));
+        b.Set("Left Lower Leg Stretch",  (0.00f,  0.90f), (0.26f,  0.65f), (0.58f,  0.96f), (T,  0.92f));
+        b.Set("Right Lower Leg Stretch", (0.00f,  0.90f), (0.26f,  0.65f), (0.58f,  0.96f), (T,  0.92f));
         b.SetClawedHands(T);
         return b.Build();
     }
@@ -811,8 +832,8 @@ public static class DeadweightEnemyAnimationBuilder
 
         b.Set("Left Upper Leg Front-Back",  (0.00f,  0.80f), (0.62f,  0.68f), (1.16f,  0.08f), (T,  0.10f));
         b.Set("Right Upper Leg Front-Back", (0.00f,  0.78f), (0.62f,  0.64f), (1.16f,  0.06f), (T,  0.08f));
-        b.Set("Left Lower Leg Stretch",     (0.00f, -0.94f), (0.62f, -0.76f), (1.16f, -0.10f), (T, -0.14f));
-        b.Set("Right Lower Leg Stretch",    (0.00f, -0.92f), (0.62f, -0.72f), (1.16f, -0.10f), (T, -0.14f));
+        b.Set("Left Lower Leg Stretch",     (0.00f, -0.48f), (0.62f,  0.12f), (1.16f,  0.92f), (T,  0.92f));
+        b.Set("Right Lower Leg Stretch",    (0.00f, -0.46f), (0.62f,  0.16f), (1.16f,  0.92f), (T,  0.92f));
         return b.Build();
     }
 

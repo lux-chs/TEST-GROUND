@@ -10,6 +10,7 @@ using UnityEngine.UI;
 public class PlayerWaterSwimming : MonoBehaviour
 {
     public static bool IsPlayerSwimming { get; private set; }
+    public static bool IsDrownUiVisible { get; private set; }
 
     [Header("Water & Buoyancy")]
     [SerializeField] private float submergeOffsetFromWater = 1.18f;
@@ -32,6 +33,7 @@ public class PlayerWaterSwimming : MonoBehaviour
     private Rigidbody rb;
     private Animator animator;
     private Collider dockCollider;
+    private Collider lighthouseDockCollider;
 
     private bool isSwimming;
     private bool isDrowning;
@@ -84,6 +86,7 @@ public class PlayerWaterSwimming : MonoBehaviour
     private void OnDestroy()
     {
         if (isSwimming) IsPlayerSwimming = false;
+        IsDrownUiVisible = false;
         if (rippleRing != null) Destroy(rippleRing.gameObject);
         if (rippleMaterial != null) Destroy(rippleMaterial);
         if (drownPanelRoot != null) Destroy(drownPanelRoot);
@@ -333,43 +336,82 @@ public class PlayerWaterSwimming : MonoBehaviour
             return;
         }
 
-        // 2. Climb back onto Wooden Pier if swimming alongside it
+        // 1b. Auto-step back onto Lighthouse Island plateau if swimming onto its shore
+        Vector2 playerXZ = new Vector2(transform.position.x, transform.position.z);
+        Vector2 lhCenterXZ = new Vector2(BlackwaterTownBuilder.LighthouseIslandCenter.x, BlackwaterTownBuilder.LighthouseIslandCenter.z);
+        if (Vector2.Distance(playerXZ, lhCenterXZ) <= 10.6f)
+        {
+            Vector3 exitPos = new Vector3(transform.position.x, BlackwaterTownBuilder.LighthouseIslandSurfaceY + 0.08f, transform.position.z);
+            if (Physics.Raycast(exitPos + Vector3.up * 2.5f, Vector3.down, out RaycastHit islandHit, 4.5f, ~0, QueryTriggerInteraction.Ignore))
+            {
+                exitPos.y = Mathf.Max(BlackwaterTownBuilder.LighthouseIslandSurfaceY + 0.06f, islandHit.point.y + 0.05f);
+            }
+            transform.position = exitPos;
+            if (rb != null) rb.position = exitPos;
+            ExitSwimming(restoreGroundControls: true);
+            return;
+        }
+
+        // 2. Climb back onto Wooden Pier or Lighthouse Island Dock if swimming alongside either
         CacheDockCollider();
+        Collider climbTarget = null;
+        Vector3 closestDockPt = Vector3.zero;
+        string climbDockLabel = "Wooden Pier";
+        float bestDockDist = float.MaxValue;
+
         if (dockCollider != null)
         {
             Vector3 closest = dockCollider.ClosestPoint(new Vector3(transform.position.x, dockCollider.bounds.center.y, transform.position.z));
-            float horizDistToDock = Vector2.Distance(
-                new Vector2(transform.position.x, transform.position.z),
-                new Vector2(closest.x, closest.z));
-
-            if (horizDistToDock <= 1.25f)
+            float d = Vector2.Distance(playerXZ, new Vector2(closest.x, closest.z));
+            if (d < bestDockDist)
             {
-                DeadweightHUD.Instance?.ShowPrompt("Wooden Pier  —  [Space] Climb onto Dock");
-                showingPierClimbPrompt = true;
-
-                if (Input.GetKeyDown(KeyCode.Space))
-                {
-                    Bounds db = dockCollider.bounds;
-                    Vector3 climbPos = new Vector3(
-                        Mathf.Clamp(closest.x, db.min.x + 0.55f, db.max.x - 0.55f),
-                        db.max.y + 0.08f,
-                        Mathf.Clamp(closest.z, db.min.z + 0.55f, db.max.z - 0.55f));
-                    transform.position = climbPos;
-                    if (rb != null) rb.position = climbPos;
-                    ExitSwimming(restoreGroundControls: true);
-                    return;
-                }
+                bestDockDist = d;
+                climbTarget = dockCollider;
+                closestDockPt = closest;
+                climbDockLabel = "Wooden Pier";
             }
-            else if (showingPierClimbPrompt)
+        }
+        if (lighthouseDockCollider != null)
+        {
+            Vector3 closest = lighthouseDockCollider.ClosestPoint(new Vector3(transform.position.x, lighthouseDockCollider.bounds.center.y, transform.position.z));
+            float d = Vector2.Distance(playerXZ, new Vector2(closest.x, closest.z));
+            if (d < bestDockDist)
             {
-                DeadweightHUD.Instance?.HidePrompt();
-                showingPierClimbPrompt = false;
+                bestDockDist = d;
+                climbTarget = lighthouseDockCollider;
+                closestDockPt = closest;
+                climbDockLabel = "Lighthouse Dock";
             }
         }
 
-        // 3. Deep-Water Buoy Drowning Check
+        if (climbTarget != null && bestDockDist <= 1.65f)
+        {
+            DeadweightHUD.Instance?.ShowPrompt($"{climbDockLabel}  —  [Space] Climb onto Dock");
+            showingPierClimbPrompt = true;
+
+            if (Input.GetKeyDown(KeyCode.Space))
+            {
+                Bounds db = climbTarget.bounds;
+                Vector3 climbPos = new Vector3(
+                    Mathf.Clamp(closestDockPt.x, db.min.x + 0.55f, db.max.x - 0.55f),
+                    db.max.y + 0.08f,
+                    Mathf.Clamp(closestDockPt.z, db.min.z + 0.55f, db.max.z - 0.55f));
+                transform.position = climbPos;
+                if (rb != null) rb.position = climbPos;
+                ExitSwimming(restoreGroundControls: true);
+                return;
+            }
+        }
+        else if (showingPierClimbPrompt)
+        {
+            DeadweightHUD.Instance?.HidePrompt();
+            showingPierClimbPrompt = false;
+        }
+
+        // 3. Deep-Water Buoy Drowning Check (Lighthouse Island coastal shallows are safe)
         float buoyZ = BlackwaterWaterPhysics.GetDeepWaterBuoyZ();
-        if (transform.position.z > buoyZ)
+        bool inLighthouseShallows = IsInLighthouseSafeWater(transform.position);
+        if (transform.position.z > buoyZ && !inLighthouseShallows)
         {
             isDrowning = true;
             breathNormalized = Mathf.Max(0f, breathNormalized - (Time.deltaTime / Mathf.Max(0.5f, drownDurationSeconds)));
@@ -384,7 +426,7 @@ public class PlayerWaterSwimming : MonoBehaviour
         else
         {
             isDrowning = false;
-            if (transform.position.z > buoyZ - buoyWarningMargin)
+            if (!inLighthouseShallows && transform.position.z > buoyZ - buoyWarningMargin)
             {
                 if (!warnedNearBuoy)
                 {
@@ -433,13 +475,37 @@ public class PlayerWaterSwimming : MonoBehaviour
         }
     }
 
+    private static bool IsInLighthouseSafeWater(Vector3 worldPos)
+    {
+        Vector2 p = new Vector2(worldPos.x, worldPos.z);
+        Vector2 islandCenter = new Vector2(BlackwaterTownBuilder.LighthouseIslandCenter.x, BlackwaterTownBuilder.LighthouseIslandCenter.z);
+        if (Vector2.Distance(p, islandCenter) <= 28f) return true;
+
+        Vector3 dockCenter = BlackwaterTownBuilder.GetLiveLighthouseDockCenter();
+        if (Vector2.Distance(p, new Vector2(dockCenter.x, dockCenter.z)) <= 16f) return true;
+        return false;
+    }
+
     private void CacheDockCollider()
     {
-        if (dockCollider != null) return;
-        GameObject dock = GameObject.Find("Dock_FishingZone_Placeholder");
-        if (dock != null)
+        if (dockCollider == null)
         {
-            dockCollider = dock.GetComponent<Collider>();
+            GameObject dock = GameObject.Find("Dock_FishingZone_Placeholder");
+            if (dock != null)
+            {
+                dockCollider = dock.GetComponent<Collider>();
+            }
+        }
+        if (lighthouseDockCollider == null)
+        {
+            GameObject lhDock = GameObject.Find("LighthouseIsland_Dock");
+            if (lhDock != null)
+            {
+                Transform deckTf = lhDock.transform.Find("IslandDock_Deck");
+                lighthouseDockCollider = deckTf != null
+                    ? deckTf.GetComponent<Collider>()
+                    : lhDock.GetComponentInChildren<Collider>();
+            }
         }
     }
 
@@ -611,6 +677,7 @@ public class PlayerWaterSwimming : MonoBehaviour
         if (drownPanelRoot == null) return;
 
         drownPanelRoot.SetActive(true);
+        IsDrownUiVisible = true;
         if (drownHeaderText != null)
         {
             drownHeaderText.text = isDrowning
@@ -640,6 +707,7 @@ public class PlayerWaterSwimming : MonoBehaviour
 
     private void HideDrownUI()
     {
+        IsDrownUiVisible = false;
         if (drownPanelRoot != null && drownPanelRoot.activeSelf) drownPanelRoot.SetActive(false);
         if (underwaterOverlay != null && underwaterOverlay.gameObject.activeSelf) underwaterOverlay.gameObject.SetActive(false);
     }

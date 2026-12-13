@@ -268,7 +268,7 @@ public class GameFlowManager : MonoBehaviour
             {
                 if (IsDevPanelOpen)
                 {
-                    ReturnToDay5ForDevTesting();
+                    HandleDevEndScreenContinue();
                 }
                 else if (canLoadCheckpointOnEnd)
                 {
@@ -532,6 +532,93 @@ public class GameFlowManager : MonoBehaviour
         DeadweightAutoSave.SaveCurrentRunIfSafe(forceImmediate: true);
     }
 
+    public static bool ShouldContinueOnDay5ForDev =>
+        IsDevPanelOpen && InsanityManager.Instance != null && InsanityManager.Instance.IsLastDay;
+
+    public static string GetEndScreenPrimaryButtonLabel()
+    {
+        if (!IsDevPanelOpen) return "RETURN TO MAIN MENU";
+        if (ShouldContinueOnDay5ForDev) return "CONTINUE ON DAY 5 (DEV)";
+        int day = InsanityManager.Instance != null ? InsanityManager.Instance.currentDay : 1;
+        return $"REVIVE ON DAY {day} (DEV)";
+    }
+
+    /// <summary>
+    /// Handles the End/Game-Over screen action while the Developer Panel is open:
+    /// stays on Day 5 when already on Day 5, or revives cleanly on the current day (Days 1-4)
+    /// without skipping ahead to Day 5.
+    /// </summary>
+    public void HandleDevEndScreenContinue()
+    {
+        if (ShouldContinueOnDay5ForDev)
+        {
+            ReturnToDay5ForDevTesting();
+        }
+        else
+        {
+            ReviveOnCurrentDayForDevTesting();
+        }
+    }
+
+    /// <summary>
+    /// Revives the player cleanly on their current day (Days 1-4) while keeping all progress, gear,
+    /// and the current day intact instead of skipping straight to Day 5.
+    /// </summary>
+    public void ReviveOnCurrentDayForDevTesting()
+    {
+        int currentDay = InsanityManager.Instance != null ? InsanityManager.Instance.currentDay : 1;
+        canLoadCheckpointOnEnd = false;
+        currentState = GameState.Playing;
+        Time.timeScale = 1f;
+
+        if (pausePanel != null) pausePanel.SetActive(false);
+        if (DeadweightHUD.Instance != null && DeadweightHUD.Instance.endScreenRoot != null)
+        {
+            DeadweightHUD.Instance.endScreenRoot.SetActive(false);
+        }
+        if (GraveEpilogueCutscene.Instance != null)
+        {
+            GraveEpilogueCutscene.Instance.ForceStopForDevPreview();
+        }
+        if (CutsceneDialogueManager.Instance != null)
+        {
+            CutsceneDialogueManager.Instance.ForceStopForDevPreview();
+        }
+        if (LeviathanAmbushCutscene.Instance != null)
+        {
+            LeviathanAmbushCutscene.Instance.ForceStopForDevPreview();
+        }
+        {
+            DeadweightAutoPlayBot.Instance.SetAutoFinishGame(false);
+        }
+
+        FindAnyObjectByType<EnemySpawner>()?.ClearAllEnemies();
+        DeadweightHUD.Instance?.HideBossBar();
+        DeadweightHUD.Instance?.HidePrompt();
+
+        BoatController boat = BoatController.ActiveBoat != null ? BoatController.ActiveBoat : FindAnyObjectByType<BoatController>();
+        if (boat != null)
+        {
+            if (boat.IsPlayerAboard) boat.DisembarkBoat();
+            boat.TeleportBoat(new Vector3(4.2f, -0.42f, 12.6f), 90f);
+        }
+
+        PlayerHealth hp = FindAnyObjectByType<PlayerHealth>();
+        if (hp != null) hp.ReviveForDevPreview();
+
+        RespawnPlayerAtCabinFront();
+
+        if (DeadweightDevPreviewPanel.Instance != null && DeadweightDevPreviewPanel.Instance.IsPanelOpen)
+        {
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
+        }
+
+        DeadweightHUD.Instance?.ShowNotification(
+            $"[DEV] Revived on Day {currentDay} at the Cabin Front.",
+            3.5f);
+    }
+
     /// <summary>
     /// When an ending completes while the Developer Panel is still open, keeps the session cleanly
     /// on Day 5 (instead of reloading to Main Menu) so the remaining endings can be tested back-to-back.
@@ -570,12 +657,17 @@ public class GameFlowManager : MonoBehaviour
             DeadweightAutoPlayBot.Instance.SetAutoFinishGame(false);
         }
 
+        // Clear all active enemies + Boss + stale HUD bars/prompts before resetting Day 5!
+        FindAnyObjectByType<EnemySpawner>()?.ClearAllEnemies();
+        DeadweightHUD.Instance?.HideBossBar();
+        DeadweightHUD.Instance?.HidePrompt();
+
         // Dock boat back cleanly at Blackwater Pier
         BoatController boat = BoatController.ActiveBoat != null ? BoatController.ActiveBoat : FindAnyObjectByType<BoatController>();
         if (boat != null)
         {
             if (boat.IsPlayerAboard) boat.DisembarkBoat();
-            boat.TeleportBoat(new Vector3(4.4f, -0.10f, 12.8f), 90f);
+            boat.TeleportBoat(new Vector3(4.2f, -0.42f, 12.6f), 90f);
         }
 
         // Reset Day 5 state cleanly while preserving gear & unlocks

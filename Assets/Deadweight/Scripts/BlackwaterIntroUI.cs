@@ -236,6 +236,14 @@ public class BlackwaterIntroUI : MonoBehaviour
 
         GameObject dockObj = GameObject.Find("Dock_FishingZone_Placeholder");
         Vector3 dockCenter = dockObj != null ? dockObj.transform.position : new Vector3(0f, 0.4f, 9f);
+        float dockTopY = dockCenter.y + 0.5f;
+        if (dockObj != null)
+        {
+            Collider dockCol = dockObj.GetComponentInChildren<Collider>();
+            if (dockCol != null) dockTopY = Mathf.Max(dockTopY, dockCol.bounds.max.y);
+            Renderer dockRend = dockObj.GetComponentInChildren<Renderer>();
+            if (dockRend != null) dockTopY = Mathf.Max(dockTopY, dockRend.bounds.max.y);
+        }
 
         Vector3 vancePos = HarborPathwayBuilder.ForemanVancePos;
         foreach (HarborNPC npc in FindObjectsByType<HarborNPC>(FindObjectsInactive.Include))
@@ -288,16 +296,16 @@ public class BlackwaterIntroUI : MonoBehaviour
                 endFov = 44f,
                 duration = 6.4f
             },
-            // Shot 3: Low harbor glide along the pier, boat, Fish Cooler, and Foreman Vance
+            // Shot 3: Elevated harbor glide cleanly above the pier, boat, Fish Cooler, and Foreman Vance (zero deck clipping)
             new IntroShot
             {
                 chapterTag = "BLACKWATER PIER",
                 titleBig = null,
                 subtitle = "The rules of the harbor are simple: walk the dock in the morning, speak to Foreman Vance to set sail at sunset, and bring back your daily quota before dark.",
-                startPos = vancePos + new Vector3(-5.2f, 2.3f, -4.5f),
-                endPos = dockCenter + new Vector3(5.4f, 2.2f, 4.5f),
-                lookStart = vancePos + Vector3.up * 1.35f,
-                lookEnd = dockCenter + Vector3.up * 1.1f,
+                startPos = new Vector3(vancePos.x - 5.2f, Mathf.Max(vancePos.y + 3.2f, dockTopY + 3.4f), vancePos.z - 4.8f),
+                endPos = new Vector3(dockCenter.x + 6.4f, Mathf.Max(dockTopY + 3.4f, 3.8f), dockCenter.z + 5.2f),
+                lookStart = new Vector3(vancePos.x, Mathf.Max(vancePos.y + 1.25f, dockTopY + 0.6f), vancePos.z),
+                lookEnd = new Vector3(dockCenter.x, dockTopY + 0.45f, dockCenter.z + 1.0f),
                 startFov = 46f,
                 endFov = 48f,
                 duration = 6.2f

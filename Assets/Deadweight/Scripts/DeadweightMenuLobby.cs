@@ -114,7 +114,8 @@ public class DeadweightMenuLobby : MonoBehaviour
                                      || currentMode == ScreenMode.SettingsFromMenu
                                      || currentMode == ScreenMode.SettingsFromLobby;
 
-    public bool IsAnyPanelOpen => currentMode != ScreenMode.Hidden;
+    public bool IsAnyPanelOpen => currentMode != ScreenMode.Hidden || IsDevPasswordPromptOpen;
+    public bool IsDevPasswordPromptOpen => devPasswordOverlay != null && devPasswordOverlay.activeInHierarchy;
 
     void Awake()
     {

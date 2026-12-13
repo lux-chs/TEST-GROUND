@@ -482,9 +482,9 @@ public static class DeepLureFishCatalog
                 flavorText = "LEGENDARY MYTHIC — Ancient pale-eyed river phantom whispered about by old Blackwater skippers.",
                 minWeightKg = 115.0f, maxWeightKg = 240.0f, baseLengthMeters = 2.95f,
                 basePrice = 325, pricePerKg = 1.4f, tierWeight = 0.95f, fightDifficulty = 2.78f,
-                bodyColor = new Color(0.76f, 0.86f, 0.90f), accentColor = new Color(0.48f, 0.64f, 0.68f),
-                emissionColor = new Color(0.56f, 0.80f, 0.88f), emissionIntensity = 0.90f,
-                metallic = 0.25f, smoothness = 0.72f,
+                bodyColor = new Color(0.56f, 0.72f, 0.78f), accentColor = new Color(0.32f, 0.48f, 0.54f),
+                emissionColor = new Color(0.36f, 0.68f, 0.78f), emissionIntensity = 0.22f,
+                metallic = 0.18f, smoothness = 0.58f,
                 proportionScale = new Vector3(1.14f, 1.06f, 1.10f), silhouette = SilhouetteKind.Mistcat
             },
             new FishSpeciesDef
@@ -545,8 +545,17 @@ public static class DeepLureFishCatalog
     /// Mythic fish are SUPER RARE (~1.0% on pier, ~3.2% out in deep water on the boat, +0.25%/day).
     /// Rare fish are ~12% on pier and ~18.5% in deep water.
     /// </summary>
+    private static int lastMythicRollDay = -1;
+    private static readonly HashSet<string> mythicsRolledToday = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
     public static FishSpeciesDef RollRandomFish(bool isDeepWater, int currentDay, out float weightKg)
     {
+        if (currentDay != lastMythicRollDay)
+        {
+            lastMythicRollDay = currentDay;
+            mythicsRolledToday.Clear();
+        }
+
         float dayBonus = Mathf.Clamp(currentDay - 1, 0, 4);
         float mythicChance = (isDeepWater ? 0.032f : 0.010f) + dayBonus * 0.0025f;
         float rareChance = (isDeepWater ? 0.185f : 0.120f) + dayBonus * 0.008f;
@@ -555,7 +564,16 @@ public static class DeepLureFishCatalog
         List<FishSpeciesDef> pool;
         if (roll < mythicChance)
         {
-            pool = mythicPool;
+            // Avoid rolling the exact same Mythic species twice in a single day
+            List<FishSpeciesDef> freshMythics = new List<FishSpeciesDef>();
+            for (int i = 0; i < mythicPool.Count; i++)
+            {
+                if (!mythicsRolledToday.Contains(mythicPool[i].id))
+                {
+                    freshMythics.Add(mythicPool[i]);
+                }
+            }
+            pool = freshMythics.Count > 0 ? freshMythics : rarePool;
         }
         else if (roll < mythicChance + rareChance)
         {
@@ -567,6 +585,10 @@ public static class DeepLureFishCatalog
         }
 
         FishSpeciesDef picked = PickWeighted(pool);
+        if (picked != null && picked.rarity == FishRarity.Mythic)
+        {
+            mythicsRolledToday.Add(picked.id);
+        }
         weightKg = RollWeightForSpecies(picked);
         return picked;
     }
@@ -1114,8 +1136,10 @@ public static class DeepLureFishCatalog
                 bool isDarkEyeSlot = !hasTex && lum < 0.14f;
                 if (!isDarkEyeSlot && def.emissionIntensity > 0.01f && m.HasProperty("_EmissionColor"))
                 {
+                    // Cap emission on textured Mythics so the diffuse scale/skin detail is never washed out to flat white
+                    float clampedEmission = hasTex ? Mathf.Min(def.emissionIntensity, 0.35f) : Mathf.Min(def.emissionIntensity, 0.55f);
                     m.EnableKeyword("_EMISSION");
-                    m.SetColor("_EmissionColor", def.emissionColor * def.emissionIntensity);
+                    m.SetColor("_EmissionColor", def.emissionColor * clampedEmission);
                 }
 
                 cloned[i] = m;
@@ -1315,14 +1339,13 @@ public static class DeepLureFishCatalog
         if (!string.IsNullOrEmpty(catchDisplayName))
         {
             string lower = catchDisplayName.ToLowerInvariant();
-            if (lower.Contains("heart") || lower.Contains("sleeve") || lower.Contains("arm")) return GrotesqueBodyPartAnimator.BodyPartKind.Heart;
-            if (lower.Contains("brain") || lower.Contains("skull")) return GrotesqueBodyPartAnimator.BodyPartKind.Brain;
-            if (lower.Contains("eye") || lower.Contains("jaw")) return GrotesqueBodyPartAnimator.BodyPartKind.Eyeball;
-            if (lower.Contains("hand") || lower.Contains("finger")) return GrotesqueBodyPartAnimator.BodyPartKind.SeveredHand;
+            if (lower.Contains("heart")) return GrotesqueBodyPartAnimator.BodyPartKind.Heart;
+            if (lower.Contains("brain")) return GrotesqueBodyPartAnimator.BodyPartKind.Brain;
+            if (lower.Contains("eye"))   return GrotesqueBodyPartAnimator.BodyPartKind.Eyeball;
+            if (lower.Contains("hand"))  return GrotesqueBodyPartAnimator.BodyPartKind.SeveredHand;
         }
 
-        int pick = UnityEngine.Random.Range(0, 4);
-        return (GrotesqueBodyPartAnimator.BodyPartKind)pick;
+        return GrotesqueBodyPartAnimator.BodyPartKind.SeveredHand;
     }
 
     private static GameObject CreateCleanPrimitive(

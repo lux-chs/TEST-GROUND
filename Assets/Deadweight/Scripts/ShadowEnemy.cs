@@ -34,7 +34,7 @@ public class ShadowEnemy : MonoBehaviour, IDamageable
     public string displayName = "Drowned Shadow";
 
     [Header("Stats")]
-    public float maxHealth = 95f;
+    public float maxHealth = 185f;
     public float moveSpeed = 3.35f;
     public float swimSpeed = 3.95f;
     public float deckMoveSpeed = 2.85f;
@@ -225,7 +225,7 @@ public class ShadowEnemy : MonoBehaviour, IDamageable
         float archetypeSpdMult = archetype == EnemyArchetype.Robber ? 1.06f : 1.0f;
         float archetypeDmgMult = archetype == EnemyArchetype.Robber ? 1.15f : 1.0f;
 
-        maxHealth = Mathf.Round(95f * archetypeHpMult * dayHpMult * diffHpMult);
+        maxHealth = Mathf.Round(185f * archetypeHpMult * dayHpMult * diffHpMult);
         currentHealth = maxHealth;
         attackDamage = Mathf.Round(16f * archetypeDmgMult * diffDmgMult);
         moveSpeed = 3.35f * archetypeSpdMult * daySpeedMult * diffSpdMult;
@@ -352,10 +352,19 @@ public class ShadowEnemy : MonoBehaviour, IDamageable
             }
         }
 
-        // Play dramatic emergence/spawning animation so enemies NEVER simply pop into existence!
+        // Human Robbers (Cabin Intruders) stalk in on dry land — they do NOT rise out of dirt/shadow mist like Drowned Shadows!
         if (!isJumpscareApparition)
         {
-            StartCoroutine(SpawnEmergenceRoutine(spawnedInSea));
+            if (archetype == EnemyArchetype.Robber && !spawnedInSea)
+            {
+                SetAnimatorBool("IsClimbing", false);
+                SetAnimatorBool("IsSwimming", false);
+                isSpawning = false;
+            }
+            else
+            {
+                StartCoroutine(SpawnEmergenceRoutine(spawnedInSea));
+            }
         }
     }
 

@@ -16,6 +16,7 @@ public class SwingDoor : MonoBehaviour
     private readonly List<Collider> leafColliders = new List<Collider>();
     private bool isOpen;
     private bool playerInRange;
+    private Transform trackedPlayer;
     private Quaternion closedRotation;
     private Quaternion openRotation;
 
@@ -64,6 +65,23 @@ public class SwingDoor : MonoBehaviour
         {
             Quaternion target = isOpen ? openRotation : closedRotation;
             doorPivot.localRotation = Quaternion.Slerp(doorPivot.localRotation, target, Time.deltaTime * swingSpeed);
+        }
+
+        if (playerInRange)
+        {
+            if (trackedPlayer == null)
+            {
+                BasicBehaviour p = FindAnyObjectByType<BasicBehaviour>();
+                if (p != null) trackedPlayer = p.transform;
+            }
+            bool teleportedAway = trackedPlayer == null
+                || Vector3.Distance(trackedPlayer.position, transform.position) > 4.2f
+                || (BoatController.ActiveBoat != null && BoatController.ActiveBoat.IsPlayerAboard);
+            if (teleportedAway)
+            {
+                playerInRange = false;
+                DeadweightHUD.Instance?.HidePrompt();
+            }
         }
 
         if (!playerInRange || BlackwaterInputGuard.IsUiBlockingGameplay) return;

@@ -35,19 +35,19 @@ public class BossEnemy : MonoBehaviour, IDamageable
     public string phase2DisplayName = "THE DROWNING ECHO — HIS WIFE";
 
     [Header("Standard Baseline Stats (Auto-scaled by Difficulty)")]
-    public float maxHealth = 5600f;
-    public float act3RegenHealth = 4400f;
-    public float moveSpeed = 6.2f;
-    public float act2SpeedMultiplier = 1.30f;
-    public float act3SpeedMultiplier = 1.50f;
+    public float maxHealth = 2200f;
+    public float act3RegenHealth = 1600f;
+    public float moveSpeed = 5.4f;
+    public float act2SpeedMultiplier = 1.24f;
+    public float act3SpeedMultiplier = 1.38f;
     public float rotationSpeed = 11.0f;
     public float attackRange = 2.65f;
-    public float boatAttackRange = 5.15f;
-    public float attackDamage = 24f;
-    public float act3AttackDamage = 30f;
-    public float attackCooldown = 1.25f;
-    public float act2AttackCooldown = 0.98f;
-    public float act3AttackCooldown = 0.80f;
+    public float boatAttackRange = 4.25f;
+    public float attackDamage = 14f;
+    public float act3AttackDamage = 18f;
+    public float attackCooldown = 1.65f;
+    public float act2AttackCooldown = 1.35f;
+    public float act3AttackCooldown = 1.15f;
 
     [Header("Over-Water Lunge & Heavy Smash")]
     public float lungeInterval = 4.6f;
@@ -129,7 +129,11 @@ public class BossEnemy : MonoBehaviour, IDamageable
     void OnDestroy()
     {
         ActiveBosses.Remove(this);
-        if (ActiveBosses.Count == 0) IsAnyBossDying = false;
+        if (ActiveBosses.Count == 0)
+        {
+            IsAnyBossDying = false;
+            DeadweightHUD.Instance?.HideBossBar();
+        }
         if (cameraLockedByBreach)
         {
             BlackwaterInputGuard.IsCameraTransitionActive = false;
@@ -173,63 +177,63 @@ public class BossEnemy : MonoBehaviour, IDamageable
                 // Accessible 2-Act narrative encounter (no fake-out health regeneration)
                 hasAct3Resurrection = false;
                 allowDoubleLungeInAct3 = false;
-                maxHealth = 2400f;
+                maxHealth = 1400f;
                 act3RegenHealth = 0f;
-                moveSpeed = 4.65f;
-                act2SpeedMultiplier = 1.22f;
-                act3SpeedMultiplier = 1.30f;
-                attackDamage = 15f;
-                act3AttackDamage = 18f;
-                attackCooldown = 1.58f;
-                act2AttackCooldown = 1.28f;
-                act3AttackCooldown = 1.12f;
-                lungeInterval = 5.4f;
-                act2LungeInterval = 4.1f;
-                act3LungeInterval = 3.6f;
-                lungeSpeed = 14.0f;
-                lungeTelegraphDuration = 0.46f;
+                moveSpeed = 4.4f;
+                act2SpeedMultiplier = 1.18f;
+                act3SpeedMultiplier = 1.25f;
+                attackDamage = 10f;
+                act3AttackDamage = 13f;
+                attackCooldown = 1.85f;
+                act2AttackCooldown = 1.55f;
+                act3AttackCooldown = 1.35f;
+                lungeInterval = 5.6f;
+                act2LungeInterval = 4.4f;
+                act3LungeInterval = 3.8f;
+                lungeSpeed = 13.0f;
+                lungeTelegraphDuration = 0.48f;
                 break;
 
             case DeadweightMenuLobby.DifficultyTier.Nightmare:
-                // Brutal 3-Act Nightmare: massive HP, FULL 100% Act III resurrection, blistering speed & double-lunges!
+                // Brutal 3-Act Nightmare: high HP, Act III resurrection, high speed & double-lunges
                 hasAct3Resurrection = true;
                 allowDoubleLungeInAct3 = true;
-                maxHealth = 7800f;
-                act3RegenHealth = 6800f;
-                moveSpeed = 7.25f;
-                act2SpeedMultiplier = 1.36f;
-                act3SpeedMultiplier = 1.58f;
-                attackDamage = 32f;
-                act3AttackDamage = 40f;
-                attackCooldown = 0.98f;
-                act2AttackCooldown = 0.78f;
-                act3AttackCooldown = 0.64f;
-                lungeInterval = 3.4f;
-                act2LungeInterval = 2.45f;
-                act3LungeInterval = 1.85f;
-                lungeSpeed = 20.0f;
-                lungeTelegraphDuration = 0.28f;
+                maxHealth = 3600f;
+                act3RegenHealth = 2800f;
+                moveSpeed = 6.4f;
+                act2SpeedMultiplier = 1.32f;
+                act3SpeedMultiplier = 1.48f;
+                attackDamage = 22f;
+                act3AttackDamage = 28f;
+                attackCooldown = 1.25f;
+                act2AttackCooldown = 1.02f;
+                act3AttackCooldown = 0.88f;
+                lungeInterval = 3.8f;
+                act2LungeInterval = 2.85f;
+                act3LungeInterval = 2.20f;
+                lungeSpeed = 18.0f;
+                lungeTelegraphDuration = 0.30f;
                 break;
 
             default:
-                // Standard: Challenging 3-Act horror climax designed to test a fully upgraded Heavy Magnum Rifle!
+                // Standard: Balanced 3-Act climax winnable legitimately without God Mode!
                 hasAct3Resurrection = true;
                 allowDoubleLungeInAct3 = false;
-                maxHealth = 5600f;
-                act3RegenHealth = 4400f;
-                moveSpeed = 6.20f;
-                act2SpeedMultiplier = 1.30f;
-                act3SpeedMultiplier = 1.50f;
-                attackDamage = 24f;
-                act3AttackDamage = 30f;
-                attackCooldown = 1.20f;
-                act2AttackCooldown = 0.92f;
-                act3AttackCooldown = 0.76f;
-                lungeInterval = 4.3f;
-                act2LungeInterval = 3.10f;
-                act3LungeInterval = 2.25f;
-                lungeSpeed = 17.5f;
-                lungeTelegraphDuration = 0.34f;
+                maxHealth = 2200f;
+                act3RegenHealth = 1600f;
+                moveSpeed = 5.40f;
+                act2SpeedMultiplier = 1.24f;
+                act3SpeedMultiplier = 1.38f;
+                attackDamage = 14f;
+                act3AttackDamage = 18f;
+                attackCooldown = 1.65f;
+                act2AttackCooldown = 1.35f;
+                act3AttackCooldown = 1.15f;
+                lungeInterval = 4.8f;
+                act2LungeInterval = 3.60f;
+                act3LungeInterval = 2.80f;
+                lungeSpeed = 15.5f;
+                lungeTelegraphDuration = 0.38f;
                 break;
         }
     }
@@ -359,9 +363,8 @@ public class BossEnemy : MonoBehaviour, IDamageable
             yield return null;
         }
 
-        // Phase 2: Explosive water breach + predatory clawing surge + ultra-fast scary Boss face flash!
-        // (Use swimming + forward claw swipe instead of arms-up Y-pose so breach looks menacing!)
-        SetAnimatorBool("IsSwimming", true);
+        // Phase 2: Explosive water breach + menacing upright surge & heavy claw slam (NEVER horizontal swimming!)
+        SetAnimatorBool("IsSwimming", false);
         SetAnimatorFloat("Speed", 1.2f);
         SetAnimatorTrigger("HeavyAttack");
         horrorOverlay?.PlaySpawnMistVfx(new Vector3(breachPos.x, waveY + 0.2f, breachPos.z), isCrimson: true);
@@ -483,7 +486,8 @@ public class BossEnemy : MonoBehaviour, IDamageable
         }
 
         bool overWaterNow = IsOverWater(transform.position);
-        SetAnimatorBool("IsSwimming", overWaterNow && distance > effectiveAttackRange + 0.6f);
+        // Keep the Boss upright in her menacing Boss_Chase / Boss_Idle glide over the waves — NEVER horizontal freestyle swimming!
+        SetAnimatorBool("IsSwimming", false);
 
         if (distance > effectiveAttackRange)
         {

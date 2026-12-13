@@ -616,11 +616,11 @@ public class BasementDoor : MonoBehaviour
 
                     if (mainCam != null)
                     {
-                        // Smooth over-the-shoulder stairwell tracking camera clamped inside the stairwell walls & ceiling
+                        // Smooth over-the-shoulder stairwell tracking camera shifted cleanly right so it never clips through the player's head
                         Vector3 behind = -(walkRot * Vector3.forward);
                         Vector3 side = walkRot * Vector3.right;
                         Vector3 pivotOrigin = playerTf.position + Vector3.up * 1.45f;
-                        Vector3 desiredCamPos = playerTf.position + behind * 1.15f + Vector3.up * 1.55f + side * 0.16f;
+                        Vector3 desiredCamPos = playerTf.position + behind * 1.28f + Vector3.up * 1.62f + side * 0.42f;
                         desiredCamPos = ClampCameraInsideWalls(pivotOrigin, desiredCamPos, playerTf);
 
                         Vector3 lookPoint = playerTf.position + (walkRot * Vector3.forward) * 1.85f + Vector3.up * 1.05f;

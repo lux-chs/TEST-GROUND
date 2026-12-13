@@ -734,7 +734,8 @@ public class BlackwaterLoopManager : MonoBehaviour
             return;
         }
         float effectiveLoss = Mathf.Max(0f, NormalizedSanityLoss - boatSpotlightLevel * 0.22f);
-        DeadweightHUD.Instance?.SetSanityVisible(sanity < maxSanity - 0.5f);
+        bool showSanity = currentDay >= 2 || sanity < maxSanity - 0.5f;
+        DeadweightHUD.Instance?.SetSanityVisible(showSanity);
         DeadweightHUD.Instance?.UpdateSanity(sanity, maxSanity, effectiveLoss);
     }
 }

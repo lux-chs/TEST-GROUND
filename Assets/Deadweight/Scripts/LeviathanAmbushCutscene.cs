@@ -179,9 +179,10 @@ public class LeviathanAmbushCutscene : MonoBehaviour
         if (seaDir.sqrMagnitude < 0.01f) seaDir = Vector3.forward;
         seaDir.Normalize();
 
+        bool onBoat = BoatController.ActiveBoat != null && BoatController.ActiveBoat.IsPlayerAboard;
         // Identical open-water breach framing & atmosphere for ALL 4 Mythics + Leviathan ambush
-        // so the player never knows what is about to rise or whether it is the secret Easter egg!
-        float breachDist = 8.4f;
+        // Push breach out further when aboard the boat so the splash ring never clips into the hull/bow!
+        float breachDist = onBoat ? 12.6f : 8.8f;
         Vector3 breachPos = playerPos + seaDir * breachDist;
         if (breachPos.z < BlackwaterWaterPhysics.ShorelineZ + 3.5f)
         {
@@ -193,7 +194,6 @@ public class LeviathanAmbushCutscene : MonoBehaviour
         breachPos.y = waveY;
 
         Vector3 sideAxis = Vector3.Cross(Vector3.up, seaDir).normalized;
-        bool onBoat = BoatController.ActiveBoat != null && BoatController.ActiveBoat.IsPlayerAboard;
         // Elevated over-the-bow framing clears the boat cabin roof cleanly when fishing from the boat
         Vector3 cinCamPos = playerPos - seaDir * (onBoat ? 1.65f : 2.15f) + sideAxis * (onBoat ? 2.15f : 1.35f) + Vector3.up * (onBoat ? 2.35f : 1.65f);
         Vector3 waterFocus = breachPos + Vector3.up * 0.55f;
@@ -242,7 +242,7 @@ public class LeviathanAmbushCutscene : MonoBehaviour
             RenderSettings.fogDensity = Mathf.Lerp(savedFogDensity, Mathf.Max(savedFogDensity, 0.028f), s);
             RenderSettings.ambientLight = Color.Lerp(savedAmbient, new Color(0.06f, 0.12f, 0.15f), s * 0.65f);
 
-            UpdateSplashRing(warningRing, breachPos, Mathf.Lerp(0.6f, 4.4f, s), 1f - s * 0.35f);
+            UpdateSplashRing(warningRing, breachPos, Mathf.Lerp(0.6f, 3.5f, s), 1f - s * 0.35f);
             yield return null;
         }
 

@@ -10,12 +10,12 @@ public class EnemySpawner : MonoBehaviour
     public List<Transform> shorelineSpawnPoints = new List<Transform>();
 
     [Header("Combat Spawning Rules (Day 3+)")]
-    public float minInsanityToSpawn = 35f;
-    public float baseSpawnInterval = 30f;
-    public float minSpawnInterval = 15f;
-    public float catchSpawnCooldown = 22f;
-    public float postKillBreathingSeconds = 10f;
-    public float shiftStartGraceSeconds = 18f;
+    public float minInsanityToSpawn = 14f;
+    public float baseSpawnInterval = 22f;
+    public float minSpawnInterval = 12f;
+    public float catchSpawnCooldown = 16f;
+    public float postKillBreathingSeconds = 8f;
+    public float shiftStartGraceSeconds = 10f;
     public int maxActiveAtPeak = 2;
     public float minPlayerSpawnDistance = 22f;
     public float fallbackMinRadius = 24f;
@@ -133,12 +133,14 @@ public class EnemySpawner : MonoBehaviour
         }
 
         // Enforce balanced minimum spawn parameters even if scene serialized older values
-        fallbackMinRadius = Mathf.Max(fallbackMinRadius, 24f);
-        fallbackMaxRadius = Mathf.Max(fallbackMaxRadius, 36f);
-        minPlayerSpawnDistance = Mathf.Max(minPlayerSpawnDistance, 22f);
-        baseSpawnInterval = Mathf.Max(baseSpawnInterval, 26f);
-        minSpawnInterval = Mathf.Max(minSpawnInterval, 14f);
-        catchSpawnCooldown = Mathf.Max(catchSpawnCooldown, 18f);
+        fallbackMinRadius = Mathf.Max(fallbackMinRadius, 20f);
+        fallbackMaxRadius = Mathf.Max(fallbackMaxRadius, 30f);
+        minPlayerSpawnDistance = Mathf.Max(minPlayerSpawnDistance, 18f);
+        minInsanityToSpawn = Mathf.Min(minInsanityToSpawn, 14f);
+        baseSpawnInterval = Mathf.Clamp(baseSpawnInterval, 16f, 24f);
+        minSpawnInterval = Mathf.Clamp(minSpawnInterval, 10f, 14f);
+        catchSpawnCooldown = Mathf.Clamp(catchSpawnCooldown, 12f, 18f);
+        shiftStartGraceSeconds = Mathf.Min(shiftStartGraceSeconds, 10f);
 
         nextSpawnTime = Time.time + shiftStartGraceSeconds;
         nextDay2JumpscareTime = Time.time + 22f;
@@ -281,11 +283,11 @@ public class EnemySpawner : MonoBehaviour
     {
         float baseThreshold = day switch
         {
-            3 => 35f,
-            4 => 25f,
-            _ => 20f
+            3 => 14f,
+            4 => 10f,
+            _ => 8f
         };
-        return Mathf.Max(baseThreshold, minInsanityToSpawn * (day >= 4 ? 0.72f : 1.0f));
+        return Mathf.Min(baseThreshold, Mathf.Max(8f, minInsanityToSpawn));
     }
 
     private float GetCatchSpawnChance(int day)
@@ -322,15 +324,15 @@ public class EnemySpawner : MonoBehaviour
     {
         float dayBase = day switch
         {
-            3 => 32f,
-            4 => 26f,
-            _ => 24f
+            3 => 24f,
+            4 => 19f,
+            _ => 17f
         };
         float dayMin = day switch
         {
-            3 => 20f,
-            4 => 15f,
-            _ => 14f
+            3 => 15f,
+            4 => 12f,
+            _ => 11f
         };
 
         float interval = Mathf.Lerp(dayBase, dayMin, Mathf.Clamp01(normalizedInsanity));
@@ -398,10 +400,25 @@ public class EnemySpawner : MonoBehaviour
 
     public ShadowEnemy SpawnEnemy(bool isInvisibleVariant = false)
     {
-        // Safety guard: never spawn swimming/lethal enemies during Day 1/2 if gun is locked
+        return SpawnEnemyInternal(forceRobber: false, forceShadow: false, overrideSpawnPos: null);
+    }
+
+    public ShadowEnemy SpawnRobberEnemy(Vector3? overrideSpawnPos = null)
+    {
+        return SpawnEnemyInternal(forceRobber: true, forceShadow: false, overrideSpawnPos: overrideSpawnPos);
+    }
+
+    public ShadowEnemy SpawnShadowEnemy(Vector3? overrideSpawnPos = null)
+    {
+        return SpawnEnemyInternal(forceRobber: false, forceShadow: true, overrideSpawnPos: overrideSpawnPos);
+    }
+
+    private ShadowEnemy SpawnEnemyInternal(bool forceRobber, bool forceShadow, Vector3? overrideSpawnPos)
+    {
+        // Safety guard: never spawn swimming/lethal enemies during Day 1/2 if gun is locked (unless explicitly forced by Dev Panel)
         int currentDay = InsanityManager.Instance != null ? InsanityManager.Instance.currentDay : 3;
         bool gunUnlocked = BlackwaterLoopManager.Instance == null || BlackwaterLoopManager.Instance.gunUnlocked;
-        if (currentDay <= 2 && !gunUnlocked)
+        if (!forceRobber && !forceShadow && currentDay <= 2 && !gunUnlocked)
         {
             if (currentDay == 2 && enableDay2JumpscareApparitions)
             {
@@ -410,10 +427,13 @@ public class EnemySpawner : MonoBehaviour
             return null;
         }
 
-        Vector3 spawnPos = ChooseSpawnPosition(out bool spawnedInWater);
+        bool spawnedInWater = false;
+        Vector3 spawnPos = overrideSpawnPos.HasValue
+            ? overrideSpawnPos.Value
+            : ChooseSpawnPosition(out spawnedInWater);
 
-        // On Day 4 & Day 5, mix in the real 3D Cabin Intruder (Robber) enemy alongside Drowned Shadows!
-        bool spawnRobberVariant = !spawnedInWater && currentDay >= 4 && Random.value < 0.38f;
+        // On Day 4 & Day 5 (or when forced in Dev Panel), spawn the human Cabin Intruder (Robber) on land!
+        bool spawnRobberVariant = forceRobber || (!forceShadow && !spawnedInWater && currentDay >= 4 && Random.value < 0.38f);
         GameObject resolvedPrefab = null;
         if (spawnRobberVariant)
         {
@@ -434,17 +454,30 @@ public class EnemySpawner : MonoBehaviour
 
         ShadowEnemy enemy = enemyObj.GetComponent<ShadowEnemy>();
         if (enemy == null) enemy = enemyObj.AddComponent<ShadowEnemy>();
+        if (spawnRobberVariant)
+        {
+            enemy.archetype = ShadowEnemy.EnemyArchetype.Robber;
+            if (string.IsNullOrWhiteSpace(enemy.displayName) || enemy.displayName == "Drowned Shadow")
+            {
+                enemy.displayName = "Cabin Intruder";
+            }
+        }
 
         enemy.ApplyDayAndDifficultyScaling(currentDay, DeadweightMenuLobby.ActiveDifficulty);
         enemy.SetInvisibleVariant(false);
 
-        if (spawnedInWater)
+        if (spawnedInWater && !spawnRobberVariant)
         {
             enemy.InitializeInWater(emergeFromBeneath: true);
         }
 
         enemy.OnDied += HandleEnemyDied;
         activeEnemies.Add(enemy);
+        DeadweightHUD.Instance?.ShowNotification(
+            spawnedInWater
+                ? $"<color=#FF6666>A {enemy.GetDisplayName()} surfaced in the dark water!</color>"
+                : $"<color=#FF6666>A {enemy.GetDisplayName()} is stalking out of the mist!</color>",
+            2.6f);
         return enemy;
     }
 
@@ -473,6 +506,23 @@ public class EnemySpawner : MonoBehaviour
             }
         }
         activeEnemies.Clear();
+
+        // Also clear any stray ShadowEnemies not tracked in activeEnemies
+        for (int i = ShadowEnemy.ActiveEnemies.Count - 1; i >= 0; i--)
+        {
+            ShadowEnemy stray = ShadowEnemy.ActiveEnemies[i];
+            if (stray != null) Destroy(stray.gameObject);
+        }
+        ShadowEnemy.ActiveEnemies.Clear();
+
+        // Clear any active Boss instances AND hide the Boss HUD bar so the Boss never leaks into endings or Dev restarts
+        for (int i = BossEnemy.ActiveBosses.Count - 1; i >= 0; i--)
+        {
+            BossEnemy boss = BossEnemy.ActiveBosses[i];
+            if (boss != null) Destroy(boss.gameObject);
+        }
+        BossEnemy.ActiveBosses.Clear();
+        DeadweightHUD.Instance?.HideBossBar();
     }
 
     private bool IsPlayerOutOnWater()

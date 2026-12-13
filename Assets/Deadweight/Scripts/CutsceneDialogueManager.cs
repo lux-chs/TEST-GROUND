@@ -793,14 +793,15 @@ public class CutsceneDialogueManager : MonoBehaviour
         {
             GameObject actor = Instantiate(robberPrefab, pos, rot, parent);
             actor.name = name;
-            // Keep the real textured Robber.png look with a moody night tint (not flat grey!)
+            // Keep the real textured Robber.png look (red plaid flannel, denim overalls & white mask — NEVER darkened into a shadow!)
             foreach (Renderer r in actor.GetComponentsInChildren<Renderer>(true))
             {
                 if (r == null) continue;
                 Material m = r.material;
-                Color moody = new Color(0.82f, 0.78f, 0.80f, 1f);
-                if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", moody);
-                if (m.HasProperty("_Color")) m.SetColor("_Color", moody);
+                Color natural = Color.white;
+                if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", natural);
+                if (m.HasProperty("_Color")) m.SetColor("_Color", natural);
+                if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", 0.22f);
             }
             Animator anim = actor.GetComponentInChildren<Animator>(true);
             if (anim != null)
@@ -974,38 +975,77 @@ public class CutsceneDialogueManager : MonoBehaviour
         }
     }
 
+    private static readonly Dictionary<Transform, Quaternion> cachedFlashbackBindRotations = new Dictionary<Transform, Quaternion>();
+
+    private static void ResetBoneToBind(Transform bone)
+    {
+        if (bone == null) return;
+        if (!cachedFlashbackBindRotations.TryGetValue(bone, out Quaternion bindRot))
+        {
+            bindRot = bone.localRotation;
+            cachedFlashbackBindRotations[bone] = bindRot;
+        }
+        bone.localRotation = bindRot;
+    }
+
+    private static void AlignLimbWorldDirection(Transform upperBone, Transform childBone, Vector3 desiredWorldDir, float weight = 1f)
+    {
+        if (upperBone == null || childBone == null) return;
+        Vector3 currentDir = childBone.position - upperBone.position;
+        if (currentDir.sqrMagnitude < 0.0001f || desiredWorldDir.sqrMagnitude < 0.0001f) return;
+        Quaternion delta = Quaternion.FromToRotation(currentDir.normalized, desiredWorldDir.normalized);
+        upperBone.rotation = Quaternion.Slerp(Quaternion.identity, delta, Mathf.Clamp01(weight)) * upperBone.rotation;
+    }
+
     private static void ApplyWalkAndAimPose(Transform actor, float phase, bool aimWeapon, float recoil = 0f)
     {
         if (actor == null) return;
         Animator anim = actor.GetComponentInChildren<Animator>(true);
         if (anim == null || !anim.isHuman) return;
 
-        float stride = Mathf.Sin(phase);
         Transform lLeg = anim.GetBoneTransform(HumanBodyBones.LeftUpperLeg);
         Transform rLeg = anim.GetBoneTransform(HumanBodyBones.RightUpperLeg);
         Transform lKnee = anim.GetBoneTransform(HumanBodyBones.LeftLowerLeg);
         Transform rKnee = anim.GetBoneTransform(HumanBodyBones.RightLowerLeg);
         Transform spine = anim.GetBoneTransform(HumanBodyBones.Spine);
         Transform lArm = anim.GetBoneTransform(HumanBodyBones.LeftUpperArm);
+        Transform lFore = anim.GetBoneTransform(HumanBodyBones.LeftLowerArm);
+        Transform lHand = anim.GetBoneTransform(HumanBodyBones.LeftHand);
         Transform rArm = anim.GetBoneTransform(HumanBodyBones.RightUpperArm);
         Transform rFore = anim.GetBoneTransform(HumanBodyBones.RightLowerArm);
+        Transform rHand = anim.GetBoneTransform(HumanBodyBones.RightHand);
 
-        if (lLeg != null) lLeg.localRotation *= Quaternion.Euler(stride * 24f, 0f, 0f);
-        if (rLeg != null) rLeg.localRotation *= Quaternion.Euler(-stride * 24f, 0f, 0f);
-        if (lKnee != null) lKnee.localRotation *= Quaternion.Euler(Mathf.Max(0f, -stride) * 28f, 0f, 0f);
-        if (rKnee != null) rKnee.localRotation *= Quaternion.Euler(Mathf.Max(0f, stride) * 28f, 0f, 0f);
-        if (spine != null) spine.localRotation *= Quaternion.Euler(aimWeapon ? 12f : 4f, stride * 5f, 0f);
+        ResetBoneToBind(lLeg); ResetBoneToBind(rLeg);
+        ResetBoneToBind(lKnee); ResetBoneToBind(rKnee);
+        ResetBoneToBind(spine);
+        ResetBoneToBind(lArm); ResetBoneToBind(lFore);
+        ResetBoneToBind(rArm); ResetBoneToBind(rFore);
+
+        float stride = Mathf.Sin(phase);
+        Vector3 fwd = actor.forward;
+        Vector3 right = actor.right;
+        Vector3 up = actor.up;
+
+        // World-space axis-agnostic leg stride (works on ANY Mixamo/Humanoid FBX without flipping or T-posing!)
+        AlignLimbWorldDirection(lLeg, lKnee, (-up + fwd * (stride * 0.36f)).normalized);
+        AlignLimbWorldDirection(rLeg, rKnee, (-up - fwd * (stride * 0.36f)).normalized);
 
         if (aimWeapon)
         {
-            if (rArm != null) rArm.localRotation *= Quaternion.Euler(-78f - recoil, -10f, 0f);
-            if (rFore != null) rFore.localRotation *= Quaternion.Euler(-16f, 0f, 0f);
-            if (lArm != null) lArm.localRotation *= Quaternion.Euler(-52f, 24f, 0f);
+            float recoilLift = Mathf.Sin(recoil * Mathf.Deg2Rad) * 0.35f;
+            // Right arm aims weapon forward; left arm supports forward/inward (NO T-pose!)
+            AlignLimbWorldDirection(rArm, rFore, (fwd * 0.92f + up * (0.08f + recoilLift) - right * 0.14f).normalized);
+            AlignLimbWorldDirection(rFore, rHand, (fwd * 0.96f + up * (0.10f + recoilLift)).normalized);
+            AlignLimbWorldDirection(lArm, lFore, (fwd * 0.78f - up * 0.32f + right * 0.35f).normalized);
+            AlignLimbWorldDirection(lFore, lHand, (fwd * 0.90f + right * 0.42f + up * 0.06f).normalized);
         }
         else
         {
-            if (lArm != null) lArm.localRotation *= Quaternion.Euler(-stride * 18f, 0f, 0f);
-            if (rArm != null) rArm.localRotation *= Quaternion.Euler(stride * 18f, 0f, 0f);
+            // Natural relaxed walking arms hanging down at sides with gentle counter-swing
+            AlignLimbWorldDirection(lArm, lFore, (-up * 0.94f - right * 0.10f - fwd * (stride * 0.28f)).normalized);
+            AlignLimbWorldDirection(lFore, lHand, (-up * 0.92f + fwd * (0.16f - stride * 0.22f)).normalized);
+            AlignLimbWorldDirection(rArm, rFore, (-up * 0.94f + right * 0.10f + fwd * (stride * 0.28f)).normalized);
+            AlignLimbWorldDirection(rFore, rHand, (-up * 0.92f + fwd * (0.16f + stride * 0.22f)).normalized);
         }
     }
 
@@ -1015,16 +1055,28 @@ public class CutsceneDialogueManager : MonoBehaviour
         Animator anim = actor.GetComponentInChildren<Animator>(true);
         if (anim == null || !anim.isHuman) return;
 
-        float recoil = t > 0.7f ? Mathf.SmoothStep(0f, 24f, (t - 0.7f) / 0.8f) : 0f;
         Transform spine = anim.GetBoneTransform(HumanBodyBones.Spine);
         Transform lArm = anim.GetBoneTransform(HumanBodyBones.LeftUpperArm);
+        Transform lFore = anim.GetBoneTransform(HumanBodyBones.LeftLowerArm);
+        Transform lHand = anim.GetBoneTransform(HumanBodyBones.LeftHand);
         Transform rArm = anim.GetBoneTransform(HumanBodyBones.RightUpperArm);
+        Transform rFore = anim.GetBoneTransform(HumanBodyBones.RightLowerArm);
+        Transform rHand = anim.GetBoneTransform(HumanBodyBones.RightHand);
         Transform head = anim.GetBoneTransform(HumanBodyBones.Head);
 
-        if (spine != null) spine.localRotation *= Quaternion.Euler(-10f - recoil * 0.6f, 0f, 0f);
-        if (lArm != null) lArm.localRotation *= Quaternion.Euler(-48f, 0f, 44f);
-        if (rArm != null) rArm.localRotation *= Quaternion.Euler(-48f, 0f, -44f);
-        if (head != null) head.localRotation *= Quaternion.Euler(-8f + recoil * 0.5f, Mathf.Sin(t * 2.2f) * 6f, 0f);
+        ResetBoneToBind(spine); ResetBoneToBind(head);
+        ResetBoneToBind(lArm); ResetBoneToBind(lFore);
+        ResetBoneToBind(rArm); ResetBoneToBind(rFore);
+
+        Vector3 fwd = actor.forward;
+        Vector3 right = actor.right;
+        Vector3 up = actor.up;
+
+        // Defensive bent-arm shielding stance (hands raised slightly forward & down—NEVER flat horizontal T-pose!)
+        AlignLimbWorldDirection(lArm, lFore, (-up * 0.62f + fwd * 0.65f - right * 0.38f).normalized);
+        AlignLimbWorldDirection(lFore, lHand, (fwd * 0.85f + up * 0.35f + right * 0.22f).normalized);
+        AlignLimbWorldDirection(rArm, rFore, (-up * 0.62f + fwd * 0.65f + right * 0.38f).normalized);
+        AlignLimbWorldDirection(rFore, rHand, (fwd * 0.85f + up * 0.35f - right * 0.22f).normalized);
     }
 
     private static void ApplyHuddledChildPose(Transform actor, float t, float sideSign)
@@ -1033,16 +1085,28 @@ public class CutsceneDialogueManager : MonoBehaviour
         Animator anim = actor.GetComponentInChildren<Animator>(true);
         if (anim == null || !anim.isHuman) return;
 
-        float shiver = Mathf.Sin(t * 9f + sideSign) * 3.5f;
         Transform spine = anim.GetBoneTransform(HumanBodyBones.Spine);
         Transform head = anim.GetBoneTransform(HumanBodyBones.Head);
         Transform lArm = anim.GetBoneTransform(HumanBodyBones.LeftUpperArm);
+        Transform lFore = anim.GetBoneTransform(HumanBodyBones.LeftLowerArm);
+        Transform lHand = anim.GetBoneTransform(HumanBodyBones.LeftHand);
         Transform rArm = anim.GetBoneTransform(HumanBodyBones.RightUpperArm);
+        Transform rFore = anim.GetBoneTransform(HumanBodyBones.RightLowerArm);
+        Transform rHand = anim.GetBoneTransform(HumanBodyBones.RightHand);
 
-        if (spine != null) spine.localRotation *= Quaternion.Euler(18f, sideSign * 12f, shiver);
-        if (head != null) head.localRotation *= Quaternion.Euler(14f, -sideSign * 14f, 0f);
-        if (lArm != null) lArm.localRotation *= Quaternion.Euler(-42f, 22f, 0f);
-        if (rArm != null) rArm.localRotation *= Quaternion.Euler(-42f, -22f, 0f);
+        ResetBoneToBind(spine); ResetBoneToBind(head);
+        ResetBoneToBind(lArm); ResetBoneToBind(lFore);
+        ResetBoneToBind(rArm); ResetBoneToBind(rFore);
+
+        Vector3 fwd = actor.forward;
+        Vector3 right = actor.right;
+        Vector3 up = actor.up;
+
+        // Arms tucked tightly inward across chest (frightened huddle, zero T-pose!)
+        AlignLimbWorldDirection(lArm, lFore, (-up * 0.88f + fwd * 0.38f + right * 0.16f).normalized);
+        AlignLimbWorldDirection(lFore, lHand, (up * 0.35f + fwd * 0.65f + right * 0.55f).normalized);
+        AlignLimbWorldDirection(rArm, rFore, (-up * 0.88f + fwd * 0.38f - right * 0.16f).normalized);
+        AlignLimbWorldDirection(rFore, rHand, (up * 0.35f + fwd * 0.65f - right * 0.55f).normalized);
     }
 
     private static void ApplyGriefFreezePose(Transform actor, float t)
@@ -1051,16 +1115,28 @@ public class CutsceneDialogueManager : MonoBehaviour
         Animator anim = actor.GetComponentInChildren<Animator>(true);
         if (anim == null || !anim.isHuman) return;
 
-        float droop = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t / 2.2f));
-        float breath = Mathf.Sin(t * 2.6f) * 2.5f;
-        Transform spine = anim.GetBoneTransform(HumanBodyBones.Spine);
-        Transform head = anim.GetBoneTransform(HumanBodyBones.Head);
-        if (spine != null) spine.localRotation *= Quaternion.Euler(12f * droop + breath, 0f, 0f);
-        if (head != null) head.localRotation *= Quaternion.Euler(18f * droop, 0f, 0f);
+        Transform lArm = anim.GetBoneTransform(HumanBodyBones.LeftUpperArm);
+        Transform lFore = anim.GetBoneTransform(HumanBodyBones.LeftLowerArm);
+        Transform lHand = anim.GetBoneTransform(HumanBodyBones.LeftHand);
+        Transform rArm = anim.GetBoneTransform(HumanBodyBones.RightUpperArm);
+        Transform rFore = anim.GetBoneTransform(HumanBodyBones.RightLowerArm);
+        Transform rHand = anim.GetBoneTransform(HumanBodyBones.RightHand);
+
+        ResetBoneToBind(lArm); ResetBoneToBind(lFore);
+        ResetBoneToBind(rArm); ResetBoneToBind(rFore);
+
+        Vector3 up = actor.up;
+        Vector3 right = actor.right;
+        Vector3 fwd = actor.forward;
+        AlignLimbWorldDirection(lArm, lFore, (-up * 0.96f - right * 0.08f + fwd * 0.08f).normalized);
+        AlignLimbWorldDirection(lFore, lHand, (-up * 0.96f + fwd * 0.12f).normalized);
+        AlignLimbWorldDirection(rArm, rFore, (-up * 0.96f + right * 0.08f + fwd * 0.08f).normalized);
+        AlignLimbWorldDirection(rFore, rHand, (-up * 0.96f + fwd * 0.12f).normalized);
     }
 
     private void DestroyMemoryStage()
     {
+        cachedFlashbackBindRotations.Clear();
         if (flashbackFrontDoor != null)
         {
             if (!flashbackDoorWasOpen && flashbackFrontDoor.IsOpen)

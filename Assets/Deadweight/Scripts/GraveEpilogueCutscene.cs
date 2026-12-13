@@ -110,7 +110,10 @@ public class GraveEpilogueCutscene : MonoBehaviour
     private Transform cachedBoyTf;
     private Vector3 savedBoyPos;
     private Quaternion savedBoyRot;
+    private Vector3 savedBoyScale = Vector3.one;
+    private readonly List<GameObject> hiddenEnding2Npcs = new List<GameObject>();
     private FurnishedCabinDoor toggledCabinDoor;
+    private bool savedCabinDoorWasOpen;
     private bool savedInsanityControlsLighting;
     private bool savedFogEnabled;
     private float savedFogDensity;
@@ -216,7 +219,7 @@ public class GraveEpilogueCutscene : MonoBehaviour
             {
                 if (GameFlowManager.IsDevPanelOpen)
                 {
-                    GameFlowManager.Instance?.ReturnToDay5ForDevTesting();
+                    GameFlowManager.Instance?.HandleDevEndScreenContinue();
                 }
                 else if (activeCanLoadCheckpoint)
                 {
@@ -704,17 +707,33 @@ public class GraveEpilogueCutscene : MonoBehaviour
         Transform playerTf = cachedPlayerTf;
         Animator anim = cachedPlayerAnim;
 
-        // Dock boat cleanly beside the harbor pier
+        // Dock boat cleanly beside the harbor pier (seated IN the water)
         if (cachedBoat != null)
         {
-            cachedBoat.TeleportBoat(new Vector3(4.4f, -0.10f, 12.8f), 90f);
+            cachedBoat.TeleportBoat(new Vector3(4.2f, -0.42f, 12.6f), 90f);
+        }
+
+        // Hide pier NPCs (BoyOnPier & ForemanVance) so the "empty dock" is genuinely empty during Ending 2!
+        hiddenEnding2Npcs.Clear();
+        HarborNPC[] allNpcs = FindObjectsByType<HarborNPC>(FindObjectsInactive.Exclude);
+        for (int i = 0; i < allNpcs.Length; i++)
+        {
+            HarborNPC npc = allNpcs[i];
+            if (npc != null && (npc.role == HarborNPC.NPCRole.BoyOnPier || npc.role == HarborNPC.NPCRole.ForemanVance_QuestGiver))
+            {
+                if (npc.gameObject.activeSelf)
+                {
+                    npc.gameObject.SetActive(false);
+                    hiddenEnding2Npcs.Add(npc.gameObject);
+                }
+            }
         }
 
         ApplySunnyMorningLieAtmosphere();
 
         Vector3 pierStart = new Vector3(0.0f, 0.56f, 8.2f);
         Vector3 pierPause = new Vector3(0.0f, 0.56f, 12.2f);
-        Vector3 pierBoatEdge = new Vector3(1.85f, 0.56f, 12.65f);
+        Vector3 pierBoatEdge = new Vector3(2.95f, 0.52f, 12.65f);
         Quaternion faceSea = Quaternion.Euler(0f, 0f, 0f);
         Quaternion faceBoat = Quaternion.LookRotation((new Vector3(4.4f, 0.56f, 12.8f) - pierBoatEdge).normalized, Vector3.up);
 
@@ -1000,9 +1019,9 @@ public class GraveEpilogueCutscene : MonoBehaviour
             activeDriftingBoat = cachedBoat;
         }
 
-        Vector3 boatStartPos = new Vector3(5.4f, -0.10f, 23.6f);
-        Vector3 boatMidPos = new Vector3(4.55f, -0.10f, 14.8f);
-        Vector3 boatEndPos = new Vector3(4.35f, -0.10f, 13.4f);
+        Vector3 boatStartPos = new Vector3(5.4f, -0.42f, 23.6f);
+        Vector3 boatMidPos = new Vector3(4.55f, -0.42f, 14.8f);
+        Vector3 boatEndPos = new Vector3(4.35f, -0.42f, 13.4f);
         const float yawStart = 248f;
         const float yawMid = 216f;
         const float yawEnd = 208f;
@@ -1080,10 +1099,11 @@ public class GraveEpilogueCutscene : MonoBehaviour
 
                 if (cam != null)
                 {
-                    Vector3 offsetStart = new Vector3(-1.85f, 1.65f, -1.45f);
-                    Vector3 offsetEnd = new Vector3(1.42f, 1.32f, 1.35f);
+                    // Stay cleanly ABOVE the boat cabin/rail looking down onto the floorboards (zero hull clipping!)
+                    Vector3 offsetStart = new Vector3(-2.15f, 2.55f, -1.65f);
+                    Vector3 offsetEnd = new Vector3(1.55f, 2.25f, 1.55f);
                     Vector3 camPos = bPos + Vector3.Lerp(offsetStart, offsetEnd, s);
-                    Vector3 look = bPos + Vector3.up * 0.48f;
+                    Vector3 look = bPos + Vector3.up * 0.35f;
                     cam.fieldOfView = Mathf.Lerp(43f, 40f, s);
                     cam.transform.position = camPos;
                     cam.transform.rotation = Quaternion.LookRotation((look - camPos).normalized, Vector3.up);
@@ -1319,16 +1339,15 @@ public class GraveEpilogueCutscene : MonoBehaviour
                         endingCardVisibleTime = Time.unscaledTime;
                         if (returnMenuButton != null)
                         {
-                            bool devOpen = GameFlowManager.IsDevPanelOpen;
                             TextMeshProUGUI btnLbl = returnMenuButton.GetComponentInChildren<TextMeshProUGUI>();
                             if (btnLbl != null)
                             {
-                                btnLbl.text = devOpen ? "CONTINUE ON DAY 5 (DEV)" : "RETURN TO MAIN MENU";
+                                btnLbl.text = GameFlowManager.GetEndScreenPrimaryButtonLabel();
                             }
                             returnMenuButton.gameObject.SetActive(true);
                             returnMenuButton.interactable = true;
                         }
-                        if (checkpointButton != null && activeCanLoadCheckpoint && !GameFlowManager.IsDevPanelOpen)
+                        if (checkpointButton != null && activeCanLoadCheckpoint && !GameFlowManager.ShouldContinueOnDay5ForDev)
                         {
                             checkpointButton.gameObject.SetActive(true);
                             checkpointButton.interactable = true;
@@ -1631,8 +1650,14 @@ public class GraveEpilogueCutscene : MonoBehaviour
         }
         if (closest != null)
         {
-            closest.ToggleDoor();
+            savedCabinDoorWasOpen = closest.IsOpen;
             toggledCabinDoor = closest;
+            // Always force the cabin front door OPEN (never toggle an already-open door shut!)
+            closest.SetOpen(true);
+            if (closest.doorAnimator != null)
+            {
+                closest.doorAnimator.Update(2.0f);
+            }
         }
     }
 
@@ -1640,7 +1665,7 @@ public class GraveEpilogueCutscene : MonoBehaviour
     {
         if (toggledCabinDoor != null)
         {
-            toggledCabinDoor.ToggleDoor();
+            toggledCabinDoor.SetOpen(savedCabinDoorWasOpen);
             toggledCabinDoor = null;
         }
     }
@@ -1655,7 +1680,10 @@ public class GraveEpilogueCutscene : MonoBehaviour
                 cachedBoyTf = npcs[i].transform;
                 savedBoyPos = cachedBoyTf.position;
                 savedBoyRot = cachedBoyTf.rotation;
+                savedBoyScale = cachedBoyTf.localScale;
                 cachedBoyTf.gameObject.SetActive(true);
+                // Scale to child proportions for the "Boy in the yellow raincoat" ending shot
+                cachedBoyTf.localScale = savedBoyScale * 0.78f;
                 // Face the boy toward the drifting boat / black water
                 Vector3 lookDir = new Vector3(4.35f, cachedBoyTf.position.y, 14.2f) - cachedBoyTf.position;
                 lookDir.y = 0f;
@@ -1775,9 +1803,17 @@ public class GraveEpilogueCutscene : MonoBehaviour
         }
         hasSavedState = true;
 
-        // Clear any lingering shadow enemies so they never intrude on the ending cutscenes
+        // Clear ALL lingering shadow enemies AND any active Boss + Boss HUD bar so nothing intrudes on ending cutscenes!
         EnemySpawner spawner = FindAnyObjectByType<EnemySpawner>();
         if (spawner != null) spawner.ClearAllEnemies();
+        for (int i = BossEnemy.ActiveBosses.Count - 1; i >= 0; i--)
+        {
+            BossEnemy boss = BossEnemy.ActiveBosses[i];
+            if (boss != null) Destroy(boss.gameObject);
+        }
+        BossEnemy.ActiveBosses.Clear();
+        DeadweightHUD.Instance?.HideBossBar();
+        DeadweightHUD.Instance?.HidePrompt();
 
         // Disembark boat first if player is currently aboard so player/boat transforms are clean
         cachedBoat = BoatController.ActiveBoat ?? FindAnyObjectByType<BoatController>();
@@ -1792,6 +1828,9 @@ public class GraveEpilogueCutscene : MonoBehaviour
             savedBoatEnabled = cachedBoat.enabled;
             cachedBoat.enabled = false;
         }
+
+        // Stow the Fish Cooler back on the cabin table so the player's hands are 100% free during endings (no floating cooler!)
+        (FishBoxChest.Instance ?? FindAnyObjectByType<FishBoxChest>())?.PlaceOnDefaultTable();
 
         // Capture atmosphere & directional sun light
         if (InsanityManager.Instance != null)
@@ -1947,8 +1986,15 @@ public class GraveEpilogueCutscene : MonoBehaviour
         if (cachedBoyTf != null)
         {
             cachedBoyTf.SetPositionAndRotation(savedBoyPos, savedBoyRot);
+            cachedBoyTf.localScale = savedBoyScale;
             cachedBoyTf = null;
         }
+
+        for (int i = 0; i < hiddenEnding2Npcs.Count; i++)
+        {
+            if (hiddenEnding2Npcs[i] != null) hiddenEnding2Npcs[i].SetActive(true);
+        }
+        hiddenEnding2Npcs.Clear();
 
         if (cachedBoat != null)
         {
@@ -2192,27 +2238,28 @@ public class GraveEpilogueCutscene : MonoBehaviour
     {
         GameObject root = new GameObject("Epilogue_AbandonedBoatProps");
         root.transform.SetParent(boatTf, false);
-        root.transform.localPosition = new Vector3(0f, 0.48f, 0f);
+        // Sit squarely on the open center floorboards (y = 0.24) instead of bench height (0.48) so nothing clips benches!
+        root.transform.localPosition = new Vector3(0f, 0.24f, 0f);
 
         Material boxMat = MakeLitMat(new Color(0.16f, 0.24f, 0.20f), 0.25f, 0.25f);
         Material darkInsideMat = MakeLitMat(new Color(0.04f, 0.05f, 0.05f), 0.10f, 0.05f);
         Material rustSteelMat = MakeLitMat(new Color(0.32f, 0.17f, 0.10f), 0.22f, 0.48f);
         Material wetWoodMat = MakeLitMat(new Color(0.22f, 0.14f, 0.09f), 0.18f, 0.05f);
 
-        // Open, empty tackle box sitting on the floorboards
+        // Open, empty tackle box sitting in the center aisle floorboards
         GameObject tackle = new GameObject("EmptyTackleBox");
         tackle.transform.SetParent(root.transform, false);
-        tackle.transform.localPosition = new Vector3(-0.42f, 0.08f, 0.20f);
-        tackle.transform.localRotation = Quaternion.Euler(0f, 24f, 0f);
+        tackle.transform.localPosition = new Vector3(-0.36f, 0.09f, 0.05f);
+        tackle.transform.localRotation = Quaternion.Euler(0f, 18f, 0f);
         CreatePropPart("Body", PrimitiveType.Cube, tackle.transform, Vector3.zero, new Vector3(0.46f, 0.18f, 0.28f), Quaternion.identity, boxMat);
         CreatePropPart("EmptyHollow", PrimitiveType.Cube, tackle.transform, new Vector3(0f, 0.07f, 0f), new Vector3(0.40f, 0.06f, 0.22f), Quaternion.identity, darkInsideMat);
         CreatePropPart("OpenLid", PrimitiveType.Cube, tackle.transform, new Vector3(0f, 0.22f, -0.15f), new Vector3(0.46f, 0.03f, 0.28f), Quaternion.Euler(-104f, 0f, 0f), boxMat);
 
-        // Rusted hunting rifle lying diagonally on the floorboards
+        // Rusted hunting rifle lying flat along the center floorboards (clear of side benches!)
         GameObject rifle = new GameObject("RustedRifle");
         rifle.transform.SetParent(root.transform, false);
-        rifle.transform.localPosition = new Vector3(0.35f, 0.05f, -0.14f);
-        rifle.transform.localRotation = Quaternion.Euler(0f, -38f, 82f);
+        rifle.transform.localPosition = new Vector3(0.22f, 0.045f, -0.04f);
+        rifle.transform.localRotation = Quaternion.Euler(0f, 78f, 90f);
         CreatePropPart("Stock", PrimitiveType.Cube, rifle.transform, new Vector3(0f, 0f, -0.26f), new Vector3(0.055f, 0.11f, 0.44f), Quaternion.identity, wetWoodMat);
         CreatePropPart("Receiver", PrimitiveType.Cube, rifle.transform, new Vector3(0f, 0.02f, 0.04f), new Vector3(0.05f, 0.08f, 0.24f), Quaternion.identity, rustSteelMat);
         CreatePropPart("Barrel", PrimitiveType.Cylinder, rifle.transform, new Vector3(0f, 0.03f, 0.42f), new Vector3(0.032f, 0.34f, 0.032f), Quaternion.Euler(90f, 0f, 0f), rustSteelMat);
@@ -2616,7 +2663,7 @@ public class GraveEpilogueCutscene : MonoBehaviour
             {
                 if (GameFlowManager.IsDevPanelOpen)
                 {
-                    GameFlowManager.Instance?.ReturnToDay5ForDevTesting();
+                    GameFlowManager.Instance?.HandleDevEndScreenContinue();
                 }
                 else
                 {

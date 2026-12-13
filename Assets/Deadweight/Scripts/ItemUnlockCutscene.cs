@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -198,26 +199,49 @@ public class ItemUnlockCutscene : MonoBehaviour
         Vector3 savedEuler = savedRot.eulerAngles;
         float savedPitch = savedEuler.x > 180f ? savedEuler.x - 360f : savedEuler.x;
 
+        // Temporarily hide the carried Fish Cooler so unlocked rods/weapons NEVER clip through it
+        FishBoxChest carriedCooler = FishBoxChest.Instance ?? FindAnyObjectByType<FishBoxChest>();
+        List<Renderer> hiddenCoolerRenderers = new List<Renderer>();
+        if (carriedCooler != null && carriedCooler.IsCarriedByPlayer)
+        {
+            foreach (Renderer r in carriedCooler.GetComponentsInChildren<Renderer>(true))
+            {
+                if (r != null && r.enabled)
+                {
+                    r.enabled = false;
+                    hiddenCoolerRenderers.Add(r);
+                }
+            }
+        }
+
         // Place showcase prop cleanly between anchor (NPC or player) and the camera direction
         Transform refTf = anchorTransform != null ? anchorTransform : (player != null ? player.transform : null);
         Vector3 refForward = refTf != null ? refTf.forward : Vector3.forward;
         refForward.y = 0f;
         if (refForward.sqrMagnitude < 0.001f) refForward = Vector3.forward;
         refForward.Normalize();
+        Vector3 refRight = Vector3.Cross(Vector3.up, refForward).normalized;
 
+        bool anchoredToNpc = anchorTransform != null && (player == null || anchorTransform != player.transform);
+        float propForwardDist = anchoredToNpc ? 1.32f : (propKind == ShowcasePropKind.FishingRod ? 1.05f : 1.25f);
+        float propHeightOffset = anchoredToNpc ? 1.38f : (propKind == ShowcasePropKind.FishingRod ? 1.62f : 1.44f);
         Vector3 propPos = refTf != null
-            ? refTf.position + refForward * 1.15f + Vector3.up * 1.25f
+            ? refTf.position + refForward * propForwardDist + refRight * (anchoredToNpc ? 0.42f : 0f) + Vector3.up * propHeightOffset
             : savedPos + savedRot * Vector3.forward * 2.2f;
 
         GameObject propRoot = SpawnShowcaseProp(propKind, propPos);
-        Vector3 camFocusPos = propPos + refForward * 1.65f + Vector3.up * 0.25f;
+        Vector3 camFocusPos = propPos + refForward * (anchoredToNpc ? 1.38f : 1.60f) + Vector3.up * (anchoredToNpc ? 0.34f : 0.24f);
         Quaternion camFocusRot = Quaternion.LookRotation((propPos - camFocusPos).normalized, Vector3.up);
+
+        // Compute an exterior curved arc waypoint so camera glide-in & glide-out sweep cleanly around the player
+        // instead of clipping straight through the player's head/body!
+        Vector3 glideMidArc = (savedPos + camFocusPos) * 0.5f + refRight * 1.85f + Vector3.up * 0.55f;
 
         PrepareBannerText(badge, itemTitle, storyQuote);
         canvasRoot.SetActive(true);
         DeadweightHUD.Instance?.HidePrompt();
 
-        // 1. Glide camera to showcase prop + slide in letterbox bars
+        // 1. Arc camera around the player to showcase prop + slide in letterbox bars
         const float glideIn = 0.85f;
         float t = 0f;
         while (t < glideIn)
@@ -226,7 +250,8 @@ public class ItemUnlockCutscene : MonoBehaviour
             float s = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t / glideIn));
             if (cam != null)
             {
-                cam.transform.position = Vector3.Lerp(savedPos, camFocusPos, s);
+                float inv = 1f - s;
+                cam.transform.position = (inv * inv) * savedPos + (2f * inv * s) * glideMidArc + (s * s) * camFocusPos;
                 cam.transform.rotation = Quaternion.Slerp(savedRot, camFocusRot, s);
             }
             SetLetterboxProgress(s);
@@ -259,9 +284,10 @@ public class ItemUnlockCutscene : MonoBehaviour
             yield return null;
         }
 
-        // 3. Glide smoothly back to the player's camera
+        // 3. Arc smoothly back around the player to the original camera pose (never clipping through head/torso)
         Vector3 returnStartPos = cam != null ? cam.transform.position : camFocusPos;
         Quaternion returnStartRot = cam != null ? cam.transform.rotation : camFocusRot;
+        Vector3 returnMidArc = (returnStartPos + savedPos) * 0.5f + refRight * 1.85f + Vector3.up * 0.55f;
         const float glideOut = 0.70f;
         t = 0f;
         while (t < glideOut)
@@ -270,7 +296,8 @@ public class ItemUnlockCutscene : MonoBehaviour
             float s = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t / glideOut));
             if (cam != null)
             {
-                cam.transform.position = Vector3.Lerp(returnStartPos, savedPos, s);
+                float inv = 1f - s;
+                cam.transform.position = (inv * inv) * returnStartPos + (2f * inv * s) * returnMidArc + (s * s) * savedPos;
                 cam.transform.rotation = Quaternion.Slerp(returnStartRot, savedRot, s);
             }
             SetLetterboxProgress(1f - s);
@@ -280,6 +307,10 @@ public class ItemUnlockCutscene : MonoBehaviour
         }
 
         if (propRoot != null) Destroy(propRoot);
+        for (int i = 0; i < hiddenCoolerRenderers.Count; i++)
+        {
+            if (hiddenCoolerRenderers[i] != null) hiddenCoolerRenderers[i].enabled = true;
+        }
         canvasRoot.SetActive(false);
 
         if (cam != null) cam.transform.SetPositionAndRotation(savedPos, savedRot);
@@ -451,9 +482,9 @@ public class ItemUnlockCutscene : MonoBehaviour
         lightObj.transform.localPosition = new Vector3(0.3f, 0.55f, 0.5f);
         Light spot = lightObj.AddComponent<Light>();
         spot.type = LightType.Point;
-        spot.color = new Color(1f, 0.90f, 0.68f);
-        spot.intensity = 6.5f;
-        spot.range = 6.0f;
+        spot.color = new Color(1f, 0.90f, 0.72f);
+        spot.intensity = 1.9f;
+        spot.range = 4.5f;
 
         if (kind == ShowcasePropKind.Rifle)
         {
@@ -465,6 +496,7 @@ public class ItemUnlockCutscene : MonoBehaviour
                 GameObject inst = Instantiate(src, root.transform);
                 inst.SetActive(true);
                 StripPhysicsAndScripts(inst);
+                EnsureCleanWeaponMaterialFinish(inst);
                 NormalizeAndCenterProp(inst, targetMaxDimension: 1.05f);
             }
             else
@@ -482,7 +514,8 @@ public class ItemUnlockCutscene : MonoBehaviour
                 GameObject inst = Instantiate(src, root.transform);
                 inst.SetActive(true);
                 StripPhysicsAndScripts(inst);
-                NormalizeAndCenterProp(inst, targetMaxDimension: 1.25f);
+                NormalizeAndCenterProp(inst, targetMaxDimension: 1.05f);
+                inst.transform.localRotation *= Quaternion.Euler(0f, 0f, -20f);
             }
         }
         else if (kind == ShowcasePropKind.SanityPills)
@@ -498,6 +531,58 @@ public class ItemUnlockCutscene : MonoBehaviour
         foreach (Collider c in go.GetComponentsInChildren<Collider>(true)) Destroy(c);
         foreach (Rigidbody rb in go.GetComponentsInChildren<Rigidbody>(true)) Destroy(rb);
         foreach (InteractableItem ii in go.GetComponentsInChildren<InteractableItem>(true)) Destroy(ii);
+        foreach (LineRenderer lr in go.GetComponentsInChildren<LineRenderer>(true)) Destroy(lr);
+        foreach (TrailRenderer tr in go.GetComponentsInChildren<TrailRenderer>(true)) Destroy(tr);
+    }
+
+    /// <summary>
+    /// Ensures upgraded rifle showcase meshes never render as pure chalk-white untextured clay
+    /// by upgrading Standard shaders and tinting pure-white untextured materials to dark gunmetal.
+    /// </summary>
+    private static void EnsureCleanWeaponMaterialFinish(GameObject go)
+    {
+        Shader litShader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+        foreach (Renderer r in go.GetComponentsInChildren<Renderer>(true))
+        {
+            if (r == null) continue;
+            Material[] mats = r.sharedMaterials;
+            bool changed = false;
+            for (int i = 0; i < mats.Length; i++)
+            {
+                Material src = mats[i];
+                if (src == null)
+                {
+                    mats[i] = MakeLitMat(new Color(0.20f, 0.22f, 0.25f), 0.55f, 0.68f);
+                    changed = true;
+                    continue;
+                }
+
+                bool hasTex = src.mainTexture != null || (src.HasProperty("_BaseMap") && src.GetTexture("_BaseMap") != null);
+                Color baseCol = src.HasProperty("_BaseColor")
+                    ? src.GetColor("_BaseColor")
+                    : (src.HasProperty("_Color") ? src.GetColor("_Color") : Color.white);
+                bool looksBlankWhite = !hasTex && baseCol.r > 0.85f && baseCol.g > 0.85f && baseCol.b > 0.85f;
+                bool nonUrp = litShader != null && src.shader != litShader &&
+                              (src.shader == null || src.shader.name.IndexOf("Universal Render Pipeline", StringComparison.OrdinalIgnoreCase) < 0);
+
+                if (looksBlankWhite || nonUrp)
+                {
+                    Material clone = new Material(src);
+                    if (nonUrp && litShader != null) clone.shader = litShader;
+                    if (looksBlankWhite)
+                    {
+                        Color metal = new Color(0.22f, 0.24f, 0.28f, 1f);
+                        if (clone.HasProperty("_BaseColor")) clone.SetColor("_BaseColor", metal);
+                        if (clone.HasProperty("_Color")) clone.SetColor("_Color", metal);
+                        if (clone.HasProperty("_Metallic")) clone.SetFloat("_Metallic", 0.62f);
+                        if (clone.HasProperty("_Smoothness")) clone.SetFloat("_Smoothness", 0.52f);
+                    }
+                    mats[i] = clone;
+                    changed = true;
+                }
+            }
+            if (changed) r.sharedMaterials = mats;
+        }
     }
 
     private static void NormalizeAndCenterProp(GameObject inst, float targetMaxDimension)
@@ -555,36 +640,36 @@ public class ItemUnlockCutscene : MonoBehaviour
         GameObject body = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
         body.transform.SetParent(parent, false);
         body.transform.localPosition = Vector3.zero;
-        body.transform.localScale = new Vector3(0.24f, 0.22f, 0.24f);
+        body.transform.localScale = new Vector3(0.17f, 0.16f, 0.17f);
         body.GetComponent<Renderer>().sharedMaterial = amberMat;
         Destroy(body.GetComponent<Collider>());
 
         GameObject label = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
         label.transform.SetParent(parent, false);
-        label.transform.localPosition = new Vector3(0f, -0.01f, 0f);
-        label.transform.localScale = new Vector3(0.248f, 0.12f, 0.248f);
+        label.transform.localPosition = new Vector3(0f, -0.008f, 0f);
+        label.transform.localScale = new Vector3(0.176f, 0.088f, 0.176f);
         label.GetComponent<Renderer>().sharedMaterial = labelMat;
         Destroy(label.GetComponent<Collider>());
 
         GameObject cap = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
         cap.transform.SetParent(parent, false);
-        cap.transform.localPosition = new Vector3(0f, 0.24f, 0f);
-        cap.transform.localScale = new Vector3(0.22f, 0.055f, 0.22f);
+        cap.transform.localPosition = new Vector3(0f, 0.175f, 0f);
+        cap.transform.localScale = new Vector3(0.155f, 0.040f, 0.155f);
         cap.GetComponent<Renderer>().sharedMaterial = capWhiteMat;
         Destroy(cap.GetComponent<Collider>());
 
         // Small green medical cross on front of bottle
         GameObject cH = GameObject.CreatePrimitive(PrimitiveType.Cube);
         cH.transform.SetParent(parent, false);
-        cH.transform.localPosition = new Vector3(0f, -0.01f, 0.126f);
-        cH.transform.localScale = new Vector3(0.10f, 0.03f, 0.012f);
+        cH.transform.localPosition = new Vector3(0f, -0.008f, 0.090f);
+        cH.transform.localScale = new Vector3(0.072f, 0.022f, 0.010f);
         cH.GetComponent<Renderer>().sharedMaterial = crossMat;
         Destroy(cH.GetComponent<Collider>());
 
         GameObject cV = GameObject.CreatePrimitive(PrimitiveType.Cube);
         cV.transform.SetParent(parent, false);
-        cV.transform.localPosition = new Vector3(0f, -0.01f, 0.126f);
-        cV.transform.localScale = new Vector3(0.03f, 0.10f, 0.012f);
+        cV.transform.localPosition = new Vector3(0f, -0.008f, 0.090f);
+        cV.transform.localScale = new Vector3(0.022f, 0.072f, 0.010f);
         cV.GetComponent<Renderer>().sharedMaterial = crossMat;
         Destroy(cV.GetComponent<Collider>());
     }

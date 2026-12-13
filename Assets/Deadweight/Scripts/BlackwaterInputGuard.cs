@@ -1,4 +1,7 @@
+using TMPro;
 using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.UI;
 
 /// <summary>
 /// Central input-focus & single-frame action-consumption guard so keybindings
@@ -37,14 +40,29 @@ public static class BlackwaterInputGuard
         }
     }
 
+    public static bool IsTypingInInputField
+    {
+        get
+        {
+            EventSystem es = EventSystem.current;
+            if (es == null || es.currentSelectedGameObject == null) return false;
+            TMP_InputField tmp = es.currentSelectedGameObject.GetComponent<TMP_InputField>();
+            if (tmp != null && tmp.isFocused) return true;
+            InputField legacy = es.currentSelectedGameObject.GetComponent<InputField>();
+            if (legacy != null && legacy.isFocused) return true;
+            return false;
+        }
+    }
+
     public static bool IsUiBlockingGameplay
     {
         get
         {
+            if (IsTypingInInputField) return true;
             if (IsDevFreeCamFlying) return true;
             if (IsCutsceneActive) return true;
             if (Time.timeScale == 0f) return true;
-            if (DeadweightMenuLobby.Instance != null && DeadweightMenuLobby.Instance.IsAnyPanelOpen) return true;
+            if (DeadweightMenuLobby.Instance != null && (DeadweightMenuLobby.Instance.IsAnyPanelOpen || DeadweightMenuLobby.Instance.IsDevPasswordPromptOpen)) return true;
             if (DeadweightInventoryUI.Instance != null && DeadweightInventoryUI.Instance.IsOpen) return true;
             if (PlayerInventoryUI.Instance != null && PlayerInventoryUI.Instance.IsOpen) return true;
             if (FishBoxUI.Instance != null && FishBoxUI.Instance.IsOpen) return true;

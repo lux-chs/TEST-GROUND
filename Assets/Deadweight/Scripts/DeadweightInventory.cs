@@ -80,6 +80,37 @@ public class DeadweightInventory : MonoBehaviour
         ApplyConfiguredGearPrices();
     }
 
+    void Start()
+    {
+        // Always sync starting rod & gun names/stats on run start so ScriptableObject names
+        // mutated in a previous Editor Play session never leak into Day 1!
+        ApplyRodStats(Mathf.Clamp(equippedRodTier, 0, Mathf.Max(0, rodTiers.Count - 1)));
+        ApplyGunStats(Mathf.Clamp(equippedGunTier, 0, Mathf.Max(0, gunTiers.Count - 1)));
+    }
+
+    void OnDestroy()
+    {
+        if (Instance == this)
+        {
+            // Restore baseline tier-0 names on shared ItemData ScriptableObjects when leaving Play mode
+            HotbarManager hotbar = FindAnyObjectByType<HotbarManager>();
+            if (hotbar != null)
+            {
+                ItemData rodItem = hotbar.FindSlotItemByType(ItemType.FishingRod) ?? hotbar.GetSlotItem(1);
+                if (rodItem != null && rodTiers != null && rodTiers.Count > 0 && rodTiers[0] != null)
+                {
+                    rodItem.itemName = rodTiers[0].gearName;
+                }
+                ItemData gunItem = hotbar.FindSlotItemByType(ItemType.Rifle) ?? hotbar.GetSlotItem(2);
+                if (gunItem != null && gunTiers != null && gunTiers.Count > 0 && gunTiers[0] != null)
+                {
+                    gunItem.itemName = gunTiers[0].gearName;
+                }
+            }
+            Instance = null;
+        }
+    }
+
     public void ApplyConfiguredGearPrices()
     {
         if (rodTiers != null)

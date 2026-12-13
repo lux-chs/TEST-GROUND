@@ -144,7 +144,7 @@ public class DeadweightHUD : MonoBehaviour
             {
                 if (GameFlowManager.IsDevPanelOpen)
                 {
-                    GameFlowManager.Instance?.ReturnToDay5ForDevTesting();
+                    GameFlowManager.Instance?.HandleDevEndScreenContinue();
                 }
                 else
                 {
@@ -671,6 +671,11 @@ public class DeadweightHUD : MonoBehaviour
         if (FishingIndicatorUI.Instance != null && FishingIndicatorUI.Instance.IsVisible)
         {
             targetY = Mathf.Max(targetY, FishingIndicatorUI.Instance.CurrentTopEdgeY + 14f);
+        }
+        if (PlayerWaterSwimming.IsDrownUiVisible)
+        {
+            // DrowningBreathPanel occupies y = 142..218; float notifications cleanly above it
+            targetY = Mathf.Max(targetY, 228f);
         }
         if (dialogueRoot != null && dialogueRoot.activeSelf)
         {
@@ -1294,13 +1299,13 @@ public class DeadweightHUD : MonoBehaviour
             if (restartButton != null)
             {
                 TextMeshProUGUI rLbl = restartButton.GetComponentInChildren<TextMeshProUGUI>();
-                if (rLbl != null) rLbl.text = GameFlowManager.IsDevPanelOpen ? "CONTINUE ON DAY 5 (DEV)" : "RETURN TO MAIN MENU";
+                if (rLbl != null) rLbl.text = GameFlowManager.GetEndScreenPrimaryButtonLabel();
                 restartButton.interactable = true;
                 restartButton.gameObject.SetActive(true);
             }
             if (checkpointButton != null)
             {
-                bool showCp = showCheckpointButton && !GameFlowManager.IsDevPanelOpen;
+                bool showCp = showCheckpointButton && !GameFlowManager.ShouldContinueOnDay5ForDev;
                 checkpointButton.interactable = showCp;
                 checkpointButton.gameObject.SetActive(showCp);
             }
@@ -1344,11 +1349,11 @@ public class DeadweightHUD : MonoBehaviour
         if (restartButton != null)
         {
             TextMeshProUGUI rLbl = restartButton.GetComponentInChildren<TextMeshProUGUI>();
-            if (rLbl != null) rLbl.text = GameFlowManager.IsDevPanelOpen ? "CONTINUE ON DAY 5 (DEV)" : "RETURN TO MAIN MENU";
+            if (rLbl != null) rLbl.text = GameFlowManager.GetEndScreenPrimaryButtonLabel();
             restartButton.gameObject.SetActive(true);
             restartButton.interactable = true;
         }
-        if (checkpointButton != null && showCheckpointButton && !GameFlowManager.IsDevPanelOpen)
+        if (checkpointButton != null && showCheckpointButton && !GameFlowManager.ShouldContinueOnDay5ForDev)
         {
             checkpointButton.gameObject.SetActive(true);
             checkpointButton.interactable = true;

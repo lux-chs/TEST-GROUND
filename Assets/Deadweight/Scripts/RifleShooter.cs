@@ -9,18 +9,18 @@ public class RifleShooter : MonoBehaviour
     public Camera aimCamera;
 
     [Header("Weapon Stats")]
-    public float damage = 35f;
+    public float damage = 38f;
     public float perkDamageMultiplier = 1f;
-    public float headshotMultiplier = 2f;
+    public float headshotMultiplier = 1.45f;
     public float range = 100f;
-    public float fireRate = 0.28f;
+    public float fireRate = 0.42f;
     public LayerMask hitMask = ~0;
 
     [Header("Ammo")]
     public bool useMagazine = true;
     public bool infiniteAmmoOverride = false;
-    public int magazineSize = 12;
-    public float reloadDuration = 1.4f;
+    public int magazineSize = 10;
+    public float reloadDuration = 1.45f;
 
     [Header("FX & Audio (Optional)")]
     public float tracerDuration = 0.05f;
@@ -201,22 +201,22 @@ public class RifleShooter : MonoBehaviour
         switch (tier)
         {
             case 1:
-                damage = 55f;
-                magazineSize = 18;
-                fireRate = 0.20f;
-                reloadDuration = 1.0f;
+                damage = 52f;
+                magazineSize = 15;
+                fireRate = 0.32f;
+                reloadDuration = 1.15f;
                 break;
             case 2:
-                damage = 90f;
-                magazineSize = 24;
-                fireRate = 0.16f;
-                reloadDuration = 0.85f;
+                damage = 68f;
+                magazineSize = 18;
+                fireRate = 0.26f;
+                reloadDuration = 0.95f;
                 break;
             default:
-                damage = 35f;
-                magazineSize = 12;
-                fireRate = 0.28f;
-                reloadDuration = 1.4f;
+                damage = 38f;
+                magazineSize = 10;
+                fireRate = 0.42f;
+                reloadDuration = 1.45f;
                 break;
         }
 

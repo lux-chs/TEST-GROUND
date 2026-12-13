@@ -28,7 +28,7 @@ public class DeadweightAutoPlayBot : MonoBehaviour
     [SerializeField] private bool autoFireEnabled;
     [SerializeField] private bool autoMoveEnabled;
     [SerializeField] private bool autoFinishGameEnabled;
-    [SerializeField] private bool botGodModeAndInfAmmo = true;
+    [SerializeField] private bool botGodModeAndInfAmmo = false;
     [SerializeField] private TargetEnding selectedEnding = TargetEnding.Ending1_ClearWaters;
 
     public bool AutoFireEnabled => autoFireEnabled;
@@ -54,7 +54,10 @@ public class DeadweightAutoPlayBot : MonoBehaviour
     private float nextNpcInteractTime;
     private float nextReelTapTime;
     private float nextEnding3DrainTime;
+    private float lastManualMouseLookTime = -10f;
     private float boatSailStuckTimer;
+    private float boatUnstuckReverseUntil;
+    private float boatUnstuckSteerDir = 1f;
     private Vector3 lastBoatProgressPos;
     private bool soldFishThisMorning;
     private int lastMorningDaySold = -1;
@@ -174,7 +177,13 @@ public class DeadweightAutoPlayBot : MonoBehaviour
     public void SetBotGodModeAndInfAmmo(bool enabled)
     {
         botGodModeAndInfAmmo = enabled;
+        CachePlayerComponents();
         SyncCheatProtections();
+        if (enabled && playerHealth != null)
+        {
+            if (playerHealth.IsDead) playerHealth.ReviveForDevPreview();
+            else playerHealth.Heal(playerHealth.maxHealth);
+        }
     }
 
     public void SetTargetEnding(TargetEnding ending)
@@ -311,15 +320,27 @@ public class DeadweightAutoPlayBot : MonoBehaviour
             }
         }
 
+        // Track manual mouse look so the bot NEVER fights or locks the user's free 360-degree camera movement
+        if (Cursor.lockState == CursorLockMode.Locked
+            && (Mathf.Abs(Input.GetAxis("Mouse X")) > 0.05f || Mathf.Abs(Input.GetAxis("Mouse Y")) > 0.05f))
+        {
+            lastManualMouseLookTime = Time.unscaledTime;
+        }
+
+        // Always keep standalone Dev God Mode & Infinite Ammo synced even when Auto-Play / Auto-Fire / Auto-Move are OFF!
+        CachePlayerComponents();
+        SyncCheatProtections();
+        if (botGodModeAndInfAmmo && playerHealth != null && !playerHealth.IsDead && playerHealth.CurrentHealth < playerHealth.maxHealth)
+        {
+            playerHealth.Heal(playerHealth.maxHealth);
+        }
+
         if (!IsAnyBotModeActive)
         {
-            CurrentActionStatus = "IDLE";
+            CurrentActionStatus = botGodModeAndInfAmmo ? "GOD MODE ACTIVE (MANUAL)" : "IDLE";
             RefreshHudBadge();
             return;
         }
-
-        CachePlayerComponents();
-        SyncCheatProtections();
 
         // Pause bot cleanly during cutscenes, bed sleep sequences, end screens, or menus
         if (IsBotPausedByGameState())
@@ -450,10 +471,48 @@ public class DeadweightAutoPlayBot : MonoBehaviour
                 }
             }
 
+            // Auto-use HP Pills during combat if God Mode is OFF and HP drops below 60%
+            if (!botGodModeAndInfAmmo && playerHealth != null && !playerHealth.IsDead
+                && playerHealth.NormalizedHealth < 0.60f
+                && BlackwaterLoopManager.Instance != null && BlackwaterLoopManager.Instance.hpPills > 0)
+            {
+                BlackwaterLoopManager.Instance.UseHpPill();
+            }
+
             if (aboardBoat)
             {
-                // Hold the boat steady on open water while fighting from the boat deck
-                BoatController.ActiveBoat?.SetBotBoatInput(0f, 0f);
+                // Actively kite the boat away in open water when the Boss closes in (instead of sitting stationary!)
+                if (isBossTarget && autoMoveEnabled && !holdFireForEnding3 && BoatController.ActiveBoat != null)
+                {
+                    BoatController activeBoat = BoatController.ActiveBoat;
+                    Vector3 bPos = activeBoat.transform.position;
+                    Vector3 away = bPos - threatTf.position;
+                    away.y = 0f;
+                    float distToBoss = away.magnitude;
+                    if (distToBoss < 13.5f)
+                    {
+                        if (away.sqrMagnitude < 0.01f) away = Vector3.forward;
+                        away.Normalize();
+                        // Keep boat out in open deep water (z >= 26, |x| <= 55)
+                        if (bPos.z < 26f) away = (away + Vector3.forward * 1.4f).normalized;
+                        if (bPos.z > 72f) away = (away + Vector3.back * 1.2f).normalized;
+                        if (bPos.x > 48f) away = (away + Vector3.left * 1.1f).normalized;
+                        if (bPos.x < -48f) away = (away + Vector3.right * 1.1f).normalized;
+
+                        float ang = Vector3.SignedAngle(activeBoat.VisualBowForward, away, Vector3.up);
+                        float steer = Mathf.Clamp(ang / 40f, -1f, 1f);
+                        float throttle = Mathf.Abs(ang) > 105f ? -0.65f : 0.88f;
+                        activeBoat.SetBotBoatInput(throttle, steer);
+                    }
+                    else
+                    {
+                        activeBoat.SetBotBoatInput(0f, 0f);
+                    }
+                }
+                else
+                {
+                    BoatController.ActiveBoat?.SetBotBoatInput(0f, 0f);
+                }
                 ReleaseMovementOnly();
             }
             else if (autoMoveEnabled)
@@ -569,9 +628,101 @@ public class DeadweightAutoPlayBot : MonoBehaviour
 
             if (boat != null && boat.IsPlayerAboard)
             {
+                // If we are on Day 3+ and still need Sister Mara's Boat Spotlight, sail to Lighthouse Island instead of returning to pier!
+                bool needSisterMaraNow = mgr.currentDay >= 3 && loop != null && !loop.spotlightUnlocked;
+                if (needSisterMaraNow)
+                {
+                    if (boat.IsNearLighthouseDock)
+                    {
+                        boat.SetBotBoatInput(0f, 0f);
+                        boat.DisembarkBoat();
+                        CurrentActionStatus = $"DAY {mgr.currentDay}: DOCKED AT LIGHTHOUSE ISLAND";
+                    }
+                    else
+                    {
+                        Vector3 lhDock = BlackwaterTownBuilder.GetLiveLighthouseDockCenter();
+                        SailBoatToward(boat, lhDock + new Vector3(5.5f, 0f, -2.5f));
+                        CurrentActionStatus = $"DAY {mgr.currentDay}: SAILING TO SISTER MARA";
+                    }
+                    return;
+                }
+
                 SailBoatBackToPierAndDisembark(boat);
                 CurrentActionStatus = $"DAY {mgr.currentDay}: DOCKING AT PIER";
                 return;
+            }
+
+            // If we are currently standing on Lighthouse Island, talk to Sister Mara to unlock Boat Spotlight, then re-board boat!
+            bool onLighthouseIsland = playerBehaviour.transform.position.z > 22f
+                                      && playerBehaviour.transform.position.x < -12f
+                                      && (boat == null || !boat.IsPlayerAboard);
+            if (onLighthouseIsland)
+            {
+                if (loop != null && !loop.spotlightUnlocked)
+                {
+                    Transform mara = FindNpcTransform(HarborNPC.NPCRole.SisterMara_Lighthouse);
+                    Vector3 maraPos = mara != null ? mara.position : BlackwaterTownBuilder.SisterMaraNpcPos;
+                    if (MoveTowardWorldPoint(maraPos, stopDistance: 3.6f, sprint: true))
+                    {
+                        ReleaseMovementOnly();
+                        AimCameraAtDirection(maraPos - playerBehaviour.transform.position, pitchDeg: -4f, lerpSpeed: 10f);
+                        if (Time.time >= nextNpcInteractTime)
+                        {
+                            nextNpcInteractTime = Time.time + 1.4f;
+                            loop.UnlockSpotlightFromStory(mara, playCutscene: true);
+                        }
+                        CurrentActionStatus = $"DAY {mgr.currentDay}: UNLOCKING SPOTLIGHT (SISTER MARA)";
+                    }
+                    else
+                    {
+                        CurrentActionStatus = $"DAY {mgr.currentDay}: WALKING TO SISTER MARA";
+                    }
+                    return;
+                }
+
+                // Spotlight unlocked — re-board boat at Lighthouse dock to return to pier!
+                if (boat != null)
+                {
+                    Vector3 dockPos = BlackwaterTownBuilder.GetLiveLighthouseDisembarkPos();
+                    Vector3 playerPos = playerBehaviour.transform.position;
+                    float dBoat = Vector2.Distance(
+                        new Vector2(playerPos.x, playerPos.z),
+                        new Vector2(boat.transform.position.x, boat.transform.position.z));
+                    float boardReach = Mathf.Max(6.8f, boat.boardInteractDistance);
+                    if (dBoat <= boardReach)
+                    {
+                        ReleaseMovementOnly();
+                        boat.BoardBoat();
+                        boatSailStuckTimer = 0f;
+                        lastBoatProgressPos = boat.transform.position;
+                        CurrentActionStatus = $"DAY {mgr.currentDay}: BOARDING BOAT FROM LIGHTHOUSE";
+                    }
+                    else if (PlayerWaterSwimming.IsPlayerSwimming)
+                    {
+                        SwimTowardWorldPoint(boat.transform.position, sprint: true);
+                        CurrentActionStatus = $"DAY {mgr.currentDay}: SWIMMING TO BOAT AT LIGHTHOUSE";
+                    }
+                    else if (MoveTowardWorldPoint(dockPos, stopDistance: 1.5f, sprint: true))
+                    {
+                        ReleaseMovementOnly();
+                        if (dBoat <= Mathf.Max(18f, BlackwaterTownBuilder.LighthouseDockRadius + 3f))
+                        {
+                            boat.BoardBoat();
+                            boatSailStuckTimer = 0f;
+                            lastBoatProgressPos = boat.transform.position;
+                            CurrentActionStatus = $"DAY {mgr.currentDay}: BOARDING BOAT FROM LIGHTHOUSE";
+                        }
+                        else
+                        {
+                            CurrentActionStatus = $"DAY {mgr.currentDay}: WAITING AT LIGHTHOUSE DOCK";
+                        }
+                    }
+                    else
+                    {
+                        CurrentActionStatus = $"DAY {mgr.currentDay}: RETURNING TO LIGHTHOUSE DOCK";
+                    }
+                    return;
+                }
             }
 
             // Step 2A: Pick up the Fish Cooler from the cabin table/ground with the REAL pickup animation!
@@ -703,6 +854,35 @@ public class DeadweightAutoPlayBot : MonoBehaviour
                 {
                     CurrentActionStatus = $"DAY {mgr.currentDay}: WALKING TO RUSTY PETE FOR UPGRADE";
                 }
+                return;
+            }
+
+            // Step 2E-bis: Day 3+ Story Unlock — Boat Spotlight from Sister Mara on Lighthouse Island!
+            if (mgr.currentDay >= 3 && loop != null && !loop.spotlightUnlocked && boat != null)
+            {
+                Vector3 playerPos = playerBehaviour.transform.position;
+                Vector3 boatPos = boat.transform.position;
+                float distToBoat = Vector2.Distance(new Vector2(playerPos.x, playerPos.z), new Vector2(boatPos.x, boatPos.z));
+                float boardReach = Mathf.Max(5.8f, boat.boardInteractDistance - 0.35f);
+                if (distToBoat <= boardReach && (PlayerWaterSwimming.IsPlayerSwimming || playerPos.z >= 7.5f))
+                {
+                    ReleaseMovementOnly();
+                    boat.BoardBoat();
+                    boatSailStuckTimer = 0f;
+                    lastBoatProgressPos = boat.transform.position;
+                    CurrentActionStatus = $"DAY {mgr.currentDay}: BOARDING BOAT FOR SISTER MARA";
+                    return;
+                }
+                Vector3 pierBoardSpot = new Vector3(0.0f, 0.52f, Mathf.Clamp(boatPos.z, 9.6f, 13.8f));
+                if (playerPos.z < 7.2f && Mathf.Abs(playerPos.x) > 1.6f)
+                {
+                    MoveTowardWorldPoint(new Vector3(0f, 0.52f, 6.2f), stopDistance: 1.1f, sprint: true);
+                }
+                else
+                {
+                    MoveTowardWorldPoint(pierBoardSpot, stopDistance: 1.35f, sprint: true);
+                }
+                CurrentActionStatus = $"DAY {mgr.currentDay}: WALKING TO BOAT (SISTER MARA)";
                 return;
             }
 
@@ -970,7 +1150,7 @@ public class DeadweightAutoPlayBot : MonoBehaviour
         bool isBossReady = mgr.IsBossCatchReady;
         FishingController.FishingState state = fishingController.CurrentState;
 
-        // Keep camera aimed cleanly out over deep ocean while idle or charging
+        // Only gently orient camera on Idle/Charging (and never fight manual mouse movement) so user can orbit freely anywhere!
         if (state == FishingController.FishingState.Idle || state == FishingController.FishingState.Charging)
         {
             Vector3 seaDir = boat != null && boat.VisualBowForward.z > 0.3f ? boat.VisualBowForward : Vector3.forward;
@@ -1057,7 +1237,14 @@ public class DeadweightAutoPlayBot : MonoBehaviour
             toTarget = new Vector3(6.5f - boatPos.x, 0f, 25f - boatPos.z);
         }
 
-        Vector3 desiredDir = toTarget.normalized;
+        // Actively reverse & steer clear if unstuck maneuver is in progress
+        if (Time.time < boatUnstuckReverseUntil)
+        {
+            boat.SetBotBoatInput(-0.75f, boatUnstuckSteerDir);
+            return;
+        }
+
+        Vector3 desiredDir = ApplyBoatBuoyAvoidance(boatPos, toTarget.normalized, dist);
         float signedAngle = Vector3.SignedAngle(boat.VisualBowForward, desiredDir, Vector3.up);
         float steer = Mathf.Clamp(signedAngle / 35f, -1f, 1f);
         float throttle = Mathf.Abs(signedAngle) > 78f ? 0.20f : (Mathf.Abs(signedAngle) > 40f ? 0.60f : 1.0f);
@@ -1065,25 +1252,77 @@ public class DeadweightAutoPlayBot : MonoBehaviour
 
         boat.SetBotBoatInput(throttle, steer);
 
-        // Soft anti-snag recovery if the hull ever rubs a piling/buoy for > 4s
-        float moved = Vector2.Distance(new Vector2(boatPos.x, boatPos.z), new Vector2(lastBoatProgressPos.x, lastBoatProgressPos.z));
-        if (moved < 0.12f * Time.deltaTime * 4f)
+        // Reliable cumulative-displacement stuck detection (immune to per-frame wave/collision jitter)
+        float movedFromAnchor = Vector2.Distance(new Vector2(boatPos.x, boatPos.z), new Vector2(lastBoatProgressPos.x, lastBoatProgressPos.z));
+        if (movedFromAnchor >= 0.85f)
+        {
+            boatSailStuckTimer = 0f;
+            lastBoatProgressPos = boatPos;
+        }
+        else
         {
             boatSailStuckTimer += Time.deltaTime;
-            if (boatSailStuckTimer > 3.5f)
+            if (boatSailStuckTimer > 2.2f && boatSailStuckTimer <= 4.2f)
+            {
+                boatUnstuckSteerDir = -boatUnstuckSteerDir;
+                boatUnstuckReverseUntil = Time.time + 1.15f;
+                boatSailStuckTimer = 2.25f;
+            }
+            else if (boatSailStuckTimer > 4.2f)
             {
                 boatSailStuckTimer = 0f;
-                Vector3 nudge = boatPos + desiredDir * 2.5f + Vector3.right * 1.2f;
-                nudge.z = Mathf.Clamp(nudge.z, 12.0f, 65.0f);
+                Vector3 side = Vector3.Cross(Vector3.up, desiredDir).normalized * boatUnstuckSteerDir;
+                Vector3 nudge = boatPos + side * 3.2f - desiredDir * 1.4f;
+                nudge.z = Mathf.Clamp(nudge.z, 12.5f, 70.0f);
                 boat.TeleportBoat(nudge, boat.transform.eulerAngles.y);
                 lastBoatProgressPos = nudge;
             }
         }
-        else
+    }
+
+    private static Vector3 ApplyBoatBuoyAvoidance(Vector3 boatPos, Vector3 desiredDir, float distToTarget)
+    {
+        if (distToTarget < 3.0f) return desiredDir;
+
+        Vector3 right = Vector3.Cross(Vector3.up, desiredDir).normalized;
+        float lookAhead = Mathf.Min(11.0f, distToTarget);
+        const float clearanceRadius = 3.4f;
+
+        Vector3[] buoyChecks =
         {
-            boatSailStuckTimer = Mathf.Max(0f, boatSailStuckTimer - Time.deltaTime * 2f);
-            lastBoatProgressPos = boatPos;
+            new Vector3(0f, 0f, BlackwaterWaterPhysics.GetDeepWaterBuoyZ()),
+            new Vector3(-8f, 0f, 22f),
+            new Vector3(-22f, 0f, 36f),
+            new Vector3(-33f, 0f, 47f)
+        };
+
+        GameObject deepBuoy = GameObject.Find("DeepWater_FishingBuoy");
+        if (deepBuoy != null)
+        {
+            buoyChecks[0] = new Vector3(deepBuoy.transform.position.x, 0f, deepBuoy.transform.position.z);
         }
+
+        Vector3 steerBias = Vector3.zero;
+        for (int i = 0; i < buoyChecks.Length; i++)
+        {
+            Vector3 toBuoy = new Vector3(buoyChecks[i].x - boatPos.x, 0f, buoyChecks[i].z - boatPos.z);
+            float forwardProj = Vector3.Dot(toBuoy, desiredDir);
+            if (forwardProj < -0.5f || forwardProj > lookAhead) continue;
+
+            float lateral = Vector3.Dot(toBuoy, right);
+            if (Mathf.Abs(lateral) < clearanceRadius)
+            {
+                float avoidSide = lateral >= 0f ? -1f : 1f;
+                float weight = (1f - Mathf.Abs(lateral) / clearanceRadius) * (1f - Mathf.Clamp01(forwardProj / lookAhead) * 0.4f);
+                steerBias += right * (avoidSide * weight * 1.45f);
+            }
+        }
+
+        if (steerBias.sqrMagnitude > 0.001f)
+        {
+            return (desiredDir + steerBias).normalized;
+        }
+        return desiredDir;
     }
 
     private bool SailBoatBackToPierAndDisembark(BoatController boat)
@@ -1326,6 +1565,7 @@ public class DeadweightAutoPlayBot : MonoBehaviour
 
         if (dist <= stopDistance && sameEnclosure)
         {
+            ReleaseMovementOnly();
             stuckTimer = 0f;
             navWaypoints.Clear();
             navWaypointIndex = 0;
@@ -1734,16 +1974,21 @@ public class DeadweightAutoPlayBot : MonoBehaviour
         if (desiredDir.sqrMagnitude < 0.001f) return desiredDir;
 
         Vector3 probeOrigin = playerPos + Vector3.up * 0.95f;
-        const float probeDist = 1.45f;
+        Vector3 right = Vector3.Cross(Vector3.up, desiredDir).normalized;
+        const float probeDist = 2.35f;
 
-        if (!IsProbeBlocked(probeOrigin, desiredDir, probeDist))
+        bool centerBlocked = IsProbeBlocked(probeOrigin, desiredDir, probeDist);
+        bool leftBlocked = IsProbeBlocked(probeOrigin - right * 0.35f, desiredDir, probeDist * 0.88f);
+        bool rightBlocked = IsProbeBlocked(probeOrigin + right * 0.35f, desiredDir, probeDist * 0.88f);
+
+        if (!centerBlocked && !leftBlocked && !rightBlocked)
         {
             return desiredDir;
         }
 
-        // Probe alternating angles (preferring strafeDirection side) so we don't always pull endlessly to one side
-        float s = strafeDirection >= 0f ? 1f : -1f;
-        float[] testAngles = { 30f * s, -30f * s, 58f * s, -58f * s, 88f * s, -88f * s };
+        // Bias turn direction away from the blocked shoulder so the bot skirts cleanly around corners & walls
+        float s = (leftBlocked && !rightBlocked) ? 1f : ((rightBlocked && !leftBlocked) ? -1f : (strafeDirection >= 0f ? 1f : -1f));
+        float[] testAngles = { 32f * s, -32f * s, 58f * s, -58f * s, 85f * s, -85f * s };
         for (int i = 0; i < testAngles.Length; i++)
         {
             Vector3 candidate = Quaternion.AngleAxis(testAngles[i], Vector3.up) * desiredDir;
@@ -1826,6 +2071,8 @@ public class DeadweightAutoPlayBot : MonoBehaviour
     private void AimCameraAtDirection(Vector3 worldFlatDir, float pitchDeg = -8f, float lerpSpeed = 8f)
     {
         if (orbitCam == null || !orbitCam.enabled || worldFlatDir.sqrMagnitude < 0.001f) return;
+        // Let the user move the camera anywhere freely without snapping back behind the character's back
+        if (Time.unscaledTime - lastManualMouseLookTime < 4.5f) return;
         float desiredYaw = Quaternion.LookRotation(worldFlatDir.normalized, Vector3.up).eulerAngles.y;
         float smoothYaw = Mathf.LerpAngle(orbitCam.GetH, desiredYaw, Time.deltaTime * lerpSpeed);
         orbitCam.SetAngles(smoothYaw, pitchDeg);
@@ -1872,8 +2119,11 @@ public class DeadweightAutoPlayBot : MonoBehaviour
 
     private static ShadowEnemy FindNearestActiveShadow(Vector3 fromPos)
     {
+        // Only engage ShadowEnemies once they enter clearly visible range (<= 22m) so they visibly emerge & approach
+        // instead of getting offscreen-sniped the instant they spawn in the mist!
+        const float maxShadowEngageDistSq = 22f * 22f;
         ShadowEnemy best = null;
-        float bestDistSq = float.MaxValue;
+        float bestDistSq = maxShadowEngageDistSq;
         for (int i = 0; i < ShadowEnemy.ActiveEnemies.Count; i++)
         {
             ShadowEnemy e = ShadowEnemy.ActiveEnemies[i];
@@ -1977,7 +2227,8 @@ public class DeadweightAutoPlayBot : MonoBehaviour
 
     private void SyncCheatProtections()
     {
-        bool protect = IsAnyBotModeActive && botGodModeAndInfAmmo;
+        // God Mode + Infinite Ammo works BOTH during Auto-Play Bot runs AND during manual Dev Panel testing!
+        bool protect = botGodModeAndInfAmmo;
         if (playerHealth != null) playerHealth.botInvincible = protect;
         if (rifleShooter != null) rifleShooter.infiniteAmmoOverride = protect;
     }
@@ -2069,7 +2320,7 @@ public class DeadweightAutoPlayBot : MonoBehaviour
         rt.anchorMin = new Vector2(0f, 1f);
         rt.anchorMax = new Vector2(0f, 1f);
         rt.pivot = new Vector2(0f, 1f);
-        rt.anchoredPosition = new Vector2(20f, -190f);
+        rt.anchoredPosition = new Vector2(20f, -230f);
         rt.sizeDelta = new Vector2(540f, 30f);
 
         Image bg = hudBadgeRoot.GetComponent<Image>();

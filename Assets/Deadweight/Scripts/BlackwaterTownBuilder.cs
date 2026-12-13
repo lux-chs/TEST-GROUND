@@ -391,6 +391,7 @@ public static class BlackwaterTownBuilder
         string[] landmarkNames =
         {
             "Cabin_House",
+            BasementAnnexBuilder.AnnexRootName,
             PSXGraveyardBuilder.GraveRootName,
             "Blackwater_GrandChurch",
             "Building_RustyPete_Gunsmith",
@@ -398,7 +399,8 @@ public static class BlackwaterTownBuilder
             "Building_Barnaby_Store",
             "PropHouse_1_NorthCentral",
             "PropHouse_2_NortheastCorner",
-            "PropHouse_3_EastForestEdge"
+            "PropHouse_3_EastForestEdge",
+            "Town_VillageWell"
         };
 
         foreach (string n in landmarkNames)

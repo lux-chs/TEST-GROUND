@@ -97,6 +97,7 @@ public class InsanityManager : MonoBehaviour
     private int totalCatches;
     private int catchesToday;
     private int targetCatchesToday;
+    private int lastHallucinationIndex = -1;
     private bool quotaMetToday;
     private bool questTurnedInToday;
     private bool peakReached;
@@ -163,6 +164,71 @@ public class InsanityManager : MonoBehaviour
         }
         Instance = this;
         totalDays = 5;
+        EnforceAccurateBodyPartLabels();
+    }
+
+    /// <summary>
+    /// Overrides stale scene-serialized hallucination catch lists (such as old "Human Jawbone",
+    /// "Torn Raincoat &amp; Ribs", or "Waterlogged Skull" labels) so every body part label matches
+    /// one of the 4 real 3D body part prefabs 1:1 (Severed Hand, Heart, Brain, Eyeball).
+    /// </summary>
+    private void EnforceAccurateBodyPartLabels()
+    {
+        hallucinationCatches = new List<CatchEntry>
+        {
+            new CatchEntry
+            {
+                displayName = "Severed Hand",
+                flavorText = "A gold wedding band glints on the finger... Why did you pull this up?",
+                minWeightKg = 1.5f,
+                maxWeightKg = 3.2f,
+                rarity = FishRarity.Anomaly
+            },
+            new CatchEntry
+            {
+                displayName = "Still-Beating Heart",
+                flavorText = "It pulses weakly on the hook, warm against the cold Blackwater mist.",
+                minWeightKg = 1.2f,
+                maxWeightKg = 2.8f,
+                rarity = FishRarity.Anomaly
+            },
+            new CatchEntry
+            {
+                displayName = "Waterlogged Brain",
+                flavorText = "Memories you tried to drown stare back in pale, throbbing folds.",
+                minWeightKg = 1.8f,
+                maxWeightKg = 3.6f,
+                rarity = FishRarity.Anomaly
+            },
+            new CatchEntry
+            {
+                displayName = "Staring Eyeball",
+                flavorText = "Its pupil twitches and locks onto yours. You couldn't save them in time.",
+                minWeightKg = 0.8f,
+                maxWeightKg = 2.2f,
+                rarity = FishRarity.Anomaly
+            }
+        };
+    }
+
+    private CatchEntry PickNonRepeatingHallucinationCatch()
+    {
+        if (hallucinationCatches == null || hallucinationCatches.Count == 0)
+        {
+            EnforceAccurateBodyPartLabels();
+        }
+
+        int count = hallucinationCatches.Count;
+        int idx = UnityEngine.Random.Range(0, count);
+        if (count > 1 && idx == lastHallucinationIndex)
+        {
+            idx = (idx + UnityEngine.Random.Range(1, count)) % count;
+        }
+        lastHallucinationIndex = idx;
+
+        CatchEntry picked = hallucinationCatches[idx];
+        picked.rarity = FishRarity.Anomaly;
+        return picked;
     }
 
     void Start()
@@ -266,8 +332,7 @@ public class InsanityManager : MonoBehaviour
                                && (currentDay >= 3 ? UnityEngine.Random.value < 0.32f : UnityEngine.Random.value < 0.22f);
         if (isHallucination && hallucinationCatches != null && hallucinationCatches.Count > 0)
         {
-            entry = hallucinationCatches[UnityEngine.Random.Range(0, hallucinationCatches.Count)];
-            entry.rarity = FishRarity.Anomaly;
+            entry = PickNonRepeatingHallucinationCatch();
             float minW = Mathf.Max(0.5f, entry.minWeightKg);
             float maxW = Mathf.Max(minW, entry.maxWeightKg);
             weightKg = Mathf.Round(UnityEngine.Random.Range(minW, maxW) * 10f) * 0.1f;
@@ -539,10 +604,12 @@ public class InsanityManager : MonoBehaviour
         Quaternion savedRot = cam != null ? cam.transform.rotation : Quaternion.identity;
         Vector3 savedEuler = savedRot.eulerAngles;
         float savedPitch = savedEuler.x > 180f ? savedEuler.x - 360f : savedEuler.x;
+        float savedYaw = savedEuler.y;
 
-        // 1. Pan camera smoothly out toward the sea horizon (+Z) and slightly upward to watch the sunset drop over the ocean
+        // 1. Pan camera smoothly out toward the sea horizon (+Z) with zero camera roll (level horizon, no tower tilt)
         float panUpDuration = 1.05f;
-        Quaternion skyRot = Quaternion.Euler(-22f, 0f, 0f);
+        const float skyStartPitch = -10.5f;
+        const float skyEndPitch = -3.5f;
         Vector3 skyPos = savedPos + Vector3.up * 0.45f;
 
         float t = 0f;
@@ -553,16 +620,17 @@ public class InsanityManager : MonoBehaviour
             if (cam != null)
             {
                 cam.transform.position = Vector3.Lerp(savedPos, skyPos, s);
-                cam.transform.rotation = Quaternion.Slerp(savedRot, skyRot, s);
+                float pitch = Mathf.Lerp(savedPitch, skyStartPitch, s);
+                float yaw = Mathf.LerpAngle(savedYaw, 0f, s);
+                cam.transform.rotation = Quaternion.Euler(pitch, yaw, 0f);
             }
             yield return null;
         }
 
         DeadweightHUD.Instance?.ShowTimeTransitionBanner($"DAY {currentDay}  —  SUNSET", 2.5f);
 
-        // 2. Sweep sun down onto the sea horizon (+Z) while the sky turns dramatic golden-crimson sunset
+        // 2. Sweep sun down onto the sea horizon (+Z) while keeping horizon strictly level
         float sweepDuration = 2.3f;
-        Quaternion skyEndRot = Quaternion.Euler(-4.5f, 0f, 0f);
         t = 0f;
         while (t < sweepDuration)
         {
@@ -573,7 +641,8 @@ public class InsanityManager : MonoBehaviour
             ApplyAtmosphereImmediate(updateGI: false);
             if (cam != null)
             {
-                cam.transform.rotation = Quaternion.Slerp(skyRot, skyEndRot, s);
+                float pitch = Mathf.Lerp(skyStartPitch, skyEndPitch, s);
+                cam.transform.rotation = Quaternion.Euler(pitch, 0f, 0f);
             }
             yield return null;
         }
@@ -583,7 +652,7 @@ public class InsanityManager : MonoBehaviour
         ApplyAtmosphereImmediate(updateGI: true);
         yield return new WaitForSecondsRealtime(0.35f);
 
-        // 3. Pan camera smoothly back down to player's gameplay view
+        // 3. Pan camera smoothly back down to player's gameplay view with zero roll
         float panDownDuration = 0.9f;
         t = 0f;
         while (t < panDownDuration)
@@ -593,7 +662,9 @@ public class InsanityManager : MonoBehaviour
             if (cam != null)
             {
                 cam.transform.position = Vector3.Lerp(skyPos, savedPos, s);
-                cam.transform.rotation = Quaternion.Slerp(skyEndRot, savedRot, s);
+                float pitch = Mathf.Lerp(skyEndPitch, savedPitch, s);
+                float yaw = Mathf.LerpAngle(0f, savedYaw, s);
+                cam.transform.rotation = Quaternion.Euler(pitch, yaw, 0f);
             }
             yield return null;
         }
@@ -1678,11 +1749,9 @@ public class InsanityManager : MonoBehaviour
 
     private CatchEntry PickCatch(bool hallucination)
     {
-        if (hallucination && hallucinationCatches != null && hallucinationCatches.Count > 0)
+        if (hallucination)
         {
-            CatchEntry h = hallucinationCatches[UnityEngine.Random.Range(0, hallucinationCatches.Count)];
-            h.rarity = FishRarity.Anomaly;
-            return h;
+            return PickNonRepeatingHallucinationCatch();
         }
 
         bool isDeepWater = BoatController.ActiveBoat != null && BoatController.ActiveBoat.IsPlayerAboard;
@@ -1706,8 +1775,8 @@ public class InsanityManager : MonoBehaviour
             : DeepLureFishCatalog.FindSpecies(!string.IsNullOrEmpty(entry.speciesId) ? entry.speciesId : entry.displayName);
 
         float realLengthMeters = DeepLureFishCatalog.ComputeTargetLengthMeters(spec, weightKg);
-        bool isGiantTrophy = !isHallucination && spec != null && (spec.IsLeviathan || realLengthMeters > 2.6f);
-        float previewLength = isGiantTrophy ? realLengthMeters : Mathf.Clamp(realLengthMeters, 0.28f, 1.15f);
+        bool isGiantTrophy = !isHallucination && spec != null && (spec.IsLeviathan || realLengthMeters > 1.45f);
+        float previewLength = isGiantTrophy ? realLengthMeters : Mathf.Clamp(realLengthMeters, 0.28f, 0.88f);
         GameObject obj;
 
         if (entry.previewPrefab != null)
@@ -1740,8 +1809,8 @@ public class InsanityManager : MonoBehaviour
             bool isLeviathan = spec != null && spec.IsLeviathan;
             float forwardDist = isLeviathan
                 ? Mathf.Clamp(realLengthMeters * 0.92f + 2.0f, 6.2f, 10.5f)
-                : Mathf.Clamp(realLengthMeters * 0.55f + 1.0f, 1.5f, 3.2f);
-            float liftHeight = isLeviathan ? 2.6f : 1.45f;
+                : Mathf.Clamp(realLengthMeters * 0.65f + 1.55f, 2.2f, 4.2f);
+            float liftHeight = isLeviathan ? 2.6f : 1.55f;
 
             Vector3 trophyPos = characterTransform.position + fwd * forwardDist + Vector3.up * liftHeight;
             Quaternion broadsideRot = Quaternion.LookRotation(Vector3.Cross(Vector3.up, fwd).normalized, Vector3.up);
@@ -1941,7 +2010,7 @@ public class InsanityManager : MonoBehaviour
 
         DeadweightHUD.Instance?.UpdateDay(currentDay);
         // Show the Sanity indicator only while Sanity is below 100%, so restoring to 100% with Sanity Pills cleanly clears it
-        bool showSanityBar = !peaceRestored && HasSanityLoss;
+        bool showSanityBar = !peaceRestored && (currentDay >= InsanityStartDay || HasSanityLoss);
         DeadweightHUD.Instance?.SetSanityVisible(showSanityBar);
         DeadweightHUD.Instance?.UpdateSanity(SanityPercent, maxInsanity, effectiveLoss);
         ApplyTutorialStateForDay();

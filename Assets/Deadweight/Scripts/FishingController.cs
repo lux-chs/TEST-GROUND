@@ -1621,8 +1621,8 @@ public class FishingController : MonoBehaviour
             ? DeepLureFishCatalog.FindSpecies(!string.IsNullOrEmpty(entry.speciesId) ? entry.speciesId : entry.displayName)
             : null;
         float realLen = DeepLureFishCatalog.ComputeTargetLengthMeters(spec, weightKg);
-        bool isGiant = spec != null && (spec.IsLeviathan || realLen > 2.6f);
-        float previewLen = isGiant ? realLen : Mathf.Clamp(realLen, 0.28f, 1.15f);
+        bool isGiant = spec != null && (spec.IsLeviathan || realLen > 1.45f);
+        float previewLen = isGiant ? realLen : Mathf.Clamp(realLen, 0.28f, 0.88f);
         GameObject preview = DeepLureFishCatalog.BuildFishVisual(
             spec,
             weightKg,
@@ -1690,6 +1690,11 @@ public class FishingController : MonoBehaviour
 
     private InsanityManager.CatchEntry PickCatchEntry(bool isHighInsanity)
     {
+        if (isHighInsanity && insanityManager != null && insanityManager.hallucinationCatches != null && insanityManager.hallucinationCatches.Count > 0)
+        {
+            return insanityManager.hallucinationCatches[Random.Range(0, insanityManager.hallucinationCatches.Count)];
+        }
+
         List<InsanityManager.CatchEntry> pool = isHighInsanity ? hallucinationCatchTable : normalFishTable;
 
         if ((pool == null || pool.Count == 0) && insanityManager != null)

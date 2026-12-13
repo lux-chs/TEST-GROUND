@@ -16,6 +16,7 @@ public class FurnishedCabinDoor : MonoBehaviour
     private readonly List<Collider> leafColliders = new List<Collider>();
     private bool isOpen;
     private bool playerInRange;
+    private Transform trackedPlayer;
     private Outline interactOutline;
     private Vector3 cachedStationaryCenter;
     private bool hasCachedStationaryCenter;
@@ -181,6 +182,24 @@ public class FurnishedCabinDoor : MonoBehaviour
 
     void Update()
     {
+        // Guard against teleports (e.g., Dev Boss skip or boat board) that skip OnTriggerExit
+        if (playerInRange)
+        {
+            if (trackedPlayer == null)
+            {
+                BasicBehaviour p = FindAnyObjectByType<BasicBehaviour>();
+                if (p != null) trackedPlayer = p.transform;
+            }
+            bool teleportedAway = trackedPlayer == null
+                || Vector3.Distance(trackedPlayer.position, GetDoorWorldCenter()) > 4.2f
+                || (BoatController.ActiveBoat != null && BoatController.ActiveBoat.IsPlayerAboard);
+            if (teleportedAway)
+            {
+                playerInRange = false;
+                DeadweightHUD.Instance?.HidePrompt();
+            }
+        }
+
         bool canHighlight = playerInRange && !BlackwaterInputGuard.IsUiBlockingGameplay;
         if (interactOutline == null)
         {
