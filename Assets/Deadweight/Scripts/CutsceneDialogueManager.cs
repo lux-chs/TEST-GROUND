@@ -312,9 +312,12 @@ public class CutsceneDialogueManager : MonoBehaviour
             revealCharsFloat += dt * Mathf.Max(10f, charactersPerSecond);
             int nextChars = Mathf.Min(totalChars, Mathf.FloorToInt(revealCharsFloat));
             hud.dialogueBodyText.maxVisibleCharacters = nextChars;
-            if (nextChars > prevChars && (nextChars % 2 == 0))
+            if (nextChars > prevChars && (nextChars % 3 == 0))
             {
-                DeadweightAudioManager.Instance?.PlayUi(DeadweightAudioManager.UiSfxId.DialogueTick);
+                string activeSpeaker = (lineIndex >= 0 && lineIndex < truthDialogueLines.Count)
+                    ? truthDialogueLines[lineIndex].speaker
+                    : "";
+                DeadweightAudioManager.Instance?.PlayNpcVoiceBlip(activeSpeaker, 0.72f);
             }
         }
         else
@@ -459,6 +462,7 @@ public class CutsceneDialogueManager : MonoBehaviour
 
         // Soft glowing transformation aura sphere scaled smoothly with the boss as she shrinks 2.5x -> 1.0x
         GameObject morphHalo = CreateGoldenMorphHalo(wifeTargetPos + Vector3.up * (0.95f * startBossScale));
+        DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.BossTransformEthereal, 0.96f, 0.02f, 0.02f);
 
         const float totalDur = 4.85f;
         float t = 0f;
@@ -503,18 +507,24 @@ public class CutsceneDialogueManager : MonoBehaviour
                 bossTr.rotation = Quaternion.Slerp(bossStartRot, wifeFaceFishermanRot, Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t / 1.80f)));
             }
 
-            // Dissolve pale spectral aura into warm golden sunset glow
+            // Dissolve pale spectral aura into warm golden sunset glow while monster fades, then keep light gentle for Wife's face!
             float auraT = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t / 2.60f));
-            if (activeBoss != null)
+            if (activeBoss != null && !swappedToHumanWife)
             {
-                float lightInt = t < 2.85f
-                    ? Mathf.Lerp(1.55f, 4.2f, auraT)
-                    : Mathf.Lerp(4.2f, 1.35f, Mathf.Clamp01((t - 2.85f) / 1.85f));
+                float lightInt = Mathf.Lerp(1.25f, 1.85f, auraT);
                 activeBoss.SetBossVisualGlow(
                     Color.Lerp(paleStartTint, goldTint, auraT),
-                    Color.Lerp(paleStartEmis, goldEmis, auraT),
+                    Color.Lerp(paleStartEmis, goldEmis * 0.45f, auraT),
                     Color.Lerp(paleStartLight, goldLight, auraT),
                     lightInt);
+            }
+            else if (activeBoss != null && activeBoss.BossFaceLight != null)
+            {
+                // Soft side fill only so her face, eyes, and glasses stay crisp without HDR white-out!
+                activeBoss.BossFaceLight.transform.localPosition = new Vector3(0.68f, 1.62f, 1.38f);
+                activeBoss.BossFaceLight.color = new Color(1.0f, 0.90f, 0.76f);
+                activeBoss.BossFaceLight.intensity = Mathf.Lerp(activeBoss.BossFaceLight.intensity, 0.38f, dt * 6f);
+                activeBoss.BossFaceLight.range = 4.0f;
             }
 
             // Spawn rising warm golden sunset particles proportional to her live shrinking scale
@@ -563,6 +573,7 @@ public class CutsceneDialogueManager : MonoBehaviour
                     {
                         SpawnGoldenSunsetParticles(bossTr.position + Vector3.up * 0.85f, count: 24, duration: 2.0f);
                     }
+                    DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.RareCatchChime, 0.62f, 0.02f, 0.02f);
                 }
                 if (wifeModel != null)
                 {
@@ -602,9 +613,10 @@ public class CutsceneDialogueManager : MonoBehaviour
             }
             if (activeBoss.BossFaceLight != null)
             {
-                activeBoss.BossFaceLight.color = new Color(1.0f, 0.90f, 0.72f);
-                activeBoss.BossFaceLight.intensity = 1.25f;
-                activeBoss.BossFaceLight.range = 5.5f;
+                activeBoss.BossFaceLight.transform.localPosition = new Vector3(0.68f, 1.62f, 1.38f);
+                activeBoss.BossFaceLight.color = new Color(1.0f, 0.90f, 0.76f);
+                activeBoss.BossFaceLight.intensity = 0.38f;
+                activeBoss.BossFaceLight.range = 4.0f;
             }
         }
 
@@ -796,6 +808,8 @@ public class CutsceneDialogueManager : MonoBehaviour
                 fishermanTrembleWeight = 0f;
                 BuildOrEnsureMemoryStage();
                 ApplyDesaturatedMemoryFilter();
+                DeadweightAudioManager.Instance?.SetFlashbackRainActive(true);
+                DeadweightAudioManager.Instance?.SetMusicOverride(DeadweightAudioManager.MusicTrack.BackstoryTragedy, 0.85f);
                 SetActHeader("MEMORY  —  THAT NIGHT");
                 SetMemoryTint(new Color(0.10f, 0.11f, 0.13f), 0.24f);
                 TriggerFlash(new Color(0.88f, 0.90f, 0.95f), 0.62f);
@@ -966,6 +980,8 @@ public class CutsceneDialogueManager : MonoBehaviour
             case 7:
             {
                 DestroyMemoryStage();
+                DeadweightAudioManager.Instance?.SetFlashbackRainActive(false);
+                DeadweightAudioManager.Instance?.SetMusicOverride(DeadweightAudioManager.MusicTrack.Ending1_ClearWaters, 1.6f);
                 SetActHeader("THE TRUTH");
                 SetMemoryTint(new Color(0.24f, 0.18f, 0.09f), 0.10f);
                 TriggerFlash(new Color(1.0f, 0.94f, 0.82f), 0.55f);
@@ -1087,15 +1103,16 @@ public class CutsceneDialogueManager : MonoBehaviour
         s.hazeStrength = 0.56f;
         s.fogColor = new Color(0.76f, 0.50f, 0.30f, 1f);
         s.fogSunColor = new Color(1.00f, 0.84f, 0.52f, 1f);
-        s.sunLightColor = new Color(1.00f, 0.78f, 0.46f, 1f);
-        s.sunLightIntensity = 1.72f;
+        s.sunLightColor = new Color(1.00f, 0.82f, 0.58f, 1f);
+        s.sunLightIntensity = 1.05f;
         s.waterDeep = new Color(0.18f, 0.11f, 0.08f, 1f);
         s.waterShallow = new Color(0.32f, 0.20f, 0.12f, 1f);
-        s.waterSpecularMult = 1.65f;
-        s.bloomIntensity = 0.62f;
-        s.bloomTint = new Color(1.0f, 0.88f, 0.58f, 1f);
-        s.saturation = 1.14f;
-        s.vignetteStrength = 0.28f;
+        s.waterSpecularMult = 1.45f;
+        s.bloomIntensity = 0.14f;
+        s.bloomTint = new Color(1.0f, 0.88f, 0.62f, 1f);
+        s.postExposure = 0.90f;
+        s.saturation = 1.10f;
+        s.vignetteStrength = 0.26f;
         return s;
     }
 
@@ -1712,6 +1729,7 @@ public class CutsceneDialogueManager : MonoBehaviour
             if (!beat2DoorForcedOpen && t >= 0.22f)
             {
                 beat2DoorForcedOpen = true;
+                DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.FlashbackDoorBreach, 0.82f, 0.03f, 0.04f);
                 SetDoorState(open: true);
                 cameraShakeAmp = Mathf.Max(cameraShakeAmp, 0.045f);
             }
@@ -2987,6 +3005,7 @@ public class CutsceneDialogueManager : MonoBehaviour
 
     private void StopEmotionalScore()
     {
+        DeadweightAudioManager.Instance?.SetFlashbackRainActive(false);
         DeadweightAudioManager.Instance?.ClearMusicOverride(2.0f);
         if (scoreSource != null && scoreSource.isPlaying)
         {
@@ -2996,6 +3015,11 @@ public class CutsceneDialogueManager : MonoBehaviour
 
     private void PlaySingleGunshotCue(float volume = 0.72f)
     {
+        if (DeadweightAudioManager.Instance != null)
+        {
+            DeadweightAudioManager.Instance.PlaySfx2D(DeadweightAudioManager.SfxId.FlashbackGunshot, volume, 0.04f, 0.05f);
+            return;
+        }
         if (sfxSource == null)
         {
             sfxSource = gameObject.AddComponent<AudioSource>();

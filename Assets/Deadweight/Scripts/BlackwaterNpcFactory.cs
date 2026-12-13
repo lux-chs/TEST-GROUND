@@ -338,6 +338,12 @@ public static class BlackwaterNpcFactory
                 meshTf.localScale = Vector3.one * neededScale;
             }
 
+            // Relax static baked T-pose arms (e.g. SisterMara.fbx has outstretched horizontal arms with no skeleton)
+            if (Application.isPlaying && role == HarborNPC.NPCRole.SisterMara_Lighthouse)
+            {
+                RelaxStaticTPoseArmsIfNeeded(targetMf);
+            }
+
             model.localPosition = Vector3.zero;
 #if UNITY_EDITOR
             if (!Application.isPlaying)
@@ -360,6 +366,76 @@ public static class BlackwaterNpcFactory
             if (!rends[i].gameObject.activeSelf) rends[i].gameObject.SetActive(true);
             if (!rends[i].enabled) rends[i].enabled = true;
         }
+    }
+
+    private static void RelaxStaticTPoseArmsIfNeeded(MeshFilter mf)
+    {
+        if (mf == null || mf.sharedMesh == null) return;
+        if (mf.sharedMesh.name.EndsWith("_RelaxedPose", System.StringComparison.Ordinal)) return;
+
+        Mesh src = mf.sharedMesh;
+        Bounds b = src.bounds;
+        bool zUp = b.size.z > b.size.y * 1.6f;
+        float h = zUp ? b.size.z : b.size.y;
+        if (h <= 0.0001f) return;
+
+        // Only deform if wide horizontal T-pose arms are present (armspan > 65% of total height)
+        if (b.size.x < h * 0.65f) return;
+
+        Mesh clone = Object.Instantiate(src);
+        clone.name = src.name + "_RelaxedPose";
+        Vector3[] verts = clone.vertices;
+        float minUp = zUp ? b.min.z : b.min.y;
+        float shoulderX = 0.118f * h;
+        float shoulderUp = minUp + 0.745f * h;
+
+        for (int i = 0; i < verts.Length; i++)
+        {
+            Vector3 v = verts[i];
+            float up = zUp ? v.z : v.y;
+            float upFrac = (up - minUp) / h;
+            float absXFrac = Mathf.Abs(v.x) / h;
+
+            if (absXFrac <= 0.115f || upFrac < 0.48f || upFrac > 0.81f) continue;
+
+            float xBlend = Mathf.SmoothStep(0.115f, 0.175f, absXFrac);
+            float lowBlend = Mathf.SmoothStep(0.48f, 0.54f, upFrac);
+            float highBlend = 1f - Mathf.SmoothStep(0.76f, 0.81f, upFrac);
+            float w = xBlend * lowBlend * highBlend;
+            if (w <= 0.001f) continue;
+
+            float side = Mathf.Sign(v.x);
+            float dx = v.x - side * shoulderX;
+            float du = up - shoulderUp;
+
+            // Rotate outstretched arm smoothly downward ~62 deg around shoulder pivot into a natural relaxed stance
+            float angleRad = 62f * Mathf.Deg2Rad * w;
+            float c = Mathf.Cos(angleRad);
+            float s = Mathf.Sin(angleRad);
+
+            // For +X arm: rotate (dx, du) toward (-du, -dx) downward; mirror symmetrically for -X arm
+            float armOut = dx * side;
+            float newArmOut = armOut * c + du * s;
+            float newDu = -armOut * s + du * c;
+
+            v.x = side * (shoulderX + newArmOut);
+            if (zUp)
+            {
+                v.z = shoulderUp + newDu;
+                v.y -= 0.032f * h * w * Mathf.Clamp01((absXFrac - 0.12f) / 0.30f); // gentle forward hand rest
+            }
+            else
+            {
+                v.y = shoulderUp + newDu;
+                v.z += 0.032f * h * w * Mathf.Clamp01((absXFrac - 0.12f) / 0.30f);
+            }
+            verts[i] = v;
+        }
+
+        clone.vertices = verts;
+        clone.RecalculateNormals();
+        clone.RecalculateBounds();
+        mf.sharedMesh = clone;
     }
 
     public static void EnsureSolidBodyColliderOnNpc(Transform npcRoot, HarborNPC.NPCRole role)

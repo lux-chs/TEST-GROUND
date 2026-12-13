@@ -573,6 +573,7 @@ public class GraveEpilogueCutscene : MonoBehaviour
             {
                 EndingCutsceneKind.ThePillsLie => DeadweightAudioManager.MusicTrack.Ending2_PillsLie,
                 EndingCutsceneKind.ConsumedByTheDeep => DeadweightAudioManager.MusicTrack.Ending3_Consumed,
+                EndingCutsceneKind.ClearWatersGrave => DeadweightAudioManager.MusicTrack.Ending1_GraveElegy,
                 _ => DeadweightAudioManager.MusicTrack.Ending1_ClearWaters
             };
             DeadweightAudioManager.Instance.SetMusicOverride(track, 1.8f);
@@ -1125,7 +1126,14 @@ public class GraveEpilogueCutscene : MonoBehaviour
                 if (pillBottle != null)
                 {
                     bool showBottle = u >= 0.24f && u <= 0.78f;
-                    if (pillBottle.activeSelf != showBottle) pillBottle.SetActive(showBottle);
+                    if (pillBottle.activeSelf != showBottle)
+                    {
+                        pillBottle.SetActive(showBottle);
+                        if (showBottle)
+                        {
+                            DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.PillSwallow, 0.85f, 0.02f, 0.03f);
+                        }
+                    }
                 }
 
                 SetFadeColor(morningWhite, 0f);
@@ -1171,9 +1179,15 @@ public class GraveEpilogueCutscene : MonoBehaviour
 
             if (!skipRequested)
             {
-                // Sharp audio heartbeat thud + 0.72s Ending 2 audio pitch warp & chromatic glitch snap!
-                PlayHeartbeatThudSfx();
-                DeadweightAudioManager.Instance?.TriggerEnding2Warp(0.72f);
+                // Cut all daylight ambience & music to silence for 0.72s + sharp double-heartbeat & deep sub-drop (no wobble!)
+                if (DeadweightAudioManager.Instance != null)
+                {
+                    DeadweightAudioManager.Instance.TriggerEnding2Warp(0.72f);
+                }
+                else
+                {
+                    PlayHeartbeatThudSfx();
+                }
                 DeadweightVfxManager.Instance?.TriggerEnding2GlitchSnap(0.72f);
 
                 // ── Flicker Frame A (0.35s): Cold desaturated darkness, wet rotting pier & pitch-black water ──
@@ -1295,6 +1309,7 @@ public class GraveEpilogueCutscene : MonoBehaviour
             Vector3 cEnd = new Vector3(1.65f, 2.35f, 15.10f);
 
             bool engineStarted = false;
+            float nextBoardStepT = 0.26f;
             const float dur = 6.8f;
             float t = 0f;
             while (t < dur && !skipRequested)
@@ -1322,6 +1337,11 @@ public class GraveEpilogueCutscene : MonoBehaviour
                     Vector3 pPos = Vector3.Lerp(pierPause, pierBoatEdge, walkU);
                     PlacePlayerAt(playerTf, pPos, faceBoatHelm);
                     SetPlayerWalkAnim(anim, 0.25f);
+                    if (u >= nextBoardStepT)
+                    {
+                        nextBoardStepT = u + 0.085f;
+                        DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.FootstepWood, 0.45f, 0.07f, 0.08f);
+                    }
                 }
                 else if (u < 0.74f)
                 {
@@ -1335,6 +1355,11 @@ public class GraveEpilogueCutscene : MonoBehaviour
                     Quaternion pRot = Quaternion.Slerp(faceBoatHelm, faceBoatBow, stepU);
                     PlacePlayerAt(playerTf, pPos, pRot);
                     SetPlayerWalkAnim(anim, 0.20f);
+                    if (u >= nextBoardStepT)
+                    {
+                        nextBoardStepT = u + 0.095f;
+                        DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.FootstepWood, 0.52f, 0.07f, 0.08f);
+                    }
                 }
                 else
                 {
@@ -1348,6 +1373,7 @@ public class GraveEpilogueCutscene : MonoBehaviour
                     if (!engineStarted)
                     {
                         engineStarted = true;
+                        DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.BoatEngineIgnition, 0.85f, 0.03f, 0.04f);
                         StartBoatEngineHumSfx();
                         if (cachedBoat != null)
                         {
@@ -3063,6 +3089,11 @@ public class GraveEpilogueCutscene : MonoBehaviour
 
     private void PlayWoodDockBumpSfx()
     {
+        if (DeadweightAudioManager.Instance != null)
+        {
+            DeadweightAudioManager.Instance.PlaySfx2D(DeadweightAudioManager.SfxId.BoatHullCreak, 0.76f, 0.04f, 0.05f);
+            return;
+        }
         const int sr = 22050;
         int samples = Mathf.RoundToInt(sr * 0.55f);
         float[] data = new float[samples];
@@ -3113,7 +3144,8 @@ public class GraveEpilogueCutscene : MonoBehaviour
         AudioClip clip = AudioClip.Create("Ending2_BoatEngineIdleHum", samples, 1, sr, false);
         clip.SetData(data, 0);
         boatEngineLoopSource.clip = clip;
-        boatEngineLoopSource.volume = 0.34f;
+        float sfxBus = DeadweightAudioManager.Instance != null ? DeadweightAudioManager.Instance.EffectiveSfxBus : 1f;
+        boatEngineLoopSource.volume = 0.28f * sfxBus;
         boatEngineLoopSource.Play();
     }
 
@@ -3303,7 +3335,11 @@ public class GraveEpilogueCutscene : MonoBehaviour
                 if (btnImg != null) fx.baseColor = btnImg.color;
             }
             checkpointButton.onClick.RemoveAllListeners();
-            checkpointButton.onClick.AddListener(() => GameFlowManager.Instance?.LoadDay3Checkpoint());
+            checkpointButton.onClick.AddListener(() =>
+            {
+                DeadweightAudioManager.Instance?.ClearMusicOverride(0.8f);
+                GameFlowManager.Instance?.LoadDay3Checkpoint();
+            });
             checkpointButton.gameObject.SetActive(false);
         }
 
@@ -3321,6 +3357,7 @@ public class GraveEpilogueCutscene : MonoBehaviour
             returnMenuButton.onClick.RemoveAllListeners();
             returnMenuButton.onClick.AddListener(() =>
             {
+                DeadweightAudioManager.Instance?.ClearMusicOverride(0.8f);
                 if (GameFlowManager.IsDevPanelOpen)
                 {
                     GameFlowManager.Instance?.HandleDevEndScreenContinue();

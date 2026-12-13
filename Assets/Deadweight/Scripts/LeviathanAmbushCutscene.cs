@@ -368,7 +368,14 @@ public class LeviathanAmbushCutscene : MonoBehaviour
                 if (p >= 0.75f && !chompPlayed)
                 {
                     chompPlayed = true;
-                    if (audioSource != null && chompClip != null) audioSource.PlayOneShot(chompClip, 1.0f);
+                    if (DeadweightAudioManager.Instance != null)
+                    {
+                        DeadweightAudioManager.Instance.PlaySfx2D(DeadweightAudioManager.SfxId.LeviathanJawCrunch, 1.0f, 0.02f, 0.02f);
+                    }
+                    else if (audioSource != null && chompClip != null)
+                    {
+                        audioSource.PlayOneShot(chompClip, 1.0f);
+                    }
                 }
 
                 if (cam != null)

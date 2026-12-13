@@ -473,6 +473,10 @@ public class EnemySpawner : MonoBehaviour
 
         enemy.OnDied += HandleEnemyDied;
         activeEnemies.Add(enemy);
+        DeadweightAudioManager.Instance?.PlaySfx3D(
+            DeadweightAudioManager.SfxId.ShadowSpawnHorrorSting,
+            enemy.transform.position,
+            0.78f, 0.05f, 0.06f, 55f);
         DeadweightHUD.Instance?.ShowNotification(
             spawnedInWater
                 ? $"<color=#FF6666>A {enemy.GetDisplayName()} surfaced in the dark water!</color>"

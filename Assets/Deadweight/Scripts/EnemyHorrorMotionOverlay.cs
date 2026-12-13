@@ -341,7 +341,8 @@ public class EnemyHorrorMotionOverlay : MonoBehaviour
             sharedChaseHeartbeatSource.Play();
         }
 
-        sharedChaseHeartbeatSource.volume = Mathf.Lerp(sharedChaseHeartbeatSource.volume, Mathf.Lerp(0.08f, bossChasing ? 0.52f : 0.42f, tension), Time.deltaTime * 4f);
+        float sfxBus = DeadweightAudioManager.Instance != null ? DeadweightAudioManager.Instance.EffectiveSfxBus : 1f;
+        sharedChaseHeartbeatSource.volume = Mathf.Lerp(sharedChaseHeartbeatSource.volume, Mathf.Lerp(0.06f, bossChasing ? 0.40f : 0.32f, tension) * sfxBus, Time.deltaTime * 4f);
         sharedChaseHeartbeatSource.pitch = Mathf.Lerp(0.88f, bossChasing ? 1.52f : 1.38f, tension);
     }
 

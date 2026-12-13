@@ -135,15 +135,15 @@ public static class BlackwaterAtmospherePresets
             ambientGround = new Color(0.36f, 0.22f, 0.20f, 1f),
             reflectionIntensity = 1.0f,
 
-            // Warm golden-rose aerial perspective so sea stacks & islands glow in the horizon mist
-            fogDensity = 0.0068f,
+            // Thick atmospheric sunset mist so sea stacks, buoys & distant silhouettes loom in the fog
+            fogDensity = 0.0165f,
             fogColor = new Color(0.56f, 0.31f, 0.24f, 1f),
             fogSunColor = new Color(0.98f, 0.72f, 0.42f, 1f),
-            hazeStrength = 0.74f,
-            sunScatterIntensity = 1.02f,
-            sunScatterPower = 3.2f,
-            hazeStartDistance = 22f,
-            hazeEndDistance = 215f,
+            hazeStrength = 0.92f,
+            sunScatterIntensity = 1.08f,
+            sunScatterPower = 3.0f,
+            hazeStartDistance = 12f,
+            hazeEndDistance = 125f,
 
             // Balanced Sunset Skybox (rich rose-amber clouds & soft glowing sun without blinding whiteout)
             skyZenith = new Color(0.28f, 0.13f, 0.16f, 1f),
@@ -207,14 +207,14 @@ public static class BlackwaterAtmospherePresets
             ambientGround = new Color(0.32f, 0.29f, 0.26f, 1f),
             reflectionIntensity = 0.95f,
 
-            fogDensity = 0.0052f,
+            fogDensity = 0.0135f,
             fogColor = new Color(0.64f, 0.65f, 0.68f, 1f),
             fogSunColor = new Color(0.98f, 0.88f, 0.72f, 1f),
-            hazeStrength = 0.50f,
-            sunScatterIntensity = 0.72f,
-            sunScatterPower = 3.8f,
-            hazeStartDistance = 28f,
-            hazeEndDistance = 235f,
+            hazeStrength = 0.78f,
+            sunScatterIntensity = 0.78f,
+            sunScatterPower = 3.5f,
+            hazeStartDistance = 14f,
+            hazeEndDistance = 140f,
 
             skyZenith = new Color(0.24f, 0.39f, 0.60f, 1f),
             skyMid = new Color(0.54f, 0.62f, 0.72f, 1f),
@@ -270,11 +270,13 @@ public static class BlackwaterAtmospherePresets
         s.ambientEquator = new Color(0.82f, 0.36f, 0.26f, 1f);
         s.ambientGround = new Color(0.24f, 0.11f, 0.12f, 1f);
 
-        s.fogDensity = 0.0095f;
+        s.fogDensity = 0.0215f;
         s.fogColor = new Color(0.40f, 0.14f, 0.14f, 1f);
         s.fogSunColor = new Color(0.95f, 0.46f, 0.24f, 1f);
-        s.hazeStrength = 0.84f;
-        s.sunScatterIntensity = 1.12f;
+        s.hazeStrength = 1.02f;
+        s.sunScatterIntensity = 1.16f;
+        s.hazeStartDistance = 10f;
+        s.hazeEndDistance = 105f;
 
         s.skyZenith = new Color(0.19f, 0.06f, 0.08f, 1f);
         s.skyMid = new Color(0.58f, 0.16f, 0.14f, 1f);
@@ -310,9 +312,12 @@ public static class BlackwaterAtmospherePresets
         s.ambientSky = new Color(0.48f, 0.26f, 0.27f, 1f);
         s.ambientEquator = new Color(0.74f, 0.40f, 0.32f, 1f);
         s.ambientGround = new Color(0.22f, 0.13f, 0.13f, 1f);
-        s.fogDensity = 0.0082f;
+        s.fogDensity = 0.0185f;
         s.fogColor = new Color(0.44f, 0.22f, 0.20f, 1f);
         s.fogSunColor = new Color(0.92f, 0.52f, 0.36f, 1f);
+        s.hazeStrength = 0.90f;
+        s.hazeStartDistance = 12f;
+        s.hazeEndDistance = 120f;
         s.skyZenith = new Color(0.24f, 0.11f, 0.13f, 1f);
         s.skyMid = new Color(0.54f, 0.22f, 0.19f, 1f);
         s.skyHorizon = new Color(0.86f, 0.48f, 0.32f, 1f);
@@ -345,14 +350,14 @@ public static class BlackwaterAtmospherePresets
             ambientGround = new Color(0.12f, 0.14f, 0.19f, 1f),
             reflectionIntensity = 0.72f,
 
-            fogDensity = 0.0110f,
+            fogDensity = 0.0240f,
             fogColor = new Color(0.09f, 0.12f, 0.18f, 1f),
             fogSunColor = new Color(0.24f, 0.33f, 0.50f, 1f),
-            hazeStrength = 0.72f,
-            sunScatterIntensity = 0.52f,
-            sunScatterPower = 4.5f,
-            hazeStartDistance = 18f,
-            hazeEndDistance = 175f,
+            hazeStrength = 0.96f,
+            sunScatterIntensity = 0.56f,
+            sunScatterPower = 4.2f,
+            hazeStartDistance = 9f,
+            hazeEndDistance = 95f,
 
             skyZenith = new Color(0.05f, 0.07f, 0.14f, 1f),
             skyMid = new Color(0.10f, 0.14f, 0.24f, 1f),
@@ -406,10 +411,10 @@ public static class BlackwaterAtmospherePresets
         s.ambientSky = new Color(0.56f, 0.66f, 0.80f, 1f);
         s.ambientEquator = new Color(0.90f, 0.80f, 0.68f, 1f);
         s.ambientGround = new Color(0.32f, 0.30f, 0.28f, 1f);
-        s.fogDensity = 0.0042f;
+        s.fogDensity = 0.0075f;
         s.fogColor = new Color(0.72f, 0.70f, 0.68f, 1f);
         s.fogSunColor = new Color(1.00f, 0.90f, 0.74f, 1f);
-        s.hazeStrength = 0.44f;
+        s.hazeStrength = 0.58f;
         s.skyZenith = new Color(0.28f, 0.46f, 0.70f, 1f);
         s.skyMid = new Color(0.62f, 0.66f, 0.76f, 1f);
         s.skyHorizon = new Color(0.96f, 0.84f, 0.66f, 1f);
@@ -427,11 +432,11 @@ public static class BlackwaterAtmospherePresets
         float k = Mathf.Clamp01(effectiveSanityLoss);
         if (k <= 0.001f) return s;
 
-        s.fogDensity = Mathf.Lerp(s.fogDensity, Mathf.Max(s.fogDensity, peakFogDensity * 0.55f), k);
+        s.fogDensity = Mathf.Lerp(s.fogDensity, Mathf.Max(s.fogDensity, peakFogDensity * 0.80f), k);
         s.fogColor = Color.Lerp(s.fogColor, peakFogColor, k * 0.82f);
         s.fogSunColor = Color.Lerp(s.fogSunColor, new Color(0.45f, 0.10f, 0.10f, 1f), k * 0.75f);
-        s.hazeStrength = Mathf.Lerp(s.hazeStrength, 1.05f, k);
-        s.hazeEndDistance = Mathf.Lerp(s.hazeEndDistance, 78f, k * 0.85f);
+        s.hazeStrength = Mathf.Lerp(s.hazeStrength, 1.15f, k);
+        s.hazeEndDistance = Mathf.Lerp(s.hazeEndDistance, 52f, k * 0.85f);
 
         s.ambientSky = Color.Lerp(s.ambientSky, peakAmbientColor, k * 0.82f);
         s.ambientEquator = Color.Lerp(s.ambientEquator, peakAmbientColor * 1.35f, k * 0.82f);

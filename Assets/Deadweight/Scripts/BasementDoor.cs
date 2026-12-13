@@ -466,6 +466,7 @@ public class BasementDoor : MonoBehaviour
     {
         isOpen = true;
         endingTriggered = true;
+        DeadweightAudioManager.Instance?.SetMusicOverride(DeadweightAudioManager.MusicTrack.Ending1_GraveElegy, 1.6f);
         DeadweightHUD.Instance?.HidePrompt();
         DeadweightHUD.Instance?.HidePickupPrompt();
         // Set down Fish Cooler cleanly so the player enters the basement empty-handed (never blocking camera!)

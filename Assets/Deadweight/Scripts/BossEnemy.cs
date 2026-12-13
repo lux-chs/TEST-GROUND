@@ -1361,10 +1361,7 @@ public class BossEnemy : MonoBehaviour, IDamageable
                 float waveStart = BlackwaterWaterPhysics.SampleWaveHeight(startPos);
                 SpawnTransientSplashRing(new Vector3(startPos.x, waveStart + 0.04f, startPos.z), 3.4f, 0.60f, new Color(1f, 0.16f, 0.14f, 0.95f), 0.12f);
             }
-            if (currentAct >= 2)
-            {
-                PlayBreachRoar(currentAct >= 3 ? 0.58f : 0.42f);
-            }
+            PlayBreachRoar(currentAct >= 3 ? 0.95f : (currentAct == 2 ? 0.80f : 0.68f));
 
             float teleDur = leapIdx > 0 ? lungeTelegraphDuration * 0.65f : lungeTelegraphDuration;
             float teleT = 0f;
@@ -2116,6 +2113,9 @@ public class BossEnemy : MonoBehaviour, IDamageable
         currentAct = 3;
         isPhase2 = true;
         currentActMaxHealth = Mathf.Max(800f, act3RegenHealth);
+        // Brief dramatic music duck + deep sub-boom as Act III resurrection begins
+        DeadweightAudioManager.Instance?.TriggerMusicDuck(0.20f, 2.2f);
+        DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.BossShockwave, 0.94f, 0.03f, 0.04f);
         SetAnimatorInt("ActIndex", 3);
         SetAnimatorTrigger("Resurrect");
         wraithPoseMode = WraithPoseMode.ResurrectLevitate;
@@ -2350,6 +2350,18 @@ public class BossEnemy : MonoBehaviour, IDamageable
         }
         if (cutsceneWifeModel != null)
         {
+            // Keep human Wife's skin, glasses, and clothes natural and un-emissive so HDR bloom never blows out her face!
+            foreach (Renderer r in cutsceneWifeModel.GetComponentsInChildren<Renderer>(true))
+            {
+                if (r == null || (!(r is SkinnedMeshRenderer) && !(r is MeshRenderer))) continue;
+                Material mat = r.material;
+                if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", Color.white);
+                if (mat.HasProperty("_Color")) mat.SetColor("_Color", Color.white);
+                mat.DisableKeyword("_EMISSION");
+                if (mat.HasProperty("_EmissionColor")) mat.SetColor("_EmissionColor", Color.black);
+                if (mat.HasProperty("_Glossiness")) mat.SetFloat("_Glossiness", 0.14f);
+                if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", 0.14f);
+            }
             cutsceneWifeModel.SetActive(initiallyVisible);
         }
         return cutsceneWifeModel;
@@ -2407,9 +2419,10 @@ public class BossEnemy : MonoBehaviour, IDamageable
 
         if (bossFaceLight != null)
         {
-            bossFaceLight.color = new Color(1.0f, 0.90f, 0.72f);
-            bossFaceLight.intensity = 1.15f;
-            bossFaceLight.range = 5.5f;
+            bossFaceLight.transform.localPosition = new Vector3(0.68f, 1.62f, 1.38f);
+            bossFaceLight.color = new Color(1.0f, 0.90f, 0.74f);
+            bossFaceLight.intensity = 0.42f;
+            bossFaceLight.range = 4.2f;
         }
         RefreshCachedRenderers();
     }
@@ -3070,7 +3083,11 @@ public class BossEnemy : MonoBehaviour, IDamageable
     {
         if (DeadweightAudioManager.Instance != null && phase2RoarClip == null)
         {
-            DeadweightAudioManager.Instance.PlaySfx3D(DeadweightAudioManager.SfxId.BossShriek, transform.position + Vector3.up * 1.8f, volume, 0.04f, 0.06f, 75f);
+            // Hybrid 2D + 3D terrifying wraith scream + monstrous roar so it stays visceral & scary at any combat distance!
+            float punch2D = Mathf.Clamp01(volume * 0.88f);
+            DeadweightAudioManager.Instance.PlaySfx2D(DeadweightAudioManager.SfxId.BossShriek, punch2D, 0.06f, 0.04f);
+            DeadweightAudioManager.Instance.PlaySfx2D(DeadweightAudioManager.SfxId.BossRoar, Mathf.Clamp01(volume * 0.72f), 0.05f, 0.05f);
+            DeadweightAudioManager.Instance.PlaySfx3D(DeadweightAudioManager.SfxId.BossShriek, transform.position + Vector3.up * 1.8f, volume, 0.04f, 0.05f, 85f);
             return;
         }
         EnsureAudio();
@@ -3105,7 +3122,8 @@ public class BossEnemy : MonoBehaviour, IDamageable
     {
         if (DeadweightAudioManager.Instance != null && attackClip == null)
         {
-            DeadweightAudioManager.Instance.PlaySfx3D(DeadweightAudioManager.SfxId.BossDashSurge, transform.position + Vector3.up * 1.2f, 0.88f, 0.05f, 0.06f, 60f);
+            DeadweightAudioManager.Instance.PlaySfx2D(DeadweightAudioManager.SfxId.BossDashSurge, 0.72f, 0.06f, 0.05f);
+            DeadweightAudioManager.Instance.PlaySfx3D(DeadweightAudioManager.SfxId.BossDashSurge, transform.position + Vector3.up * 1.2f, 0.90f, 0.05f, 0.06f, 70f);
             return;
         }
         EnsureAudio();
@@ -3137,7 +3155,9 @@ public class BossEnemy : MonoBehaviour, IDamageable
     {
         if (DeadweightAudioManager.Instance != null)
         {
-            DeadweightAudioManager.Instance.PlaySfx3D(DeadweightAudioManager.SfxId.BossShockwave, transform.position, 0.96f, 0.04f, 0.05f, 75f);
+            DeadweightAudioManager.Instance.PlaySfx2D(DeadweightAudioManager.SfxId.BossShockwave, 0.86f, 0.04f, 0.04f);
+            DeadweightAudioManager.Instance.PlaySfx2D(DeadweightAudioManager.SfxId.BossRoar, 0.65f, 0.06f, 0.05f);
+            DeadweightAudioManager.Instance.PlaySfx3D(DeadweightAudioManager.SfxId.BossShockwave, transform.position, 0.98f, 0.04f, 0.05f, 85f);
             return;
         }
         EnsureAudio();

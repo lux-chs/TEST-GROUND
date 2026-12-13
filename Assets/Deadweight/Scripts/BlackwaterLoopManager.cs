@@ -100,6 +100,7 @@ public class BlackwaterLoopManager : MonoBehaviour
 
         HotbarManager hotbar = FindAnyObjectByType<HotbarManager>();
         hotbar?.UnlockRifleInHotbar(autoEquip: true);
+        if (firstTime) DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.GunUnlockRack, 0.90f);
         OnStateChanged?.Invoke();
         InsanityManager.Instance?.UpdateUI();
         DeadweightAutoSave.SaveCurrentRunIfSafe();
@@ -131,6 +132,7 @@ public class BlackwaterLoopManager : MonoBehaviour
         {
             sanityPills = Mathf.Max(1, sanityPills + 1);
             hpPills = Mathf.Max(1, hpPills + 1);
+            DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.PillBottleRattle, 0.88f);
         }
 
         DeadweightHUD.Instance?.SetPillsVisible(true);
@@ -167,6 +169,7 @@ public class BlackwaterLoopManager : MonoBehaviour
         if (firstTime && boatSpotlightLevel < 1)
         {
             boatSpotlightLevel = 1;
+            DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.SpotlightUpgradeHum, 0.88f);
         }
 
         OnStateChanged?.Invoke();
@@ -370,6 +373,7 @@ public class BlackwaterLoopManager : MonoBehaviour
         }
         inv.money -= price;
         sanityPills++;
+        DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.PillBottleRattle, 0.82f);
         DeadweightHUD.Instance?.UpdateSanityPills(sanityPills);
         DeadweightHUD.Instance?.UpdateBagSummary(inv.CaughtItems.Count, inv.money);
         DeadweightHUD.Instance?.ShowNotification($"Bought Sanity Pill (${price}). Restores +{Mathf.RoundToInt(pillRestoreAmount)}% Sanity [H].", 2.4f);
@@ -401,6 +405,7 @@ public class BlackwaterLoopManager : MonoBehaviour
 
         hpPills--;
         hp.Heal(hpPillRestoreAmount);
+        DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.PillSwallow, 0.82f);
         DeadweightHUD.Instance?.UpdateHpPills(hpPills);
         DeadweightHUD.Instance?.ShowNotification($"Took an HP Pill (+{Mathf.RoundToInt(hpPillRestoreAmount)} HP). HP Pills left: {hpPills}", 2.5f);
         OnStateChanged?.Invoke();
@@ -418,6 +423,7 @@ public class BlackwaterLoopManager : MonoBehaviour
         }
         inv.money -= price;
         hpPills++;
+        DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.PillBottleRattle, 0.82f);
         DeadweightHUD.Instance?.UpdateHpPills(hpPills);
         DeadweightHUD.Instance?.UpdateBagSummary(inv.CaughtItems.Count, inv.money);
         DeadweightHUD.Instance?.ShowNotification($"Bought HP Pill (${price}). Restores +{Mathf.RoundToInt(hpPillRestoreAmount)} HP [J].", 2.4f);
@@ -441,6 +447,7 @@ public class BlackwaterLoopManager : MonoBehaviour
         }
         inv.money -= cost;
         boatSpotlightLevel++;
+        DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.SpotlightUpgradeHum, 0.90f);
         DeadweightAchievementManager.GetOrCreate()?.RecordSpotlightUpgraded(boatSpotlightLevel);
         BoatController.ActiveBoat?.RefreshSpotlightVisuals();
         UpdateSanityVisuals();

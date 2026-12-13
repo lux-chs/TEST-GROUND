@@ -573,9 +573,9 @@ public class DeadweightHUD : MonoBehaviour
                 if (charInfos != null && infoIdx >= 0 && infoIdx < charInfos.Length)
                 {
                     char ch = charInfos[infoIdx].character;
-                    if (!char.IsWhiteSpace(ch) && (c % 2 == 0))
+                    if (!char.IsWhiteSpace(ch) && (c % 3 == 0))
                     {
-                        DeadweightAudioManager.Instance?.PlayUi(DeadweightAudioManager.UiSfxId.DialogueTick);
+                        DeadweightAudioManager.Instance?.PlayNpcVoiceBlip(speaker, 0.95f);
                     }
                     if (ch == '.' || ch == '!' || ch == '?' || ch == '—') stepWait += 0.13f;
                     else if (ch == ',' || ch == ';') stepWait += 0.055f;

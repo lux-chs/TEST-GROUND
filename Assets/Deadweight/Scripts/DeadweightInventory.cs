@@ -225,6 +225,9 @@ public class DeadweightInventory : MonoBehaviour
         }
         money += totalEarned;
         caughtItems.Clear();
+        DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.CashRegisterChime, 0.96f, 0.02f, 0.03f);
+        DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.CoinClink, 0.88f, 0.05f, 0.05f);
+        DeadweightAudioManager.Instance?.EaseBodyPartDread();
         OnInventoryChanged?.Invoke();
         DeadweightHUD.Instance?.UpdateBagSummary(0, money);
         DeadweightHUD.Instance?.ShowNotification($"Sold {count} catches for ${totalEarned}!", 2.5f);
@@ -250,6 +253,9 @@ public class DeadweightInventory : MonoBehaviour
         }
         money += totalEarned;
         caughtItems.Clear();
+        DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.CashRegisterChime, 0.96f, 0.02f, 0.03f);
+        DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.CoinClink, 0.88f, 0.05f, 0.05f);
+        DeadweightAudioManager.Instance?.EaseBodyPartDread();
         OnInventoryChanged?.Invoke();
         DeadweightHUD.Instance?.UpdateBagSummary(0, money);
         DeadweightHUD.Instance?.ShowNotification($"Sold {count} catches to Barnaby for <color=#8BE0A2>${totalEarned}</color>!", 2.6f);
@@ -285,6 +291,7 @@ public class DeadweightInventory : MonoBehaviour
 
         money -= tier.price;
         tier.purchased = true;
+        DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.SpotlightUpgradeHum, 0.85f);
         DeadweightAchievementManager.GetOrCreate()?.RecordRodUpgraded(tierIndex);
         OnInventoryChanged?.Invoke();
         DeadweightHUD.Instance?.UpdateBagSummary(caughtItems.Count, money);
@@ -341,6 +348,7 @@ public class DeadweightInventory : MonoBehaviour
         GearTier tier = gunTiers[tierIndex];
         equippedGunTier = tierIndex;
         ApplyGunStats(tierIndex);
+        DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.GunUnlockRack, 0.82f);
         OnInventoryChanged?.Invoke();
         DeadweightHUD.Instance?.UpdateBagSummary(caughtItems.Count, money);
         DeadweightHUD.Instance?.ShowNotification($"Equipped {tier.gearName}!", 2.4f);
@@ -506,6 +514,7 @@ public class DeadweightInventory : MonoBehaviour
         }
 
         money -= price;
+        DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.SpotlightUpgradeHum, 0.82f);
         string perkName;
         switch (perk)
         {

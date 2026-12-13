@@ -593,7 +593,8 @@ public class BlackwaterIntroUI : MonoBehaviour
             cachedIntroAmbientClip = BuildOceanDroneClip();
         }
         ambientSource.clip = cachedIntroAmbientClip;
-        ambientSource.volume = 0.24f;
+        float sfxBus = DeadweightAudioManager.Instance != null ? DeadweightAudioManager.Instance.EffectiveSfxBus : 1f;
+        ambientSource.volume = 0.14f * sfxBus;
         ambientSource.Play();
     }
 

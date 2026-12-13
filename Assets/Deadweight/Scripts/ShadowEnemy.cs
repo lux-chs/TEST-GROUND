@@ -1497,9 +1497,15 @@ public class ShadowEnemy : MonoBehaviour, IDamageable
 
     private void PlayJumpscareStinger()
     {
+        if (DeadweightAudioManager.Instance != null && attackClip == null)
+        {
+            DeadweightAudioManager.Instance.PlaySfx3D(DeadweightAudioManager.SfxId.ShadowSpawnHorrorSting, transform.position, 0.82f, 0.05f, 0.06f, 45f);
+            return;
+        }
         if (audioSource != null && attackClip != null)
         {
-            audioSource.PlayOneShot(attackClip);
+            float sfxBus = DeadweightAudioManager.Instance != null ? DeadweightAudioManager.Instance.EffectiveSfxBus : 1f;
+            audioSource.PlayOneShot(attackClip, sfxBus);
             return;
         }
 

@@ -543,6 +543,9 @@ public class InsanityManager : MonoBehaviour
         questTurnedInToday = true;
         currentPhase = DailyPhase.Night_ReadyToSleep;
         targetTimeOfDay = 2f;
+        DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.QuotaCompleteFanfare, 0.96f, 0.01f, 0.02f);
+        DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.CashRegisterChime, 0.85f, 0.02f, 0.03f);
+        DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.CoinClink, 0.82f, 0.04f, 0.04f);
 
         // Rebalanced Shift Payup: genuinely rewarding wage that beats raw common-fish selling!
         // Day 1: $160 + $50 quota bonus = $210 | Day 2: $240 + $70 = $310
@@ -1646,6 +1649,7 @@ public class InsanityManager : MonoBehaviour
     {
         if (bossHooked || bossDefeated) return null;
         bossHooked = true;
+        DeadweightAudioManager.Instance?.ClearMusicOverride(0.55f);
 
         // Guarantee zero regular shadows remain during the Boss breach and fight
         if (enemySpawner != null)

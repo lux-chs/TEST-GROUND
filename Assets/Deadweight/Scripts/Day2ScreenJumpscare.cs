@@ -439,12 +439,25 @@ public class Day2ScreenJumpscare : MonoBehaviour
 
     private void PlayStinger(float intensity)
     {
+        // Terrifying layered jumpscare: studio horror scream + bowed-metal/sub-bass horror slam on SFX bus!
+        if (customStingerClip == null && DeadweightAudioManager.Instance != null)
+        {
+            float vol = Mathf.Clamp01(stingerVolume * intensity);
+            DeadweightAudioManager.Instance.PlaySfx2D(
+                DeadweightAudioManager.SfxId.JumpscareScream,
+                Mathf.Clamp01(vol * 1.15f), 0.05f, 0.03f);
+            DeadweightAudioManager.Instance.PlaySfx2D(
+                DeadweightAudioManager.SfxId.ShadowSpawnHorrorSting,
+                Mathf.Clamp01(vol * 0.92f), 0.04f, 0.04f);
+            return;
+        }
         EnsureAudioSource();
         AudioClip clip = customStingerClip != null ? customStingerClip : GetOrCreateProceduralStinger();
         if (clip == null || audioSource == null) return;
 
+        float sfxBus = DeadweightAudioManager.Instance != null ? DeadweightAudioManager.Instance.EffectiveSfxBus : 1f;
         audioSource.pitch = Random.Range(0.93f, 1.08f);
-        audioSource.PlayOneShot(clip, Mathf.Clamp01(stingerVolume * intensity));
+        audioSource.PlayOneShot(clip, Mathf.Clamp01(stingerVolume * intensity) * sfxBus);
     }
 
     private void BuildOverlayUI()

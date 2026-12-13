@@ -535,7 +535,8 @@ public class FishingController : MonoBehaviour
                 nibblesRemaining--;
                 nibbleVisualTimer = 0.65f;
                 activeBobber.TriggerNibble();
-                DeadweightAudioManager.Instance?.PlaySfx3D(DeadweightAudioManager.SfxId.BobberNibble, activeBobber.Position, 0.72f);
+                DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.BobberNibble, 0.84f, 0.06f, 0.06f);
+                DeadweightAudioManager.Instance?.PlaySfx3D(DeadweightAudioManager.SfxId.BobberNibble, activeBobber.Position, 0.60f);
                 DeadweightVfxManager.Instance?.SpawnBobberNibbleRing(activeBobber.Position);
                 nextNibbleAtRemaining = biteTimer * 0.45f;
             }
@@ -552,7 +553,8 @@ public class FishingController : MonoBehaviour
                     FindAnyObjectByType<EnemySpawner>()?.ClearAllEnemies();
                     activeBobber.SetBossStruggleMode(true);
                     activeBobber.SetBiting(true);
-                    DeadweightAudioManager.Instance?.PlaySfx3D(DeadweightAudioManager.SfxId.BobberNibble, activeBobber.Position, 0.95f);
+                    DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.BiteAlert, 0.95f, 0.03f, 0.04f);
+                    DeadweightAudioManager.Instance?.PlaySfx3D(DeadweightAudioManager.SfxId.BobberNibble, activeBobber.Position, 0.90f);
                     DeadweightVfxManager.Instance?.SpawnBloodInkWaterSwirl(activeBobber.Position);
                     biteWindowTimer = biteWindowDuration + 1.25f;
                     currentState = FishingState.Hooked;
@@ -566,7 +568,8 @@ public class FishingController : MonoBehaviour
                     // Never spoil fish rarity on the bobber or HUD before the fish is actually landed
                     activeBobber.SetBossStruggleMode(false);
                     activeBobber.SetBiting(true, FishRarity.Common);
-                    DeadweightAudioManager.Instance?.PlaySfx3D(DeadweightAudioManager.SfxId.BobberNibble, activeBobber.Position, 0.85f);
+                    DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.BiteAlert, 0.92f, 0.04f, 0.04f);
+                    DeadweightAudioManager.Instance?.PlaySfx3D(DeadweightAudioManager.SfxId.BobberNibble, activeBobber.Position, 0.78f);
                     if (hookedIsHallucination)
                     {
                         DeadweightVfxManager.Instance?.SpawnBloodInkWaterSwirl(activeBobber.Position);
@@ -726,6 +729,7 @@ public class FishingController : MonoBehaviour
             float weightDrag = isRare ? Mathf.Lerp(0.76f, 0.56f, (diff - 1.4f) / 0.6f) : Mathf.Lerp(1.08f, 0.85f, (diff - 0.85f) / 0.45f);
             float activeSpeed = (isFishThrashing ? thrashReelSpeed : calmReelSpeed) * weightDrag * gearReelMult;
             DeadweightAudioManager.Instance?.PlayReelRatchetTick(tip.position, Mathf.Clamp01(activeSpeed / 8.5f));
+            if (NormalizedTension >= 0.72f) DeadweightAudioManager.Instance?.PlayLineTensionCreak(tip.position, NormalizedTension);
             bool reachedBoat = activeBobber.ReelToward(
                 tip.position,
                 transform.position,
@@ -862,6 +866,7 @@ public class FishingController : MonoBehaviour
             float stopDist = isLev ? Mathf.Max(5.2f, catchDistance + 3.2f) : Mathf.Max(2.6f, catchDistance + 0.8f);
             float moveSpeed = (isFishThrashing ? thrashReelSpeed * 0.36f : calmReelSpeed * 0.34f) * gearReelMult;
             DeadweightAudioManager.Instance?.PlayReelRatchetTick(tip.position, isFishThrashing ? 0.35f : 0.85f);
+            if (NormalizedTension >= 0.72f) DeadweightAudioManager.Instance?.PlayLineTensionCreak(tip.position, NormalizedTension);
             activeBobber.ReelToward(tip.position, transform.position, moveSpeed, stopDist, lateralPull, isFishThrashing);
         }
         else
@@ -1031,6 +1036,7 @@ public class FishingController : MonoBehaviour
             float bossPullStopDist = Mathf.Max(5.8f, catchDistance + 3.8f);
             float activeSpeed = isFishThrashing ? (thrashReelSpeed * 0.45f) : (calmReelSpeed * 0.38f);
             DeadweightAudioManager.Instance?.PlayReelRatchetTick(tip.position, isFishThrashing ? 0.45f : 0.95f);
+            if (NormalizedTension >= 0.72f) DeadweightAudioManager.Instance?.PlayLineTensionCreak(tip.position, NormalizedTension);
             activeBobber.ReelToward(
                 tip.position,
                 transform.position,
@@ -1582,15 +1588,29 @@ public class FishingController : MonoBehaviour
 
         if (isHighInsanity)
         {
-            // Human body part catch: sickening wet squelch + horror stinger + blood-ink water swirl + psychological screen pulse!
-            DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.BodyPartCatchStinger, 0.95f, 0.03f, 0.04f);
+            // Human body part catch: sickening wet gore squelch + dissonant horror stinger + blood-ink water swirl + psychological screen pulse!
+            DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.BodyPartCatchStinger, 0.92f, 0.03f, 0.04f);
+            DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.ShadowSpawnHorrorSting, 0.85f, 0.03f, 0.04f);
             DeadweightAudioManager.Instance?.TriggerBodyPartDread(26f);
             DeadweightVfxManager.Instance?.SpawnBloodInkWaterSwirl(catchPosition);
             DeadweightVfxManager.Instance?.TriggerPsychologicalPulse(1.30f);
         }
         else
         {
-            DeadweightAudioManager.Instance?.PlaySfx3D(DeadweightAudioManager.SfxId.FishSplashCatch, catchPosition, 0.85f);
+            if (rarity == FishRarity.Mythic)
+            {
+                DeadweightAudioManager.Instance?.PlaySfx3D(DeadweightAudioManager.SfxId.FishSplashCatch, catchPosition, 0.78f);
+                DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.MythicCatchFanfare, 0.98f, 0.02f, 0.02f);
+            }
+            else if (rarity == FishRarity.Rare)
+            {
+                DeadweightAudioManager.Instance?.PlaySfx3D(DeadweightAudioManager.SfxId.FishSplashCatch, catchPosition, 0.72f);
+                DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.RareCatchChime, 0.92f, 0.02f, 0.03f);
+            }
+            else
+            {
+                DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.FishSplashCatch, 0.84f, 0.05f, 0.06f);
+            }
             DeadweightVfxManager.Instance?.SpawnBobberSplash(catchPosition, heavy: true);
         }
 

@@ -827,6 +827,8 @@ public class DeadweightAchievementUI : MonoBehaviour
 
     private void PlayUnlockChime()
     {
+        // Delegated to DeadweightAudioManager UI bus (triggered by DeadweightAchievementManager) so no duplicate un-routed chime plays
+        if (DeadweightAudioManager.Instance != null) return;
         if (chimeSource != null && unlockChimeClip != null)
         {
             chimeSource.PlayOneShot(unlockChimeClip, 0.35f);
