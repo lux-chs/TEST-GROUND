@@ -14,21 +14,35 @@ public class ShadowEnemy : MonoBehaviour, IDamageable
         OnBoatDeck
     }
 
+    public enum EnemyArchetype
+    {
+        Shadow,
+        Robber
+    }
+
     public static readonly List<ShadowEnemy> ActiveEnemies = new List<ShadowEnemy>();
     private static float lastBoatBoardWarningTime = -10f;
     private static float lastCabinDoorBreachNotifyTime = -10f;
     private static int nextBoardingSlotSeed;
     private static AudioClip cachedProceduralJumpscareClip;
+    private static AudioClip cachedChaseGrowlClip;
+    private static AudioClip cachedSlashAttackClip;
+    private static AudioClip cachedDeathWailClip;
+
+    [Header("Identity")]
+    public EnemyArchetype archetype = EnemyArchetype.Shadow;
+    public string displayName = "Drowned Shadow";
 
     [Header("Stats")]
-    public float maxHealth = 55f;
-    public float moveSpeed = 2.45f;
-    public float swimSpeed = 3.15f;
-    public float deckMoveSpeed = 2.15f;
-    public float rotationSpeed = 8f;
-    public float attackRange = 1.85f;
-    public float attackDamage = 14f;
-    public float attackCooldown = 1.85f;
+    public float maxHealth = 95f;
+    public float moveSpeed = 3.35f;
+    public float swimSpeed = 3.95f;
+    public float deckMoveSpeed = 2.85f;
+    public float closeRangeSurgeMultiplier = 1.22f;
+    public float rotationSpeed = 10f;
+    public float attackRange = 1.95f;
+    public float attackDamage = 16f;
+    public float attackCooldown = 1.55f;
     public float groundSnapOffset = 0.04f;
     public LayerMask groundMask = ~0;
 
@@ -54,13 +68,18 @@ public class ShadowEnemy : MonoBehaviour, IDamageable
     private PlayerHealth playerHealth;
     private float nextAttackTime;
     private bool isDead;
+    private bool isSpawning;
     private bool isInvisibleVariant;
     private bool isJumpscareApparition;
     private bool jumpscareTriggered;
     private float jumpscareExpireTime;
     private float staggerUntil;
+    private float enragedUntil;
+    private float nextChaseGrowlTime;
     private Renderer[] cachedRenderers;
     private Color[] baseColors;
+    private EnemyWorldHealthBar worldHealthBar;
+    private EnemyHorrorMotionOverlay horrorOverlay;
 
     // Grounded / Swimming / Boat-Climbing state machine
     private MovementState movementState = MovementState.Land;
@@ -68,6 +87,7 @@ public class ShadowEnemy : MonoBehaviour, IDamageable
     private float swimSubmergeDepth = 1.28f;
     private float currentPitchTilt;
     private float currentRollTilt;
+    private float attackLungeTimer;
     private float swimBobPhase;
     private int boardingSlotSeed;
     private float farFromPlayerTimer;
@@ -191,22 +211,44 @@ public class ShadowEnemy : MonoBehaviour, IDamageable
     {
         if (isJumpscareApparition) return;
 
-        float daySpeedMult = day >= 5 ? 1.16f : (day == 4 ? 1.08f : 1.0f);
-        float dayHpMult = day >= 5 ? 1.18f : (day == 4 ? 1.08f : 1.0f);
+        float daySpeedMult = day >= 5 ? 1.18f : (day == 4 ? 1.09f : 1.0f);
+        float dayHpMult = day >= 5 ? 1.24f : (day == 4 ? 1.12f : 1.0f);
 
-        float diffHpMult = difficulty == DeadweightMenuLobby.DifficultyTier.Story ? 0.80f
-                         : difficulty == DeadweightMenuLobby.DifficultyTier.Nightmare ? 1.18f : 1.0f;
-        float diffDmgMult = difficulty == DeadweightMenuLobby.DifficultyTier.Story ? 0.72f
-                          : difficulty == DeadweightMenuLobby.DifficultyTier.Nightmare ? 1.22f : 1.0f;
-        float diffSpdMult = difficulty == DeadweightMenuLobby.DifficultyTier.Story ? 0.90f
-                          : difficulty == DeadweightMenuLobby.DifficultyTier.Nightmare ? 1.10f : 1.0f;
+        float diffHpMult = difficulty == DeadweightMenuLobby.DifficultyTier.Story ? 0.72f
+                         : difficulty == DeadweightMenuLobby.DifficultyTier.Nightmare ? 1.32f : 1.0f;
+        float diffDmgMult = difficulty == DeadweightMenuLobby.DifficultyTier.Story ? 0.68f
+                          : difficulty == DeadweightMenuLobby.DifficultyTier.Nightmare ? 1.28f : 1.0f;
+        float diffSpdMult = difficulty == DeadweightMenuLobby.DifficultyTier.Story ? 0.86f
+                          : difficulty == DeadweightMenuLobby.DifficultyTier.Nightmare ? 1.14f : 1.0f;
 
-        maxHealth = Mathf.Round(55f * dayHpMult * diffHpMult);
+        float archetypeHpMult = archetype == EnemyArchetype.Robber ? 1.25f : 1.0f;
+        float archetypeSpdMult = archetype == EnemyArchetype.Robber ? 1.06f : 1.0f;
+        float archetypeDmgMult = archetype == EnemyArchetype.Robber ? 1.15f : 1.0f;
+
+        maxHealth = Mathf.Round(95f * archetypeHpMult * dayHpMult * diffHpMult);
         currentHealth = maxHealth;
-        attackDamage = Mathf.Round(14f * diffDmgMult);
-        moveSpeed = 2.45f * daySpeedMult * diffSpdMult;
-        swimSpeed = 3.15f * daySpeedMult * diffSpdMult;
-        deckMoveSpeed = 2.15f * daySpeedMult * diffSpdMult;
+        attackDamage = Mathf.Round(16f * archetypeDmgMult * diffDmgMult);
+        moveSpeed = 3.35f * archetypeSpdMult * daySpeedMult * diffSpdMult;
+        swimSpeed = 3.95f * archetypeSpdMult * daySpeedMult * diffSpdMult;
+        deckMoveSpeed = 2.85f * archetypeSpdMult * daySpeedMult * diffSpdMult;
+
+        if (worldHealthBar != null && !isJumpscareApparition)
+        {
+            worldHealthBar.Initialize(GetDisplayName(), currentHealth, maxHealth, Mathf.Clamp(enemyVisualHeight + 0.34f, 2.25f, 2.85f));
+        }
+    }
+
+    public string GetDisplayName()
+    {
+        if (!string.IsNullOrWhiteSpace(displayName)) return displayName;
+        return archetype == EnemyArchetype.Robber ? "Cabin Intruder" : "Drowned Shadow";
+    }
+
+    public Day2ScreenJumpscare.JumpscareFace GetJumpscareFace()
+    {
+        return archetype == EnemyArchetype.Robber
+            ? Day2ScreenJumpscare.JumpscareFace.Robber
+            : Day2ScreenJumpscare.JumpscareFace.Shadow;
     }
 
     /// <summary>
@@ -232,18 +274,32 @@ public class ShadowEnemy : MonoBehaviour, IDamageable
         swimBobPhase = Random.Range(0f, Mathf.PI * 2f);
 
         if (animator == null) animator = GetComponentInChildren<Animator>();
+        if (animator != null)
+        {
+            animator.applyRootMotion = false;
+            animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+        }
         cachedRenderers = GetComponentsInChildren<Renderer>(true);
         baseColors = new Color[cachedRenderers.Length];
         for (int i = 0; i < cachedRenderers.Length; i++)
         {
-            if (cachedRenderers[i] != null && cachedRenderers[i].material.HasProperty("_Color"))
-            {
-                baseColors[i] = cachedRenderers[i].material.color;
-            }
+            if (cachedRenderers[i] == null) continue;
+            Material mat = cachedRenderers[i].material;
+            if (mat.HasProperty("_BaseColor")) baseColors[i] = mat.GetColor("_BaseColor");
+            else if (mat.HasProperty("_Color")) baseColors[i] = mat.color;
+            else baseColors[i] = Color.white;
         }
+
+        horrorOverlay = GetComponent<EnemyHorrorMotionOverlay>();
+        if (horrorOverlay == null) horrorOverlay = gameObject.AddComponent<EnemyHorrorMotionOverlay>();
+        horrorOverlay.isBossEntity = false;
+
+        worldHealthBar = GetComponent<EnemyWorldHealthBar>();
+        if (worldHealthBar == null) worldHealthBar = gameObject.AddComponent<EnemyWorldHealthBar>();
 
         MeasureVisualHeight();
         CreateSwimRippleRing();
+        nextChaseGrowlTime = Time.time + Random.Range(2.4f, 5.2f);
     }
 
     void Start()
@@ -258,6 +314,7 @@ public class ShadowEnemy : MonoBehaviour, IDamageable
         CacheDockCollider();
 
         // Ensure spawn placement never starts floating in mid-air above water
+        bool spawnedInSea = movementState == MovementState.Swimming;
         if (movementState == MovementState.Land)
         {
             float waveY = BlackwaterWaterPhysics.SampleWaveHeight(transform.position);
@@ -266,6 +323,7 @@ public class ShadowEnemy : MonoBehaviour, IDamageable
                 if (transform.position.z >= BlackwaterWaterPhysics.ShorelineZ - 0.5f)
                 {
                     InitializeInWater(emergeFromBeneath: true);
+                    spawnedInSea = true;
                 }
                 else
                 {
@@ -281,14 +339,94 @@ public class ShadowEnemy : MonoBehaviour, IDamageable
                 transform.position = p;
             }
         }
+
+        if (worldHealthBar != null)
+        {
+            if (isJumpscareApparition)
+            {
+                worldHealthBar.SetHidden(true);
+            }
+            else
+            {
+                worldHealthBar.Initialize(GetDisplayName(), currentHealth, maxHealth, Mathf.Clamp(enemyVisualHeight + 0.34f, 2.25f, 2.85f));
+            }
+        }
+
+        // Play dramatic emergence/spawning animation so enemies NEVER simply pop into existence!
+        if (!isJumpscareApparition)
+        {
+            StartCoroutine(SpawnEmergenceRoutine(spawnedInSea));
+        }
+    }
+
+    private IEnumerator SpawnEmergenceRoutine(bool fromWater)
+    {
+        isSpawning = true;
+        Vector3 finalPos = transform.position;
+        Vector3 startPos = finalPos + Vector3.down * (fromWater ? 1.55f : 1.15f);
+        transform.position = startPos;
+
+        if (targetPlayer != null)
+        {
+            Vector3 toP = targetPlayer.position - finalPos;
+            toP.y = 0f;
+            if (toP.sqrMagnitude > 0.001f)
+            {
+                transform.rotation = Quaternion.LookRotation(toP.normalized, Vector3.up);
+            }
+        }
+
+        SetAnimatorBool("IsClimbing", false);
+        SetAnimatorBool("IsSwimming", fromWater);
+        SetAnimatorTrigger("Spawn");
+        horrorOverlay?.PlaySpawnMistVfx(finalPos, isCrimson: archetype == EnemyArchetype.Robber);
+        if (fromWater) TriggerSwimRipple(2.1f, 0.95f);
+        PlaySynthesizedChaseGrowl(0.45f);
+
+        float dur = fromWater ? 0.95f : 1.15f;
+        float t = 0f;
+        while (t < dur && !isDead)
+        {
+            t += Time.deltaTime;
+            float u = Mathf.Clamp01(t / dur);
+            float ease = 1f - (1f - u) * (1f - u) * (1f - u);
+            Vector3 cur = Vector3.Lerp(startPos, finalPos, ease);
+            if (fromWater)
+            {
+                float waveY = BlackwaterWaterPhysics.SampleWaveHeight(cur);
+                float waterTargetY = waveY - swimSubmergeDepth;
+                cur.y = Mathf.Lerp(waveY - swimSubmergeDepth - 1.55f, waterTargetY, ease);
+            }
+            transform.position = cur;
+            yield return null;
+        }
+
+        if (!isDead)
+        {
+            if (!fromWater) transform.position = finalPos;
+            SetAnimatorBool("IsSwimming", fromWater);
+            if (fromWater) SetAnimatorFloat("SwimSpeed", 1f);
+        }
+        isSpawning = false;
     }
 
     void Update()
     {
-        if (isDead || targetPlayer == null || Time.timeScale == 0f)
+        if (isDead || isSpawning || EnemyKillSequence.IsPlaying || targetPlayer == null || Time.timeScale == 0f)
         {
-            UpdateSwimRippleRing(active: false);
+            UpdateSwimRippleRing(active: movementState == MovementState.Swimming && !isDead);
             return;
+        }
+
+        // Periodic chilling chase rasp/growl when stalking near the player so chases feel thrilling
+        if (!isJumpscareApparition && Time.time >= nextChaseGrowlTime)
+        {
+            float distToP = Vector3.Distance(transform.position, targetPlayer.position);
+            if (distToP < 22f)
+            {
+                PlaySynthesizedChaseGrowl(Mathf.Lerp(0.18f, 0.55f, 1f - Mathf.Clamp01(distToP / 22f)));
+            }
+            nextChaseGrowlTime = Time.time + Random.Range(3.2f, 6.4f);
         }
 
         if (jumpscareTriggered)
@@ -493,7 +631,9 @@ public class ShadowEnemy : MonoBehaviour, IDamageable
         if (horizDist > 0.08f)
         {
             Vector3 desiredDir = toTarget.normalized;
-            float stepDist = Mathf.Min(moveSpeed * Time.deltaTime, usingCabinNavPath ? horizDist + 0.08f : moveSpeed * Time.deltaTime);
+            float surgeMult = (playerHorizDist < 11.5f || Time.time < enragedUntil) ? closeRangeSurgeMultiplier : 1f;
+            float activeMoveSpeed = moveSpeed * surgeMult;
+            float stepDist = Mathf.Min(activeMoveSpeed * Time.deltaTime, usingCabinNavPath ? horizDist + 0.08f : activeMoveSpeed * Time.deltaTime);
 
             // Open closed Main Door or interior cabin door smoothly when reaching the threshold
             if (!playerOnBoat && CabinNavigationGrid.HasValidGrid
@@ -870,6 +1010,7 @@ public class ShadowEnemy : MonoBehaviour, IDamageable
         movementState = MovementState.Swimming;
         boardedBoat = null;
         farFromPlayerTimer = 0f;
+        SetAnimatorBool("IsClimbing", false);
         SetAnimatorBool("IsSwimming", true);
         SetAnimatorFloat("SwimSpeed", 1f);
         SetAnimatorFloat("Speed", 0f);
@@ -961,9 +1102,10 @@ public class ShadowEnemy : MonoBehaviour, IDamageable
             return;
         }
 
-        // Move horizontally through the water
+        // Move horizontally through the water (slowed if caught inside the player's upgraded Boat Spotlight!)
         Vector3 moveDir = distToTarget > 0.05f ? toTarget.normalized : transform.forward;
-        float speedNow = swimSpeed;
+        float spotlightSlow = isJumpscareApparition ? 1f : BoatController.GetSpotlightShadowSlowFactor(transform.position);
+        float speedNow = swimSpeed * spotlightSlow;
         Vector3 nextPos = transform.position + moveDir * (speedNow * Time.deltaTime);
 
         // Keep strictly on the wave surface — NEVER floating in mid-air!
@@ -1038,6 +1180,7 @@ public class ShadowEnemy : MonoBehaviour, IDamageable
         pierClimbApexWorld.y = db.max.y + 0.42f;
 
         SetAnimatorBool("IsSwimming", false);
+        SetAnimatorBool("IsClimbing", true);
         TriggerSwimRipple(1.3f, 0.65f);
     }
 
@@ -1057,11 +1200,13 @@ public class ShadowEnemy : MonoBehaviour, IDamageable
             RotateTowardDirection(faceDir.normalized, climbLean, 0f);
         }
 
+        SetAnimatorBool("IsClimbing", true);
         SetAnimatorFloat("Speed", 0.65f);
 
         if (t >= 1f)
         {
             transform.position = pierClimbEndWorld;
+            SetAnimatorBool("IsClimbing", false);
             movementState = MovementState.Land;
         }
     }
@@ -1089,6 +1234,7 @@ public class ShadowEnemy : MonoBehaviour, IDamageable
             : Quaternion.identity;
 
         SetAnimatorBool("IsSwimming", false);
+        SetAnimatorBool("IsClimbing", true);
         SetAnimatorFloat("SwimSpeed", 0f);
         SetAnimatorFloat("Speed", 0.6f);
         TriggerSwimRipple(1.55f, 0.85f);
@@ -1134,9 +1280,10 @@ public class ShadowEnemy : MonoBehaviour, IDamageable
         {
             boatLocalPos = climbEndLocal;
             boatLocalPos.y = boardedBoat.DeckFloorY + groundSnapOffset;
+            SetAnimatorBool("IsClimbing", false);
             movementState = MovementState.OnBoatDeck;
             // Short telegraph delay right after finishing the climb so player can react
-            nextAttackTime = Mathf.Max(nextAttackTime, Time.time + 0.55f);
+            nextAttackTime = Mathf.Max(nextAttackTime, Time.time + 0.45f);
             SyncTransformToBoat();
         }
     }
@@ -1164,17 +1311,22 @@ public class ShadowEnemy : MonoBehaviour, IDamageable
             boatLocalRot = Quaternion.Slerp(boatLocalRot, targetLocalRot, Time.deltaTime * rotationSpeed);
         }
 
-        float boatAttackRange = Mathf.Min(attackRange, 1.65f);
+        float boatAttackRange = Mathf.Min(attackRange, 1.95f);
+        if (attackLungeTimer > 0f)
+        {
+            attackLungeTimer = Mathf.Max(0f, attackLungeTimer - Time.deltaTime);
+        }
+
         if (deckDist > boatAttackRange)
         {
             Vector3 nextLocal = boatLocalPos + toPlayerLocal.normalized * (deckMoveSpeed * Time.deltaTime);
             Vector2 bx = boardedBoat.DeckBoundsX;
             Vector2 bz = boardedBoat.DeckBoundsZ;
-            nextLocal.x = Mathf.Clamp(nextLocal.x, bx.x - 0.15f, bx.y + 0.15f);
-            nextLocal.z = Mathf.Clamp(nextLocal.z, bz.x - 0.15f, bz.y + 0.15f);
+            nextLocal.x = Mathf.Clamp(nextLocal.x, bx.x - 0.35f, bx.y + 0.35f);
+            nextLocal.z = Mathf.Clamp(nextLocal.z, bz.x - 0.35f, bz.y + 0.35f);
             nextLocal.y = boardedBoat.DeckFloorY + groundSnapOffset;
             boatLocalPos = nextLocal;
-            SetAnimatorFloat("Speed", 0.85f);
+            SetAnimatorFloat("Speed", 0.92f);
         }
         else
         {
@@ -1209,8 +1361,21 @@ public class ShadowEnemy : MonoBehaviour, IDamageable
     private void SyncTransformToBoat()
     {
         if (boardedBoat == null) return;
-        transform.position = boardedBoat.transform.TransformPoint(boatLocalPos);
-        transform.rotation = boardedBoat.transform.rotation * boatLocalRot;
+        Vector3 localPos = boatLocalPos;
+        Quaternion localRot = boatLocalRot;
+
+        // Visceral forward lunge + torso slash pitch during boat-deck attacks so strikes look ferocious!
+        if (movementState == MovementState.OnBoatDeck && attackLungeTimer > 0f)
+        {
+            float u = Mathf.Clamp01(attackLungeTimer / 0.36f);
+            float lungeCurve = Mathf.Sin(u * Mathf.PI);
+            Vector3 fwdLocal = localRot * Vector3.forward;
+            localPos += fwdLocal * (lungeCurve * 0.42f) + Vector3.up * (lungeCurve * 0.08f);
+            localRot = localRot * Quaternion.Euler(lungeCurve * 22f, Mathf.Sin(u * Mathf.PI * 2f) * 14f, 0f);
+        }
+
+        transform.position = boardedBoat.transform.TransformPoint(localPos);
+        transform.rotation = boardedBoat.transform.rotation * localRot;
     }
 
     // -------------------------------------------------------------------------
@@ -1227,16 +1392,13 @@ public class ShadowEnemy : MonoBehaviour, IDamageable
             return;
         }
 
+        attackLungeTimer = 0.36f;
         SetAnimatorTrigger("Attack");
-
-        if (audioSource != null && attackClip != null)
-        {
-            audioSource.PlayOneShot(attackClip);
-        }
+        PlaySynthesizedAttackSlash();
 
         if (playerHealth != null)
         {
-            playerHealth.TakeDamage(attackDamage);
+            playerHealth.TakeDamage(attackDamage, transform, animator, GetJumpscareFace());
         }
     }
 
@@ -1394,8 +1556,13 @@ public class ShadowEnemy : MonoBehaviour, IDamageable
             return;
         }
 
-        currentHealth -= amount;
+        currentHealth = Mathf.Max(0f, currentHealth - amount);
         staggerUntil = Time.time + 0.14f;
+        enragedUntil = Time.time + 4.0f;
+
+        SetAnimatorTrigger("Hit");
+        horrorOverlay?.TriggerHitImpact(hitPoint, hitDirection);
+        worldHealthBar?.SetHealth(currentHealth, maxHealth);
 
         if (audioSource != null && hitClip != null)
         {
@@ -1412,31 +1579,27 @@ public class ShadowEnemy : MonoBehaviour, IDamageable
 
     private IEnumerator HitFlashRoutine()
     {
+        Color flashCol = new Color(0.95f, 0.18f, 0.18f, 1f);
         for (int i = 0; i < cachedRenderers.Length; i++)
         {
             if (cachedRenderers[i] != null)
             {
-                if (isInvisibleVariant) cachedRenderers[i].enabled = true;
-                if (cachedRenderers[i].material.HasProperty("_Color"))
-                {
-                    cachedRenderers[i].material.color = isInvisibleVariant
-                        ? new Color(0.85f, 0.72f, 1.0f)
-                        : new Color(0.85f, 0.12f, 0.12f);
-                }
+                Material m = cachedRenderers[i].material;
+                if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", flashCol);
+                if (m.HasProperty("_Color")) m.color = flashCol;
             }
         }
 
-        yield return new WaitForSeconds(isInvisibleVariant ? 0.14f : 0.1f);
+        yield return new WaitForSeconds(0.10f);
 
         for (int i = 0; i < cachedRenderers.Length; i++)
         {
             if (cachedRenderers[i] != null)
             {
-                if (cachedRenderers[i].material.HasProperty("_Color"))
-                {
-                    cachedRenderers[i].material.color = baseColors[i];
-                }
-                if (isInvisibleVariant && !isDead) cachedRenderers[i].enabled = false;
+                Material m = cachedRenderers[i].material;
+                Color restore = (baseColors != null && i < baseColors.Length) ? baseColors[i] : Color.white;
+                if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", restore);
+                if (m.HasProperty("_Color")) m.color = restore;
             }
         }
     }
@@ -1445,21 +1608,17 @@ public class ShadowEnemy : MonoBehaviour, IDamageable
     {
         if (isDead) return;
         isDead = true;
+        isSpawning = false;
         ActiveEnemies.Remove(this);
 
-        if (isInvisibleVariant && cachedRenderers != null)
-        {
-            foreach (Renderer r in cachedRenderers)
-            {
-                if (r != null) r.enabled = true;
-            }
-        }
+        worldHealthBar?.SetHidden(true);
+        horrorOverlay?.SetSuppressMotion(true);
 
+        SetAnimatorBool("IsClimbing", false);
+        SetAnimatorBool("IsSwimming", false);
+        SetAnimatorBool("IsDead", true);
         SetAnimatorTrigger("Die");
-        if (audioSource != null && deathClip != null)
-        {
-            audioSource.PlayOneShot(deathClip);
-        }
+        PlaySynthesizedDeathWail();
 
         foreach (Collider col in GetComponentsInChildren<Collider>())
         {
@@ -1473,16 +1632,136 @@ public class ShadowEnemy : MonoBehaviour, IDamageable
 
     private IEnumerator DissolveAndDestroy()
     {
+        // Let the full dramatic Humanoid death collapse animation play out completely (never pop out!)
+        yield return new WaitForSeconds(1.55f);
+
+        // Erupt dark abyssal mist & slowly sink/fade out of sight
+        horrorOverlay?.PlayDeathDissolveVfx(transform.position, isCrimson: archetype == EnemyArchetype.Robber);
+
+        Vector3 startPos = transform.position;
         Vector3 startScale = transform.localScale;
-        float duration = 0.45f;
+        float duration = 0.85f;
         float t = 0f;
         while (t < duration)
         {
             t += Time.deltaTime;
-            transform.localScale = Vector3.Lerp(startScale, Vector3.zero, t / duration);
+            float u = Mathf.Clamp01(t / duration);
+            float ease = u * u;
+            transform.position = startPos + Vector3.down * (ease * 0.85f);
+            transform.localScale = Vector3.Lerp(startScale, startScale * 0.25f, ease);
+            for (int i = 0; i < cachedRenderers.Length; i++)
+            {
+                if (cachedRenderers[i] == null) continue;
+                Material m = cachedRenderers[i].material;
+                Color dark = Color.Lerp(baseColors != null && i < baseColors.Length ? baseColors[i] : Color.white, new Color(0.02f, 0.02f, 0.04f, 1f), u);
+                if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", dark);
+                if (m.HasProperty("_Color")) m.color = dark;
+            }
             yield return null;
         }
         Destroy(gameObject);
+    }
+
+    private void EnsureEnemyAudioSource()
+    {
+        if (audioSource != null) return;
+        audioSource = GetComponent<AudioSource>();
+        if (audioSource == null) audioSource = gameObject.AddComponent<AudioSource>();
+        audioSource.playOnAwake = false;
+        audioSource.spatialBlend = 0.72f;
+        audioSource.minDistance = 2.5f;
+        audioSource.maxDistance = 28f;
+    }
+
+    private void PlaySynthesizedChaseGrowl(float volume)
+    {
+        EnsureEnemyAudioSource();
+        if (cachedChaseGrowlClip == null)
+        {
+            const int sr = 22050;
+            const float dur = 0.75f;
+            int n = Mathf.RoundToInt(sr * dur);
+            float[] d = new float[n];
+            uint rng = 0x1A2B3C4Du;
+            for (int i = 0; i < n; i++)
+            {
+                float t = i / (float)sr;
+                float env = Mathf.Sin(Mathf.Clamp01(t / dur) * Mathf.PI);
+                float rasp = Mathf.Sin(2f * Mathf.PI * (78f - 18f * t) * t) * 0.55f
+                           + Mathf.Sin(2f * Mathf.PI * (158f - 24f * t) * t) * 0.28f;
+                rng = rng * 1664525u + 1013904223u;
+                float breath = (((rng >> 9) / 4194303.5f) - 1f) * 0.30f;
+                d[i] = Mathf.Clamp((rasp + breath) * env, -1f, 1f);
+            }
+            cachedChaseGrowlClip = AudioClip.Create("EnemyChaseGrowl", n, 1, sr, false);
+            cachedChaseGrowlClip.SetData(d, 0);
+        }
+        audioSource.pitch = Random.Range(0.86f, 1.14f);
+        audioSource.PlayOneShot(cachedChaseGrowlClip, Mathf.Clamp01(volume));
+    }
+
+    private void PlaySynthesizedAttackSlash()
+    {
+        EnsureEnemyAudioSource();
+        if (attackClip != null)
+        {
+            audioSource.PlayOneShot(attackClip);
+            return;
+        }
+        if (cachedSlashAttackClip == null)
+        {
+            const int sr = 22050;
+            const float dur = 0.38f;
+            int n = Mathf.RoundToInt(sr * dur);
+            float[] d = new float[n];
+            uint rng = 0x99887766u;
+            for (int i = 0; i < n; i++)
+            {
+                float t = i / (float)sr;
+                float env = Mathf.Clamp01(t / 0.015f) * Mathf.Exp(-t * 8.5f);
+                float swipe = Mathf.Sin(2f * Mathf.PI * (420f - 260f * t) * t) * 0.52f;
+                rng = rng * 1664525u + 1013904223u;
+                float tear = (((rng >> 9) / 4194303.5f) - 1f) * 0.55f;
+                d[i] = Mathf.Clamp((swipe + tear) * env * 1.3f, -1f, 1f);
+            }
+            cachedSlashAttackClip = AudioClip.Create("EnemySlashAttack", n, 1, sr, false);
+            cachedSlashAttackClip.SetData(d, 0);
+        }
+        audioSource.pitch = Random.Range(0.92f, 1.10f);
+        audioSource.PlayOneShot(cachedSlashAttackClip, 0.78f);
+    }
+
+    private void PlaySynthesizedDeathWail()
+    {
+        EnsureEnemyAudioSource();
+        if (deathClip != null)
+        {
+            audioSource.PlayOneShot(deathClip);
+            return;
+        }
+        if (cachedDeathWailClip == null)
+        {
+            const int sr = 22050;
+            const float dur = 1.15f;
+            int n = Mathf.RoundToInt(sr * dur);
+            float[] d = new float[n];
+            uint rng = 0x44332211u;
+            for (int i = 0; i < n; i++)
+            {
+                float t = i / (float)sr;
+                float env = Mathf.Clamp01(t / 0.03f) * Mathf.Exp(-t * 2.4f);
+                float freq = Mathf.Lerp(360f, 75f, t / dur);
+                float wail = Mathf.Sin(2f * Mathf.PI * freq * t) * 0.45f
+                           + Mathf.Sin(2f * Mathf.PI * (freq * 1.41f) * t) * 0.30f;
+                rng = rng * 1664525u + 1013904223u;
+                float hiss = (((rng >> 9) / 4194303.5f) - 1f) * 0.28f;
+                d[i] = Mathf.Clamp((wail + hiss) * env * 1.25f, -1f, 1f);
+            }
+            cachedDeathWailClip = AudioClip.Create("EnemyDeathWail", n, 1, sr, false);
+            cachedDeathWailClip.SetData(d, 0);
+        }
+        audioSource.pitch = Random.Range(0.88f, 1.08f);
+        audioSource.PlayOneShot(cachedDeathWailClip, 0.72f);
     }
 
     // -------------------------------------------------------------------------

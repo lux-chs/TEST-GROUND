@@ -38,6 +38,7 @@ public class ObjectiveDirectionalIndicator : MonoBehaviour
     private readonly List<Vector3> rawPathWaypoints = new List<Vector3>(32);
     private readonly List<Vector3> smoothedWaypoints = new List<Vector3>(64);
     private readonly List<Vector3> cachedCabinWaypoints = new List<Vector3>(32);
+    private readonly List<Vector3> tempOutdoorRoute = new List<Vector3>(24);
     private readonly Vector3[] trailPoints = new Vector3[TrailSampleCount];
     private readonly float[] smoothedHeights = new float[TrailSampleCount];
     private Vector3 lastPathQueryPlayerPos = new Vector3(9999f, 0f, 9999f);
@@ -640,7 +641,7 @@ public class ObjectiveDirectionalIndicator : MonoBehaviour
                     }
                 }
 
-                // If we routed out through the Main Door toward a distant outdoor objective, continue cleanly to targetWorldPos
+                // If we routed out through the Main Door toward a distant outdoor objective, follow the town road & store doors cleanly!
                 if (lastPathRoutedToMainDoorOut)
                 {
                     Vector3 doorOut = CabinNavigationGrid.MainDoorOutsideApproachWorld;
@@ -648,9 +649,19 @@ public class ObjectiveDirectionalIndicator : MonoBehaviour
                     {
                         outPts.Add(doorOut);
                     }
+                    if (!targetInCabin && HarborPathwayBuilder.TryBuildOutdoorTownRoute(doorOut, targetWorldPos, tempOutdoorRoute))
+                    {
+                        for (int i = 0; i < tempOutdoorRoute.Count; i++)
+                        {
+                            Vector3 owp = tempOutdoorRoute[i];
+                            if (Vector2.Distance(new Vector2(outPts[outPts.Count - 1].x, outPts[outPts.Count - 1].z), new Vector2(owp.x, owp.z)) > 0.55f)
+                            {
+                                outPts.Add(owp);
+                            }
+                        }
+                    }
                 }
-
-                if (!targetInCabin)
+                else if (!targetInCabin)
                 {
                     if (Vector2.Distance(new Vector2(outPts[outPts.Count - 1].x, outPts[outPts.Count - 1].z), new Vector2(targetWorldPos.x, targetWorldPos.z)) > 0.6f)
                     {
@@ -667,12 +678,27 @@ public class ObjectiveDirectionalIndicator : MonoBehaviour
             lastPathQueryMode = 0;
         }
 
-        // Outdoors path (starts at playerPos and advances smoothly along the polyline; adds pier entrance detour if needed)
+        // Outdoors path: use the live town road & store-doorway router so the ribbon NEVER cuts through Cabin_House or store walls!
         outPts.Add(playerPos);
+
+        bool onBoat = BoatController.ActiveBoat != null && BoatController.ActiveBoat.IsPlayerAboard;
+        bool inOpenSea = onBoat || playerPos.z > BlackwaterWaterPhysics.ShorelineZ + 2.5f;
+        if (!inOpenSea && HarborPathwayBuilder.TryBuildOutdoorTownRoute(playerPos, targetWorldPos, tempOutdoorRoute))
+        {
+            for (int i = 0; i < tempOutdoorRoute.Count; i++)
+            {
+                Vector3 wp = tempOutdoorRoute[i];
+                if (Vector2.Distance(new Vector2(outPts[outPts.Count - 1].x, outPts[outPts.Count - 1].z), new Vector2(wp.x, wp.z)) > 0.55f)
+                {
+                    outPts.Add(wp);
+                }
+            }
+            if (outPts.Count >= 2) return;
+        }
 
         bool playerOnPier = playerPos.z > 7.4f && Mathf.Abs(playerPos.x) < 2.6f;
         bool targetOnPier = targetWorldPos.z > 7.4f && Mathf.Abs(targetWorldPos.x) < 2.6f;
-        if (playerOnPier != targetOnPier)
+        if (!inOpenSea && playerOnPier != targetOnPier)
         {
             Vector3 pierGate = new Vector3(0f, 0.48f, 6.2f);
             if (Vector2.Distance(new Vector2(playerPos.x, playerPos.z), new Vector2(pierGate.x, pierGate.z)) > 1.2f)
@@ -981,111 +1007,152 @@ public class ObjectiveDirectionalIndicator : MonoBehaviour
 
         InsanityManager mgr = InsanityManager.Instance;
         BlackwaterLoopManager loop = BlackwaterLoopManager.Instance;
+        DeadweightInventory inv = DeadweightInventory.Instance;
+        BoatController boat = BoatController.ActiveBoat != null ? BoatController.ActiveBoat : FindAnyObjectByType<BoatController>();
+        FishBoxChest cooler = FishBoxChest.Instance != null ? FishBoxChest.Instance : FindAnyObjectByType<FishBoxChest>();
         int day = mgr != null ? mgr.currentDay : (loop != null ? loop.currentDay : 1);
+        bool onBoat = boat != null && boat.IsPlayerAboard;
 
         // 1. After Boss defeat & truth reveal -> guide straight to Basement Door
         if (mgr != null && (mgr.IsPeaceRestored || mgr.IsBossDefeated))
         {
-            if (cachedBasementDoor != null)
+            if (onBoat && !boat.IsNearPier)
             {
-                activeTargets.Add(new ObjectiveTarget
-                {
-                    worldPos = cachedBasementDoor.transform.position + Vector3.up * 1.4f,
-                    label = "BASEMENT DOOR",
-                    color = new Color(0.95f, 0.84f, 0.48f, 1f)
-                });
+                AddTarget(new Vector3(0f, 0.6f, 12.5f), "HARBOR PIER (DOCK BOAT)", new Color(0.95f, 0.84f, 0.48f, 1f));
+            }
+            else if (cachedBasementDoor != null)
+            {
+                AddTarget(cachedBasementDoor.transform.position + Vector3.up * 1.4f, "BASEMENT DOOR", new Color(0.95f, 0.84f, 0.48f, 1f));
             }
             return;
         }
 
-        // 2. Active phase story objective first (primary path trail)
-        if (mgr != null)
+        // 2. Active Boss fight -> keep screen clear so directional enemy arrows track the Boss
+        if (mgr != null && mgr.IsBossActive)
         {
-            switch (mgr.CurrentPhase)
-            {
-                case InsanityManager.DailyPhase.Morning_FreeRoam:
-                    if (TryFindNpcPos(HarborNPC.NPCRole.ForemanVance_QuestGiver, out Vector3 vanceStartPos))
-                    {
-                        activeTargets.Add(new ObjectiveTarget
-                        {
-                            worldPos = vanceStartPos,
-                            label = "FOREMAN VANCE",
-                            color = new Color(0.98f, 0.80f, 0.42f, 1f)
-                        });
-                    }
-                    break;
-
-                case InsanityManager.DailyPhase.Sunset_QuestActive:
-                    FishBoxChest cooler = FishBoxChest.Instance;
-                    if (cooler == null) cooler = FindAnyObjectByType<FishBoxChest>();
-                    if (cooler != null && !cooler.IsCarriedByPlayer && !cooler.IsOnBoat)
-                    {
-                        activeTargets.Add(new ObjectiveTarget
-                        {
-                            worldPos = cooler.transform.position + Vector3.up * 0.6f,
-                            label = "FISH COOLER",
-                            color = new Color(0.42f, 0.86f, 0.98f, 1f)
-                        });
-                    }
-                    break;
-
-                case InsanityManager.DailyPhase.Night_TurnInRequired:
-                    if (TryFindNpcPos(HarborNPC.NPCRole.ForemanVance_QuestGiver, out Vector3 vanceTurnInPos))
-                    {
-                        activeTargets.Add(new ObjectiveTarget
-                        {
-                            worldPos = vanceTurnInPos,
-                            label = "FOREMAN VANCE (TURN IN)",
-                            color = new Color(0.98f, 0.80f, 0.42f, 1f)
-                        });
-                    }
-                    break;
-
-                case InsanityManager.DailyPhase.Night_ReadyToSleep:
-                    if (cachedBedZone != null)
-                    {
-                        activeTargets.Add(new ObjectiveTarget
-                        {
-                            worldPos = cachedBedZone.transform.position + Vector3.up * 1.0f,
-                            label = "CABIN BED",
-                            color = new Color(0.70f, 0.88f, 1.0f, 1f)
-                        });
-                    }
-                    break;
-            }
+            return;
         }
 
-        // 3. Day 3+ newly unlocked NPCs (secondary beacons / trail when unclaimed)
+        // 3. DAY 3+ ESSENTIAL SURVIVAL GEAR PRIORITY (ALWAYS before Foreman Vance so new players NEVER enter night without a gun or pills!)
         if (day >= 3 && loop != null)
         {
-            if (!loop.gunUnlocked && TryFindNpcPos(HarborNPC.NPCRole.RustyPete_Gunsmith, out Vector3 petePos))
+            bool needsGun = !loop.gunUnlocked;
+            bool needsPills = !loop.pillsUnlocked;
+            bool needsSpotlight = !loop.spotlightUnlocked
+                && (mgr == null || mgr.CurrentPhase == InsanityManager.DailyPhase.Morning_FreeRoam);
+
+            if (needsGun)
             {
-                activeTargets.Add(new ObjectiveTarget
+                if (onBoat && !boat.IsNearPier)
                 {
-                    worldPos = petePos,
-                    label = "RUSTY PETE (RIFLE)",
-                    color = new Color(0.42f, 0.86f, 1.0f, 1f)
-                });
+                    AddTarget(new Vector3(0f, 0.6f, 12.5f), "HARBOR PIER (GET RIFLE FIRST)", new Color(0.42f, 0.86f, 1.0f, 1f));
+                }
+                else if (TryFindNpcPos(HarborNPC.NPCRole.RustyPete_Gunsmith, out Vector3 petePos))
+                {
+                    AddTarget(petePos, "PRIORITY: RUSTY PETE (GET RIFLE)", new Color(0.42f, 0.86f, 1.0f, 1f));
+                }
             }
-            if (!loop.pillsUnlocked && TryFindNpcPos(HarborNPC.NPCRole.Barnaby_Shopkeeper, out Vector3 barnabyPos))
+
+            if (needsPills)
             {
-                activeTargets.Add(new ObjectiveTarget
+                if (TryFindNpcPos(HarborNPC.NPCRole.Barnaby_Shopkeeper, out Vector3 barnabyPos))
                 {
-                    worldPos = barnabyPos,
-                    label = "BARNABY (PILLS)",
-                    color = new Color(0.45f, 0.96f, 0.68f, 1f)
-                });
+                    AddTarget(barnabyPos, needsGun ? "NEXT: BARNABY (SANITY PILLS)" : "PRIORITY: BARNABY (GET PILLS)", new Color(0.45f, 0.96f, 0.68f, 1f));
+                }
             }
-            if (!loop.spotlightUnlocked && TryFindNpcPos(HarborNPC.NPCRole.SisterMara_Lighthouse, out Vector3 maraPos))
+
+            if (needsSpotlight && TryFindNpcPos(HarborNPC.NPCRole.SisterMara_Lighthouse, out Vector3 maraPos))
             {
-                activeTargets.Add(new ObjectiveTarget
+                Vector3 playerPos = cachedPlayer != null ? cachedPlayer.transform.position : Vector3.zero;
+                bool onLighthouseIsland = Vector2.Distance(
+                    new Vector2(playerPos.x, playerPos.z),
+                    new Vector2(BlackwaterTownBuilder.LighthouseIslandCenter.x, BlackwaterTownBuilder.LighthouseIslandCenter.z)) <= 22f;
+
+                if (!needsGun && !needsPills && !onBoat && !onLighthouseIsland && boat != null)
                 {
-                    worldPos = maraPos,
-                    label = "SISTER MARA (SPOTLIGHT)",
-                    color = new Color(1.0f, 0.82f, 0.36f, 1f)
-                });
+                    // Guide the player to the Boat first so they know to sail across to Sister Mara's Lighthouse Island!
+                    AddTarget(boat.transform.position + Vector3.up * 1.1f, "BOARD BOAT (SAIL TO SISTER MARA)", new Color(1.0f, 0.82f, 0.36f, 1f));
+                }
+                AddTarget(maraPos, "SISTER MARA (BOAT SPOTLIGHT)", new Color(1.0f, 0.82f, 0.36f, 1f));
             }
         }
+
+        // 4. Phase-specific prioritized objectives
+        if (mgr == null) return;
+
+        switch (mgr.CurrentPhase)
+        {
+            case InsanityManager.DailyPhase.Morning_FreeRoam:
+                // Grab Fish Cooler first if still sitting on the cabin table (only when no higher Day 3 survival priority)
+                if (cooler != null && cooler.CurrentState == FishBoxChest.BoxState.PlacedOnGround && activeTargets.Count == 0)
+                {
+                    AddTarget(cooler.transform.position + Vector3.up * 0.6f, "FISH COOLER (PICK UP)", new Color(0.42f, 0.86f, 0.98f, 1f));
+                }
+
+                // If player woke up with unsold fish in cooler, guide to Barnaby first to sell & afford upgrades
+                if (inv != null && inv.CaughtItems.Count > 0 && TryFindNpcPos(HarborNPC.NPCRole.Barnaby_Shopkeeper, out Vector3 sellPos))
+                {
+                    AddTarget(sellPos, "BARNABY (SELL FISH & UPGRADES)", new Color(0.45f, 0.96f, 0.68f, 1f));
+                }
+
+                if (TryFindNpcPos(HarborNPC.NPCRole.ForemanVance_QuestGiver, out Vector3 vanceStartPos))
+                {
+                    AddTarget(vanceStartPos, "FOREMAN VANCE (START SHIFT)", new Color(0.98f, 0.80f, 0.42f, 1f));
+                }
+                break;
+
+            case InsanityManager.DailyPhase.Sunset_QuestActive:
+                // Low sanity warning on Day 3+ with 0 pills when still on land
+                if (day >= 3 && loop != null && loop.pillsUnlocked && loop.sanityPills <= 0 && mgr.SanityPercent <= 35f && !onBoat)
+                {
+                    if (TryFindNpcPos(HarborNPC.NPCRole.Barnaby_Shopkeeper, out Vector3 pillPos))
+                    {
+                        AddTarget(pillPos, "LOW SANITY: BARNABY (BUY PILLS)", new Color(0.45f, 0.96f, 0.68f, 1f));
+                    }
+                }
+
+                if (cooler != null && !cooler.IsCarriedByPlayer && !cooler.IsOnBoat)
+                {
+                    AddTarget(cooler.transform.position + Vector3.up * 0.6f, "FISH COOLER (PICK UP)", new Color(0.42f, 0.86f, 0.98f, 1f));
+                }
+                else if (boat != null && !onBoat)
+                {
+                    AddTarget(boat.transform.position + Vector3.up * 1.1f, "FISHING BOAT (BOARD)", new Color(0.52f, 0.88f, 1.0f, 1f));
+                }
+                else if (onBoat && !boat.IsInDeepWater && !mgr.IsBossCatchReady)
+                {
+                    AddTarget(new Vector3(4.5f, 0.6f, 38.0f), "DEEP WATER FISHING GROUNDS", new Color(0.42f, 0.86f, 0.98f, 1f));
+                }
+                break;
+
+            case InsanityManager.DailyPhase.Night_TurnInRequired:
+                if (onBoat && !boat.IsNearPier)
+                {
+                    AddTarget(new Vector3(0f, 0.6f, 12.5f), "HARBOR PIER (DOCK BOAT)", new Color(0.98f, 0.80f, 0.42f, 1f));
+                }
+                if (TryFindNpcPos(HarborNPC.NPCRole.ForemanVance_QuestGiver, out Vector3 vanceTurnInPos))
+                {
+                    AddTarget(vanceTurnInPos, "FOREMAN VANCE (TURN IN SHIFT)", new Color(0.98f, 0.80f, 0.42f, 1f));
+                }
+                break;
+
+            case InsanityManager.DailyPhase.Night_ReadyToSleep:
+                if (onBoat && !boat.IsNearPier)
+                {
+                    AddTarget(new Vector3(0f, 0.6f, 12.5f), "HARBOR PIER (DOCK BOAT)", new Color(0.70f, 0.88f, 1.0f, 1f));
+                }
+                if (cachedBedZone != null)
+                {
+                    AddTarget(cachedBedZone.transform.position + Vector3.up * 1.0f, "CABIN BED (SLEEP)", new Color(0.70f, 0.88f, 1.0f, 1f));
+                }
+                break;
+        }
+    }
+
+    private void AddTarget(Vector3 pos, string label, Color color)
+    {
+        if (activeTargets.Count >= MaxTargets) return;
+        activeTargets.Add(new ObjectiveTarget { worldPos = pos, label = label, color = color });
     }
 
     private bool TryFindNpcPos(HarborNPC.NPCRole role, out Vector3 pos)

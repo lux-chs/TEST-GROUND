@@ -396,9 +396,9 @@ public class DeadweightAutoSave : MonoBehaviour
             mgr.RestoreFromAutoSave(
                 day: data.currentDay,
                 phase: restoredPhase,
-                catchesToday: data.catchesToday,
-                targetCatchesToday: data.targetCatchesToday,
-                totalCatches: data.totalCatches,
+                catchesTodayVal: data.catchesToday,
+                targetCatchesTodayVal: data.targetCatchesToday,
+                totalCatchesVal: data.totalCatches,
                 quotaMet: data.quotaMetToday,
                 questTurnedIn: data.questTurnedInToday,
                 insanityVal: data.insanity,

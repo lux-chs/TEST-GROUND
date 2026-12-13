@@ -5,6 +5,7 @@ public class EnemySpawner : MonoBehaviour
 {
     [Header("References")]
     public GameObject enemyPrefab;
+    public GameObject robberEnemyPrefab;
     public Transform playerTransform;
     public List<Transform> shorelineSpawnPoints = new List<Transform>();
 
@@ -410,8 +411,25 @@ public class EnemySpawner : MonoBehaviour
         }
 
         Vector3 spawnPos = ChooseSpawnPosition(out bool spawnedInWater);
-        GameObject enemyObj = enemyPrefab != null
-            ? Instantiate(enemyPrefab, spawnPos, Quaternion.identity)
+
+        // On Day 4 & Day 5, mix in the real 3D Cabin Intruder (Robber) enemy alongside Drowned Shadows!
+        bool spawnRobberVariant = !spawnedInWater && currentDay >= 4 && Random.value < 0.38f;
+        GameObject resolvedPrefab = null;
+        if (spawnRobberVariant)
+        {
+            resolvedPrefab = robberEnemyPrefab != null
+                ? robberEnemyPrefab
+                : Resources.Load<GameObject>("Deadweight/Robber_Enemy");
+        }
+        if (resolvedPrefab == null)
+        {
+            resolvedPrefab = enemyPrefab != null
+                ? enemyPrefab
+                : Resources.Load<GameObject>("Deadweight/Shadow_Enemy");
+        }
+
+        GameObject enemyObj = resolvedPrefab != null
+            ? Instantiate(resolvedPrefab, spawnPos, Quaternion.identity)
             : CreatePlaceholderShadowEnemy(spawnPos);
 
         ShadowEnemy enemy = enemyObj.GetComponent<ShadowEnemy>();

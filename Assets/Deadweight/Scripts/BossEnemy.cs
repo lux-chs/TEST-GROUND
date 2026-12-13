@@ -3,31 +3,61 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
 
+/// <summary>
+/// Full 3-Act horror Boss Fight ("THE DROWNING ECHO") powered by the real 3D ORIG CHAR BossMonster rig
+/// and Boss_Monster.controller Humanoid animations, with automatic Story / Standard / Nightmare scaling:
+/// - Story: 2 Acts (accessible health & speed, no fake-out resurrection)
+/// - Standard: 3 Acts (tough health built to challenge fully upgraded rifles, fast pursuit, fake-out defeat
+///   at the end of Act II followed by a shocking Act III health regeneration & terrifying rage awakening!)
+/// - Nightmare: 3 Acts (brutal health, full 100% Act III regeneration, relentless speed & double-lunge combos)
+/// </summary>
 public class BossEnemy : MonoBehaviour, IDamageable
 {
     public static readonly List<BossEnemy> ActiveBosses = new List<BossEnemy>();
-    private static AudioClip cachedBreachRoarClip;
+    public static bool IsAnyBossDying { get; private set; }
 
-    [Header("Boss Identity & Stats")]
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetBossStatics()
+    {
+        ActiveBosses.Clear();
+        IsAnyBossDying = false;
+    }
+    private static AudioClip cachedBreachRoarClip;
+    private static AudioClip cachedHeavySmashClip;
+    private static AudioClip cachedSlashClip;
+    private static AudioClip cachedDeathClip;
+
+    [Header("Boss Identity & 3-Act Titles")]
+    public string act1DisplayName = "THE DROWNING ECHO  —  ACT I";
+    public string act2DisplayName = "THE DROWNING ECHO  —  ACT II: UNLEASHED";
+    public string act3DisplayName = "THE DROWNING ECHO  —  ACT III: RESURRECTED";
     public string bossDisplayName = "THE DROWNING ECHO";
     public string phase2DisplayName = "THE DROWNING ECHO — HIS WIFE";
-    public float maxHealth = 350f;
-    public float moveSpeed = 3.6f;
-    public float phase2SpeedMultiplier = 1.35f;
-    public float rotationSpeed = 7f;
-    public float attackRange = 2.2f;
-    public float boatAttackRange = 3.35f;
-    public float attackDamage = 24f;
-    public float attackCooldown = 1.5f;
 
-    [Header("Over-Water Lunge")]
-    public float lungeInterval = 6.2f;
-    public float phase2LungeInterval = 4.2f;
-    public float lungeSpeed = 12.0f;
-    public float lungeDuration = 0.58f;
-    public float lungeArcHeight = 1.70f;
-    public float lungeTelegraphDuration = 0.44f;
-    public float waterGlideSubmergeOffset = 0.45f;
+    [Header("Standard Baseline Stats (Auto-scaled by Difficulty)")]
+    public float maxHealth = 5600f;
+    public float act3RegenHealth = 4400f;
+    public float moveSpeed = 6.2f;
+    public float act2SpeedMultiplier = 1.30f;
+    public float act3SpeedMultiplier = 1.50f;
+    public float rotationSpeed = 11.0f;
+    public float attackRange = 2.65f;
+    public float boatAttackRange = 5.15f;
+    public float attackDamage = 24f;
+    public float act3AttackDamage = 30f;
+    public float attackCooldown = 1.25f;
+    public float act2AttackCooldown = 0.98f;
+    public float act3AttackCooldown = 0.80f;
+
+    [Header("Over-Water Lunge & Heavy Smash")]
+    public float lungeInterval = 4.6f;
+    public float act2LungeInterval = 3.3f;
+    public float act3LungeInterval = 2.45f;
+    public float lungeSpeed = 16.5f;
+    public float lungeDuration = 0.50f;
+    public float lungeArcHeight = 1.85f;
+    public float lungeTelegraphDuration = 0.36f;
+    public float waterGlideSubmergeOffset = 0.35f;
     public LayerMask groundMask = ~0;
 
     [Header("Optional References")]
@@ -38,37 +68,48 @@ public class BossEnemy : MonoBehaviour, IDamageable
     public AudioClip phase2RoarClip;
 
     private float currentHealth;
-    private Transform targetPlayer;
-    private PlayerHealth playerHealth;
-    private float nextAttackTime;
-    private float nextLungeTime;
+    private float currentActMaxHealth;
+    private int currentAct = 1; // 1, 2, or 3
+    private bool hasAct3Resurrection = true;
+    private bool allowDoubleLungeInAct3;
     private bool isPhase2;
     private bool isDefeated;
     private bool isLunging;
     private bool isBreachingIntro;
+    private bool isTransitioningAct;
     private bool bossBarShown;
     private bool cameraLockedByBreach;
+    private int attacksPerformedCount;
+
+    private Transform targetPlayer;
+    private PlayerHealth playerHealth;
+    private float nextAttackTime;
+    private float nextLungeTime;
     private Renderer[] cachedRenderers;
     private Color[] baseColors;
+    private EnemyHorrorMotionOverlay horrorOverlay;
 
-    // 2-Phase visual rig (Phase 1: Normal Ghost Form -> Phase 2: Wife's Face Reveal)
+    // Visual aura & optional Truth-Cutscene wife-form reveal
     private bool hasCustomCharacterModel;
     private GameObject phase1GhostFormRoot;
     private GameObject phase2WifeFaceRoot;
+    private GameObject cutsceneWifeModel;
+    private GameObject bossMonsterModel;
     private Light bossFaceLight;
-    private Material wifeFaceTextureMat;
-    private Texture2D wifeFacePortraitTex;
 
     // Animated water wake / breach splash ripple rings
     private LineRenderer wakeRippleRing;
     private Material wakeRippleMaterial;
     private float wakeRippleTimer;
     private float wakeRippleDuration = 1.0f;
-    private float wakeRippleMaxRadius = 2.2f;
-    private Color wakeRippleColor = new Color(0.85f, 0.22f, 0.24f, 0.78f);
+    private float wakeRippleMaxRadius = 2.4f;
+    private Color wakeRippleColor = new Color(0.90f, 0.18f, 0.20f, 0.82f);
 
     public bool IsDefeated => isDefeated;
-    public bool IsBreachingIntro => isBreachingIntro;
+    public bool IsBreachingIntro => isBreachingIntro || isTransitioningAct;
+    public bool IsPhase2 => isPhase2;
+    public int CurrentAct => currentAct;
+    public bool HasAct3Resurrection => hasAct3Resurrection;
 
     void OnEnable()
     {
@@ -88,6 +129,7 @@ public class BossEnemy : MonoBehaviour, IDamageable
     void OnDestroy()
     {
         ActiveBosses.Remove(this);
+        if (ActiveBosses.Count == 0) IsAnyBossDying = false;
         if (cameraLockedByBreach)
         {
             BlackwaterInputGuard.IsCameraTransitionActive = false;
@@ -95,17 +137,101 @@ public class BossEnemy : MonoBehaviour, IDamageable
         }
         if (wakeRippleRing != null) Destroy(wakeRippleRing.gameObject);
         if (wakeRippleMaterial != null) Destroy(wakeRippleMaterial);
-        if (wifeFaceTextureMat != null) Destroy(wifeFaceTextureMat);
-        if (wifeFacePortraitTex != null) Destroy(wifeFacePortraitTex);
     }
 
     void Awake()
     {
+        ApplyDifficultyProfile(DeadweightMenuLobby.ActiveDifficulty);
+        currentAct = 1;
+        currentActMaxHealth = maxHealth;
         currentHealth = maxHealth;
+
         if (animator == null) animator = GetComponentInChildren<Animator>();
-        BuildTwoPhaseAppearanceRig();
+        if (animator != null)
+        {
+            animator.applyRootMotion = false;
+            animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+        }
+        horrorOverlay = GetComponent<EnemyHorrorMotionOverlay>();
+        if (horrorOverlay == null) horrorOverlay = gameObject.AddComponent<EnemyHorrorMotionOverlay>();
+        horrorOverlay.isBossEntity = true;
+
+        BuildAppearanceRig();
         RefreshCachedRenderers();
         CreateWakeRippleRing();
+    }
+
+    /// <summary>
+    /// Automatically tunes Boss health, speed, attack tempo, lunges, and 3-Act Resurrection
+    /// based on the active lobby difficulty tier (Standard is the 3-Act baseline).
+    /// </summary>
+    public void ApplyDifficultyProfile(DeadweightMenuLobby.DifficultyTier difficulty)
+    {
+        switch (difficulty)
+        {
+            case DeadweightMenuLobby.DifficultyTier.Story:
+                // Accessible 2-Act narrative encounter (no fake-out health regeneration)
+                hasAct3Resurrection = false;
+                allowDoubleLungeInAct3 = false;
+                maxHealth = 2400f;
+                act3RegenHealth = 0f;
+                moveSpeed = 4.65f;
+                act2SpeedMultiplier = 1.22f;
+                act3SpeedMultiplier = 1.30f;
+                attackDamage = 15f;
+                act3AttackDamage = 18f;
+                attackCooldown = 1.58f;
+                act2AttackCooldown = 1.28f;
+                act3AttackCooldown = 1.12f;
+                lungeInterval = 5.4f;
+                act2LungeInterval = 4.1f;
+                act3LungeInterval = 3.6f;
+                lungeSpeed = 14.0f;
+                lungeTelegraphDuration = 0.46f;
+                break;
+
+            case DeadweightMenuLobby.DifficultyTier.Nightmare:
+                // Brutal 3-Act Nightmare: massive HP, FULL 100% Act III resurrection, blistering speed & double-lunges!
+                hasAct3Resurrection = true;
+                allowDoubleLungeInAct3 = true;
+                maxHealth = 7800f;
+                act3RegenHealth = 6800f;
+                moveSpeed = 7.25f;
+                act2SpeedMultiplier = 1.36f;
+                act3SpeedMultiplier = 1.58f;
+                attackDamage = 32f;
+                act3AttackDamage = 40f;
+                attackCooldown = 0.98f;
+                act2AttackCooldown = 0.78f;
+                act3AttackCooldown = 0.64f;
+                lungeInterval = 3.4f;
+                act2LungeInterval = 2.45f;
+                act3LungeInterval = 1.85f;
+                lungeSpeed = 20.0f;
+                lungeTelegraphDuration = 0.28f;
+                break;
+
+            default:
+                // Standard: Challenging 3-Act horror climax designed to test a fully upgraded Heavy Magnum Rifle!
+                hasAct3Resurrection = true;
+                allowDoubleLungeInAct3 = false;
+                maxHealth = 5600f;
+                act3RegenHealth = 4400f;
+                moveSpeed = 6.20f;
+                act2SpeedMultiplier = 1.30f;
+                act3SpeedMultiplier = 1.50f;
+                attackDamage = 24f;
+                act3AttackDamage = 30f;
+                attackCooldown = 1.20f;
+                act2AttackCooldown = 0.92f;
+                act3AttackCooldown = 0.76f;
+                lungeInterval = 4.3f;
+                act2LungeInterval = 3.10f;
+                act3LungeInterval = 2.25f;
+                lungeSpeed = 17.5f;
+                lungeTelegraphDuration = 0.34f;
+                break;
+        }
     }
 
     private void RefreshCachedRenderers()
@@ -116,31 +242,41 @@ public class BossEnemy : MonoBehaviour, IDamageable
         {
             if (cachedRenderers[i] == null) continue;
             Material mat = cachedRenderers[i].material;
-            if (mat.HasProperty("_BaseColor"))
-            {
-                baseColors[i] = mat.GetColor("_BaseColor");
-            }
-            else if (mat.HasProperty("_Color"))
-            {
-                baseColors[i] = mat.color;
-            }
-            else
-            {
-                baseColors[i] = Color.white;
-            }
+            if (mat.HasProperty("_BaseColor")) baseColors[i] = mat.GetColor("_BaseColor");
+            else if (mat.HasProperty("_Color")) baseColors[i] = mat.color;
+            else baseColors[i] = Color.white;
         }
     }
 
     void Start()
     {
         CachePlayerReferences();
-        nextLungeTime = Time.time + lungeInterval * 0.85f;
+        nextLungeTime = Time.time + lungeInterval * 0.72f;
+        SetAnimatorInt("ActIndex", currentAct);
 
         if (!isBreachingIntro && !bossBarShown)
         {
             bossBarShown = true;
-            DeadweightHUD.Instance?.ShowBossBar(bossDisplayName, currentHealth, maxHealth);
+            ShowCurrentActBossBar();
         }
+    }
+
+    private void ShowCurrentActBossBar()
+    {
+        string title = currentAct switch
+        {
+            1 => hasAct3Resurrection ? act1DisplayName : bossDisplayName,
+            2 => hasAct3Resurrection ? act2DisplayName : phase2DisplayName,
+            _ => act3DisplayName
+        };
+        Color barCol = currentAct switch
+        {
+            1 => new Color(0.76f, 0.14f, 0.18f, 1f),
+            2 => new Color(0.92f, 0.24f, 0.12f, 1f),
+            _ => new Color(1.00f, 0.06f, 0.14f, 1f)
+        };
+        DeadweightHUD.Instance?.ShowBossBar(title, currentHealth, currentActMaxHealth);
+        DeadweightHUD.Instance?.SetBossBarAccent(barCol, title);
     }
 
     private void CachePlayerReferences()
@@ -156,7 +292,7 @@ public class BossEnemy : MonoBehaviour, IDamageable
 
     /// <summary>
     /// Dramatically breaches the Boss up out of the dark water with churning ripples,
-    /// splash spray droplets, roar audio, and a brief cinematic camera beat before combat begins.
+    /// splash spray droplets, roar animation, face flash, and cinematic camera beat.
     /// </summary>
     public void StartWaterBreachIntro(Vector3 breachWorldPos, Transform player)
     {
@@ -180,7 +316,6 @@ public class BossEnemy : MonoBehaviour, IDamageable
         Vector3 surfacePos = new Vector3(breachPos.x, waveY - waterGlideSubmergeOffset, breachPos.z);
         Vector3 underwaterPos = new Vector3(breachPos.x, waveY - 3.65f, breachPos.z);
 
-        // Face the player immediately from beneath the surface
         Vector3 toPlayer = targetPlayer != null ? (targetPlayer.position - surfacePos) : Vector3.back;
         toPlayer.y = 0f;
         Quaternion facePlayerRot = toPlayer.sqrMagnitude > 0.001f
@@ -189,7 +324,6 @@ public class BossEnemy : MonoBehaviour, IDamageable
 
         transform.SetPositionAndRotation(underwaterPos, facePlayerRot * Quaternion.Euler(-22f, 0f, 0f));
 
-        // Take brief cinematic camera beat (safe with both ThirdPersonOrbitCamBasic and BoatController)
         Camera cam = Camera.main;
         ThirdPersonOrbitCamBasic orbitCam = cam != null ? cam.GetComponent<ThirdPersonOrbitCamBasic>() : null;
         bool orbitWasEnabled = orbitCam != null && orbitCam.enabled;
@@ -204,13 +338,13 @@ public class BossEnemy : MonoBehaviour, IDamageable
             if (orbitCam != null) orbitCam.enabled = false;
         }
 
-        // Phase 1 (0.00 - 0.45s): Water churn & surface boil before she breaks through
-        SpawnTransientSplashRing(new Vector3(breachPos.x, waveY + 0.04f, breachPos.z), 3.4f, 0.95f, new Color(0.92f, 0.22f, 0.22f, 0.92f), 0.10f);
-        TriggerWakeRipple(2.8f, 0.70f, new Color(0.88f, 0.94f, 1.0f, 0.88f));
-        PlayBreachRoar();
+        // Phase 1: Churning boil before eruption
+        SpawnTransientSplashRing(new Vector3(breachPos.x, waveY + 0.04f, breachPos.z), 3.6f, 0.95f, new Color(0.95f, 0.18f, 0.20f, 0.94f), 0.11f);
+        TriggerWakeRipple(3.0f, 0.72f, new Color(0.88f, 0.94f, 1.0f, 0.90f));
+        PlayBreachRoar(0.85f);
 
-        Vector3 lookTargetChurn = new Vector3(breachPos.x, waveY + 0.95f, breachPos.z);
-        float churnDur = 0.45f;
+        Vector3 lookTargetChurn = new Vector3(breachPos.x, waveY + 1.15f, breachPos.z);
+        float churnDur = 0.44f;
         float t = 0f;
         while (t < churnDur)
         {
@@ -219,21 +353,25 @@ public class BossEnemy : MonoBehaviour, IDamageable
             if (canDriveCam)
             {
                 Quaternion targetLook = Quaternion.LookRotation((lookTargetChurn - savedCamPos).normalized, Vector3.up);
-                Vector3 tremor = Random.insideUnitSphere * (0.04f * s);
-                cam.transform.position = savedCamPos + tremor;
-                cam.transform.rotation = Quaternion.Slerp(savedCamRot, targetLook, s * 0.85f);
+                cam.transform.position = savedCamPos + Random.insideUnitSphere * (0.05f * s);
+                cam.transform.rotation = Quaternion.Slerp(savedCamRot, targetLook, s * 0.88f);
             }
             yield return null;
         }
 
-        // Phase 2 (0.45 - 1.48s): Explosive water breach rise + splash rings & spray droplets!
-        SpawnTransientSplashRing(new Vector3(breachPos.x, waveY + 0.05f, breachPos.z), 5.2f, 1.15f, new Color(0.86f, 0.94f, 1.0f, 0.95f), 0.14f);
-        SpawnTransientSplashRing(new Vector3(breachPos.x, waveY + 0.06f, breachPos.z), 3.8f, 0.85f, new Color(0.95f, 0.20f, 0.18f, 0.90f), 0.11f);
-        SpawnWaterSprayBurst(new Vector3(breachPos.x, waveY + 0.05f, breachPos.z), dropletCount: 16, upwardForce: 5.8f, spreadRadius: 2.6f);
-        DeadweightHUD.Instance?.TriggerJumpscareFlash(0.68f);
+        // Phase 2: Explosive water breach + predatory clawing surge + ultra-fast scary Boss face flash!
+        // (Use swimming + forward claw swipe instead of arms-up Y-pose so breach looks menacing!)
+        SetAnimatorBool("IsSwimming", true);
+        SetAnimatorFloat("Speed", 1.2f);
+        SetAnimatorTrigger("HeavyAttack");
+        horrorOverlay?.PlaySpawnMistVfx(new Vector3(breachPos.x, waveY + 0.2f, breachPos.z), isCrimson: true);
+        SpawnTransientSplashRing(new Vector3(breachPos.x, waveY + 0.05f, breachPos.z), 5.6f, 1.20f, new Color(0.86f, 0.94f, 1.0f, 0.96f), 0.15f);
+        SpawnTransientSplashRing(new Vector3(breachPos.x, waveY + 0.06f, breachPos.z), 4.2f, 0.90f, new Color(0.98f, 0.16f, 0.16f, 0.92f), 0.12f);
+        SpawnWaterSprayBurst(new Vector3(breachPos.x, waveY + 0.05f, breachPos.z), dropletCount: 20, upwardForce: 6.4f, spreadRadius: 2.9f);
+        Day2ScreenJumpscare.TriggerFace(Day2ScreenJumpscare.JumpscareFace.Boss, duration: 0.44f, customWhisper: null, intensity: 1.18f, showWhisperNotification: false);
 
-        Vector3 crestPos = new Vector3(breachPos.x, waveY + 0.65f, breachPos.z);
-        float riseDur = 0.68f;
+        Vector3 crestPos = new Vector3(breachPos.x, waveY + 0.72f, breachPos.z);
+        float riseDur = 0.65f;
         t = 0f;
         while (t < riseDur)
         {
@@ -241,22 +379,21 @@ public class BossEnemy : MonoBehaviour, IDamageable
             float u = Mathf.Clamp01(t / riseDur);
             float easeOut = 1f - (1f - u) * (1f - u) * (1f - u);
             transform.position = Vector3.Lerp(underwaterPos, crestPos, easeOut);
-            float leanBack = Mathf.Lerp(-26f, 6f, easeOut);
+            float leanBack = Mathf.Lerp(-24f, 5f, easeOut);
             transform.rotation = facePlayerRot * Quaternion.Euler(leanBack, 0f, 0f);
 
             if (canDriveCam)
             {
-                Vector3 bossFocus = transform.position + Vector3.up * 1.55f;
+                Vector3 bossFocus = transform.position + Vector3.up * 1.70f;
                 Quaternion focusRot = Quaternion.LookRotation((bossFocus - savedCamPos).normalized, Vector3.up);
-                float shakeAmp = Mathf.Lerp(0.11f, 0.02f, u);
-                cam.transform.position = savedCamPos + Random.insideUnitSphere * shakeAmp;
+                cam.transform.position = savedCamPos + Random.insideUnitSphere * Mathf.Lerp(0.12f, 0.02f, u);
                 cam.transform.rotation = Quaternion.Slerp(cam.transform.rotation, focusRot, Time.deltaTime * 11f);
             }
             yield return null;
         }
 
-        // Phase 3 (1.13 - 1.65s): Settle menacingly onto the live waves with a secondary splash ring
-        SpawnTransientSplashRing(new Vector3(breachPos.x, waveY + 0.05f, breachPos.z), 4.6f, 1.05f, new Color(0.84f, 0.92f, 0.98f, 0.88f), 0.10f);
+        // Phase 3: Settle onto the live waves
+        SpawnTransientSplashRing(new Vector3(breachPos.x, waveY + 0.05f, breachPos.z), 4.8f, 1.05f, new Color(0.84f, 0.92f, 0.98f, 0.90f), 0.11f);
         float settleDur = 0.42f;
         t = 0f;
         while (t < settleDur)
@@ -270,7 +407,7 @@ public class BossEnemy : MonoBehaviour, IDamageable
 
             if (canDriveCam)
             {
-                Vector3 bossFocus = transform.position + Vector3.up * 1.45f;
+                Vector3 bossFocus = transform.position + Vector3.up * 1.55f;
                 Quaternion focusRot = Quaternion.LookRotation((bossFocus - savedCamPos).normalized, Vector3.up);
                 cam.transform.position = Vector3.Lerp(cam.transform.position, savedCamPos, Time.deltaTime * 10f);
                 cam.transform.rotation = Quaternion.Slerp(cam.transform.rotation, focusRot, Time.deltaTime * 9f);
@@ -278,17 +415,15 @@ public class BossEnemy : MonoBehaviour, IDamageable
             yield return null;
         }
 
-        // Reveal Boss Health Bar & combat callout
         if (!bossBarShown)
         {
             bossBarShown = true;
-            DeadweightHUD.Instance?.ShowBossBar(bossDisplayName, currentHealth, maxHealth);
+            ShowCurrentActBossBar();
         }
         DeadweightHUD.Instance?.SetObjective("SURVIVE & FIGHT: Defeat the Manifestation (Swap to Rifle [3])");
-        DeadweightHUD.Instance?.ShowNotification("SHE BREACHED THE BLACK WATER!\nSwap to your Rifle [3] and fight!", 4.2f);
+        DeadweightHUD.Instance?.ShowNotification("SHE BREACHED THE BLACK WATER!\nSwap to your Rifle [3] — keep moving!", 4.2f);
 
-        // Hold confrontation beat briefly then smoothly hand camera control back to the player
-        yield return new WaitForSeconds(0.32f);
+        yield return new WaitForSeconds(0.26f);
 
         if (canDriveCam)
         {
@@ -305,16 +440,16 @@ public class BossEnemy : MonoBehaviour, IDamageable
             cameraLockedByBreach = false;
         }
 
-        nextLungeTime = Time.time + 3.6f;
-        nextAttackTime = Time.time + 0.9f;
+        nextLungeTime = Time.time + Mathf.Min(3.0f, lungeInterval * 0.72f);
+        nextAttackTime = Time.time + 0.75f;
         isBreachingIntro = false;
     }
 
     void Update()
     {
-        if (isDefeated || isBreachingIntro || targetPlayer == null || Time.timeScale == 0f)
+        if (isDefeated || isBreachingIntro || isTransitioningAct || EnemyKillSequence.IsPlaying || targetPlayer == null || Time.timeScale == 0f)
         {
-            UpdateWakeRippleRing(active: isBreachingIntro);
+            UpdateWakeRippleRing(active: isBreachingIntro || isTransitioningAct);
             return;
         }
 
@@ -332,10 +467,11 @@ public class BossEnemy : MonoBehaviour, IDamageable
             transform.rotation = Quaternion.Slerp(transform.rotation, lookRot, Time.deltaTime * rotationSpeed);
         }
 
-        // Over-water lunge available in BOTH Phase 1 (spaced) and Phase 2 (aggressive)
-        if (!isLunging && Time.time >= nextLungeTime && distance > effectiveAttackRange + 1.6f && distance <= 28f)
+        // Aggressive over-water/over-land lunge available across ALL Acts (fastest & deadliest in Act 3!)
+        float minLungeDist = effectiveAttackRange + (currentAct >= 3 ? 1.15f : 1.55f);
+        if (!isLunging && Time.time >= nextLungeTime && distance > minLungeDist && distance <= 34f)
         {
-            StartCoroutine(WaterLungeRoutine(effectiveAttackRange));
+            StartCoroutine(WaterLungeRoutine(effectiveAttackRange, canChainDoubleLunge: currentAct >= 3 && allowDoubleLungeInAct3));
             UpdateWakeRippleRing(active: IsOverWater(transform.position));
             return;
         }
@@ -346,17 +482,30 @@ public class BossEnemy : MonoBehaviour, IDamageable
             return;
         }
 
+        bool overWaterNow = IsOverWater(transform.position);
+        SetAnimatorBool("IsSwimming", overWaterNow && distance > effectiveAttackRange + 0.6f);
+
         if (distance > effectiveAttackRange)
         {
-            float spd = moveSpeed * (isPhase2 ? phase2SpeedMultiplier : 1f);
-            Vector3 nextPos = transform.position + toPlayer.normalized * (spd * Time.deltaTime);
+            float actMult = currentAct >= 3 ? act3SpeedMultiplier : (currentAct == 2 ? act2SpeedMultiplier : 1f);
+            float spd = moveSpeed * actMult;
+            // Subtle zig-zag flanking weave during Act 2/3 when mid-distance so she's harder to line up easy headshots on!
+            Vector3 moveDir = toPlayer.normalized;
+            if (currentAct >= 2 && distance > effectiveAttackRange + 2.2f && distance < 18f)
+            {
+                Vector3 rightPerp = Vector3.Cross(Vector3.up, moveDir);
+                float weaveAmp = currentAct >= 3 ? 0.42f : 0.24f;
+                float weaveFreq = currentAct >= 3 ? 3.4f : 2.2f;
+                moveDir = (moveDir + rightPerp * (Mathf.Sin(Time.time * weaveFreq) * weaveAmp)).normalized;
+            }
+
+            Vector3 nextPos = transform.position + moveDir * (spd * Time.deltaTime);
             nextPos = KeepOutsideBoatHull(nextPos, activeBoat, playerOnBoat);
             transform.position = SnapToGroundOrWater(nextPos);
-            SetAnimatorFloat("Speed", 1f);
+            SetAnimatorFloat("Speed", currentAct >= 3 ? 1.45f : (currentAct == 2 ? 1.22f : 1.0f));
         }
         else
         {
-            // Keep riding live waves smoothly even while in strike range beside the boat
             Vector3 holdPos = KeepOutsideBoatHull(transform.position, activeBoat, playerOnBoat);
             transform.position = SnapToGroundOrWater(holdPos);
             SetAnimatorFloat("Speed", 0f);
@@ -366,131 +515,138 @@ public class BossEnemy : MonoBehaviour, IDamageable
             }
         }
 
-        bool overWater = IsOverWater(transform.position);
-        if (overWater && wakeRippleTimer >= wakeRippleDuration * 0.65f)
+        if (overWaterNow && wakeRippleTimer >= wakeRippleDuration * 0.58f)
         {
-            TriggerWakeRipple(isPhase2 ? 2.45f : 1.95f, 0.85f, new Color(0.86f, 0.24f, 0.24f, 0.72f));
+            Color ripCol = currentAct >= 3
+                ? new Color(1.0f, 0.08f, 0.14f, 0.88f)
+                : new Color(0.88f, 0.22f, 0.24f, 0.76f);
+            TriggerWakeRipple(currentAct >= 3 ? 3.1f : (currentAct == 2 ? 2.55f : 2.0f), 0.78f, ripCol);
         }
-        UpdateWakeRippleRing(active: overWater);
+        UpdateWakeRippleRing(active: overWaterNow);
     }
 
-    private IEnumerator WaterLungeRoutine(float effectiveAttackRange)
+    private IEnumerator WaterLungeRoutine(float effectiveAttackRange, bool canChainDoubleLunge)
     {
         isLunging = true;
-        float cd = isPhase2 ? phase2LungeInterval : lungeInterval;
+        float cd = currentAct >= 3 ? act3LungeInterval : (currentAct == 2 ? act2LungeInterval : lungeInterval);
         nextLungeTime = Time.time + cd;
 
-        // 1. Telegraph crouch / coil on the water with crimson warning ring
-        Vector3 startPos = transform.position;
-        bool startsOverWater = IsOverWater(startPos);
-        if (startsOverWater)
+        int leapCount = canChainDoubleLunge ? 2 : 1;
+        for (int leapIdx = 0; leapIdx < leapCount; leapIdx++)
         {
-            float waveStart = BlackwaterWaterPhysics.SampleWaveHeight(startPos);
-            SpawnTransientSplashRing(new Vector3(startPos.x, waveStart + 0.04f, startPos.z), 3.0f, 0.65f, new Color(1f, 0.22f, 0.18f, 0.92f), 0.10f);
-        }
-        if (isPhase2)
-        {
-            PlayBreachRoar(0.45f);
-        }
+            if (isDefeated || isTransitioningAct || targetPlayer == null) break;
 
-        float teleT = 0f;
-        while (teleT < lungeTelegraphDuration && !isDefeated && targetPlayer != null)
-        {
-            teleT += Time.deltaTime;
-            float u = Mathf.Clamp01(teleT / Mathf.Max(0.1f, lungeTelegraphDuration));
-            Vector3 aimDir = targetPlayer.position - transform.position;
-            aimDir.y = 0f;
-            if (aimDir.sqrMagnitude > 0.001f)
-            {
-                Quaternion aimRot = Quaternion.LookRotation(aimDir.normalized, Vector3.up) * Quaternion.Euler(-16f * u, 0f, 0f);
-                transform.rotation = Quaternion.Slerp(transform.rotation, aimRot, Time.deltaTime * 14f);
-            }
+            // 1. Telegraph coil animation + crimson danger splash ring
+            SetAnimatorTrigger("LungeTelegraph");
+            Vector3 startPos = transform.position;
+            bool startsOverWater = IsOverWater(startPos);
             if (startsOverWater)
             {
-                float w = BlackwaterWaterPhysics.SampleWaveHeight(transform.position);
-                Vector3 p = transform.position;
-                p.y = Mathf.Lerp(p.y, w - waterGlideSubmergeOffset - 0.52f * u, Time.deltaTime * 12f);
-                transform.position = p;
+                float waveStart = BlackwaterWaterPhysics.SampleWaveHeight(startPos);
+                SpawnTransientSplashRing(new Vector3(startPos.x, waveStart + 0.04f, startPos.z), 3.4f, 0.60f, new Color(1f, 0.16f, 0.14f, 0.95f), 0.12f);
             }
-            yield return null;
-        }
-
-        if (isDefeated || targetPlayer == null)
-        {
-            isLunging = false;
-            yield break;
-        }
-
-        // 2. Compute leap target over the water toward the player's current position (stopping outside boat hull)
-        BoatController activeBoat = BoatController.ActiveBoat;
-        bool playerOnBoat = activeBoat != null && activeBoat.IsPlayerAboard;
-
-        Vector3 launchPos = transform.position;
-        Vector3 rawToPlayer = targetPlayer.position - launchPos;
-        rawToPlayer.y = 0f;
-        Vector3 lungeDir = rawToPlayer.sqrMagnitude > 0.001f ? rawToPlayer.normalized : transform.forward;
-        float maxLeapDist = lungeSpeed * (isPhase2 ? 1.22f : 1.0f) * lungeDuration;
-        float leapDist = Mathf.Clamp(rawToPlayer.magnitude - (playerOnBoat ? 1.35f : 0.4f), 2.8f, maxLeapDist);
-
-        Vector3 landPosXZ = launchPos + lungeDir * leapDist;
-        landPosXZ = KeepOutsideBoatHull(landPosXZ, activeBoat, playerOnBoat);
-        float landBaseY = EvaluateSurfaceHeightAt(landPosXZ);
-        Vector3 landPos = new Vector3(landPosXZ.x, landBaseY, landPosXZ.z);
-
-        // Erupt launch splash ring & water spray
-        if (IsOverWater(launchPos))
-        {
-            float launchWaveY = BlackwaterWaterPhysics.SampleWaveHeight(launchPos);
-            SpawnTransientSplashRing(new Vector3(launchPos.x, launchWaveY + 0.05f, launchPos.z), 3.8f, 0.80f, new Color(0.86f, 0.94f, 1.0f, 0.92f), 0.11f);
-            SpawnWaterSprayBurst(new Vector3(launchPos.x, launchWaveY + 0.05f, launchPos.z), dropletCount: 8, upwardForce: 4.2f, spreadRadius: 1.8f);
-        }
-
-        // 3. Parabolic water-skimming leap arc over the waves!
-        bool dealtLungeHit = false;
-        float dur = Mathf.Max(0.28f, lungeDuration);
-        float timer = 0f;
-        Quaternion leapForwardRot = Quaternion.LookRotation(lungeDir, Vector3.up);
-
-        while (timer < dur && !isDefeated)
-        {
-            timer += Time.deltaTime;
-            float u = Mathf.Clamp01(timer / dur);
-
-            Vector3 horiz = Vector3.Lerp(launchPos, landPos, u);
-            float baseY = Mathf.Lerp(launchPos.y, landPos.y, u);
-            float arcLift = Mathf.Sin(u * Mathf.PI) * lungeArcHeight;
-            transform.position = new Vector3(horiz.x, baseY + arcLift, horiz.z);
-
-            // Pitch nose-up on launch, level at apex, dive forward toward water/player on descent
-            float leapPitch = Mathf.Lerp(-12f, 28f, u);
-            transform.rotation = leapForwardRot * Quaternion.Euler(leapPitch, 0f, 0f);
-
-            if (!dealtLungeHit && targetPlayer != null)
+            if (currentAct >= 2)
             {
-                float dHoriz = Vector2.Distance(
-                    new Vector2(transform.position.x, transform.position.z),
-                    new Vector2(targetPlayer.position.x, targetPlayer.position.z));
-                float dVert = Mathf.Abs(transform.position.y - targetPlayer.position.y);
-                if (dHoriz <= effectiveAttackRange + 0.35f && dVert <= 2.4f)
+                PlayBreachRoar(currentAct >= 3 ? 0.58f : 0.42f);
+            }
+
+            float teleDur = leapIdx > 0 ? lungeTelegraphDuration * 0.65f : lungeTelegraphDuration;
+            float teleT = 0f;
+            while (teleT < teleDur && !isDefeated && !isTransitioningAct && targetPlayer != null)
+            {
+                teleT += Time.deltaTime;
+                float u = Mathf.Clamp01(teleT / Mathf.Max(0.08f, teleDur));
+                Vector3 aimDir = targetPlayer.position - transform.position;
+                aimDir.y = 0f;
+                if (aimDir.sqrMagnitude > 0.001f)
                 {
-                    dealtLungeHit = true;
-                    PerformAttack();
+                    Quaternion aimRot = Quaternion.LookRotation(aimDir.normalized, Vector3.up) * Quaternion.Euler(-14f * u, 0f, 0f);
+                    transform.rotation = Quaternion.Slerp(transform.rotation, aimRot, Time.deltaTime * 16f);
                 }
+                if (startsOverWater)
+                {
+                    float w = BlackwaterWaterPhysics.SampleWaveHeight(transform.position);
+                    Vector3 p = transform.position;
+                    p.y = Mathf.Lerp(p.y, w - waterGlideSubmergeOffset - 0.50f * u, Time.deltaTime * 13f);
+                    transform.position = p;
+                }
+                yield return null;
             }
 
-            yield return null;
-        }
+            if (isDefeated || isTransitioningAct || targetPlayer == null) break;
 
-        // 4. Splash-down into the waves!
-        if (!isDefeated)
-        {
-            transform.position = new Vector3(landPos.x, EvaluateSurfaceHeightAt(landPos), landPos.z);
-            transform.rotation = leapForwardRot;
-            if (IsOverWater(transform.position))
+            // 2. Parabolic predatory leap arc
+            SetAnimatorBool("IsLunging", true);
+            BoatController activeBoat = BoatController.ActiveBoat;
+            bool playerOnBoat = activeBoat != null && activeBoat.IsPlayerAboard;
+
+            Vector3 launchPos = transform.position;
+            Vector3 rawToPlayer = targetPlayer.position - launchPos;
+            rawToPlayer.y = 0f;
+            Vector3 lungeDir = rawToPlayer.sqrMagnitude > 0.001f ? rawToPlayer.normalized : transform.forward;
+
+            float actLeapMult = currentAct >= 3 ? 1.38f : (currentAct == 2 ? 1.18f : 1.0f);
+            float maxLeapDist = lungeSpeed * actLeapMult * lungeDuration;
+            float leapDist = Mathf.Clamp(rawToPlayer.magnitude - (playerOnBoat ? 1.35f : 0.35f), 3.2f, maxLeapDist);
+
+            Vector3 landPosXZ = KeepOutsideBoatHull(launchPos + lungeDir * leapDist, activeBoat, playerOnBoat);
+            Vector3 landPos = new Vector3(landPosXZ.x, EvaluateSurfaceHeightAt(landPosXZ), landPosXZ.z);
+
+            if (IsOverWater(launchPos))
             {
-                float landWaveY = BlackwaterWaterPhysics.SampleWaveHeight(transform.position);
-                SpawnTransientSplashRing(new Vector3(transform.position.x, landWaveY + 0.05f, transform.position.z), 4.2f, 0.90f, new Color(0.84f, 0.94f, 1.0f, 0.92f), 0.12f);
-                SpawnWaterSprayBurst(new Vector3(transform.position.x, landWaveY + 0.05f, transform.position.z), dropletCount: 10, upwardForce: 4.5f, spreadRadius: 2.1f);
+                float launchWaveY = BlackwaterWaterPhysics.SampleWaveHeight(launchPos);
+                SpawnTransientSplashRing(new Vector3(launchPos.x, launchWaveY + 0.05f, launchPos.z), 4.0f, 0.78f, new Color(0.86f, 0.94f, 1.0f, 0.94f), 0.12f);
+                SpawnWaterSprayBurst(new Vector3(launchPos.x, launchWaveY + 0.05f, launchPos.z), dropletCount: 10, upwardForce: 4.8f, spreadRadius: 2.0f);
+            }
+
+            bool dealtLungeHit = false;
+            float dur = Mathf.Max(0.24f, lungeDuration * (currentAct >= 3 ? 0.88f : 1.0f));
+            float timer = 0f;
+            Quaternion leapForwardRot = Quaternion.LookRotation(lungeDir, Vector3.up);
+
+            while (timer < dur && !isDefeated && !isTransitioningAct)
+            {
+                timer += Time.deltaTime;
+                float u = Mathf.Clamp01(timer / dur);
+
+                Vector3 horiz = Vector3.Lerp(launchPos, landPos, u);
+                horiz = KeepOutsideBoatHull(horiz, activeBoat, playerOnBoat);
+                float baseY = Mathf.Lerp(launchPos.y, landPos.y, u);
+                float arcLift = Mathf.Sin(u * Mathf.PI) * lungeArcHeight;
+                transform.position = new Vector3(horiz.x, baseY + arcLift, horiz.z);
+
+                float leapPitch = Mathf.Lerp(-12f, 26f, u);
+                transform.rotation = leapForwardRot * Quaternion.Euler(leapPitch, 0f, 0f);
+
+                if (!dealtLungeHit && targetPlayer != null)
+                {
+                    float dHoriz = Vector2.Distance(
+                        new Vector2(transform.position.x, transform.position.z),
+                        new Vector2(targetPlayer.position.x, targetPlayer.position.z));
+                    float dVert = Mathf.Abs(transform.position.y - targetPlayer.position.y);
+                    if (dHoriz <= effectiveAttackRange + 0.45f && dVert <= 2.5f)
+                    {
+                        dealtLungeHit = true;
+                        PerformAttack(forceHeavy: currentAct >= 2);
+                    }
+                }
+
+                yield return null;
+            }
+
+            SetAnimatorBool("IsLunging", false);
+
+            // 3. Splash-down shockwave
+            if (!isDefeated && !isTransitioningAct)
+            {
+                transform.position = new Vector3(landPos.x, EvaluateSurfaceHeightAt(landPos), landPos.z);
+                transform.rotation = leapForwardRot;
+                if (IsOverWater(transform.position))
+                {
+                    float landWaveY = BlackwaterWaterPhysics.SampleWaveHeight(transform.position);
+                    SpawnTransientSplashRing(new Vector3(transform.position.x, landWaveY + 0.05f, transform.position.z), 4.6f, 0.88f, new Color(0.95f, 0.24f, 0.20f, 0.94f), 0.14f);
+                    SpawnWaterSprayBurst(new Vector3(transform.position.x, landWaveY + 0.05f, transform.position.z), dropletCount: 12, upwardForce: 5.0f, spreadRadius: 2.3f);
+                }
             }
         }
 
@@ -504,528 +660,359 @@ public class BossEnemy : MonoBehaviour, IDamageable
         Vector3 local = boat.transform.InverseTransformPoint(candidatePos);
         Vector3 ext = boat.HullHalfExtents;
         Vector3 center = boat.HullLocalCenter;
-        float padX = ext.x + 0.85f;
-        float padZ = ext.z + 0.85f;
+        // Generous hull clearance (including overhanging bow nose) so the Boss NEVER clips inside the boat deck!
+        float padX = ext.x + 1.85f;
+        float padZ = ext.z + 1.85f;
 
         float dx = local.x - center.x;
         float dz = local.z - center.z;
         if (Mathf.Abs(dx) < padX && Mathf.Abs(dz) < padZ)
         {
-            // Push cleanly to the closest hull side so the Boss hovers beside the gunwale without clipping into the deck
             float pushX = padX - Mathf.Abs(dx);
             float pushZ = padZ - Mathf.Abs(dz);
-            if (pushX < pushZ)
-            {
-                local.x = center.x + (dx >= 0f ? padX : -padX);
-            }
-            else
-            {
-                local.z = center.z + (dz >= 0f ? padZ : -padZ);
-            }
+            if (pushX < pushZ) local.x = center.x + (dx >= 0f ? padX : -padX);
+            else local.z = center.z + (dz >= 0f ? padZ : -padZ);
             Vector3 pushedWorld = boat.transform.TransformPoint(local);
             candidatePos.x = pushedWorld.x;
             candidatePos.z = pushedWorld.z;
         }
-
         return candidatePos;
     }
 
-    private void PerformAttack()
+    private void PerformAttack(bool forceHeavy = false)
     {
-        nextAttackTime = Time.time + attackCooldown;
-        SetAnimatorTrigger("Attack");
+        float cd = currentAct >= 3 ? act3AttackCooldown : (currentAct == 2 ? act2AttackCooldown : attackCooldown);
+        nextAttackTime = Time.time + cd;
+        attacksPerformedCount++;
 
-        if (audioSource != null && attackClip != null)
+        bool useHeavySmash = forceHeavy || (currentAct >= 2 && attacksPerformedCount % 3 == 0);
+        SetAnimatorTrigger(useHeavySmash ? "HeavyAttack" : "Attack");
+
+        if (useHeavySmash)
         {
-            audioSource.PlayOneShot(attackClip);
+            PlayHeavySmashAudio();
+            float waveY = IsOverWater(transform.position)
+                ? BlackwaterWaterPhysics.SampleWaveHeight(transform.position) + 0.06f
+                : transform.position.y + 0.06f;
+            SpawnTransientSplashRing(
+                new Vector3(transform.position.x, waveY, transform.position.z),
+                4.8f, 0.75f, new Color(1.0f, 0.16f, 0.14f, 0.95f), 0.15f);
         }
+        else
+        {
+            PlaySlashAudio();
+        }
+
+        float dmg = currentAct >= 3 ? act3AttackDamage : attackDamage;
+        if (useHeavySmash) dmg *= 1.22f;
 
         if (playerHealth != null)
         {
-            playerHealth.TakeDamage(attackDamage);
+            playerHealth.TakeDamage(dmg, transform, animator, Day2ScreenJumpscare.JumpscareFace.Boss);
         }
     }
 
     public void TakeDamage(float amount, Vector3 hitPoint, Vector3 hitDirection)
     {
-        if (isDefeated || isBreachingIntro) return;
+        if (isDefeated || isBreachingIntro || isTransitioningAct) return;
 
-        currentHealth = Mathf.Max(0f, currentHealth - amount);
-        DeadweightHUD.Instance?.UpdateBossBar(currentHealth, maxHealth);
+        // Boss armored hide: prevents Tier 2 headshot spam from melting an entire Act in 1 second
+        float maxSingleHit = currentAct >= 3 ? 115f : 128f;
+        float appliedDamage = Mathf.Min(amount, maxSingleHit);
 
+        currentHealth = Mathf.Max(0f, currentHealth - appliedDamage);
+        DeadweightHUD.Instance?.UpdateBossBar(currentHealth, currentActMaxHealth);
+
+        horrorOverlay?.TriggerHitImpact(hitPoint, hitDirection);
         if (audioSource != null && hitClip != null)
         {
             audioSource.PlayOneShot(hitClip);
         }
 
+        // Play crisp hit recoil on heavier strikes without interrupting mid-lunge
+        if (!isLunging && amount >= 45f)
+        {
+            SetAnimatorTrigger("Hit");
+        }
         StartCoroutine(HitFlashRoutine());
 
-        if (!isPhase2 && currentHealth <= maxHealth * 0.6f)
+        // ACT I -> ACT II transition at 50% HP
+        if (currentAct == 1 && currentHealth > 0f && currentHealth <= currentActMaxHealth * 0.50f)
         {
-            EnterPhase2WifeReveal();
+            EnterAct2Unleashed();
+            return;
         }
 
+        // Health hit 0! Check if Act III Fake-Out Resurrection triggers!
         if (currentHealth <= 0f)
         {
-            OnDefeated();
+            if (hasAct3Resurrection && currentAct < 3)
+            {
+                StartCoroutine(Act3FakeDeathAndResurrectionRoutine());
+            }
+            else
+            {
+                OnDefeated();
+            }
         }
     }
 
-    /// <summary>
-    /// Transitions the boss from Phase 1 (normal spectral ghost form) to Phase 2 (revealing the protagonist's wife's face).
-    /// </summary>
-    public void EnterPhase2WifeReveal()
+    /// <summary>Act II escalation (50% HP): enraged roar, crimson aura, faster movement & heavy smash combos.</summary>
+    public void EnterAct2Unleashed()
     {
-        if (isPhase2) return;
+        if (currentAct >= 2) return;
+        currentAct = 2;
         isPhase2 = true;
-        ApplyPhaseVisualState(revealWifeFace: true);
-        PlayBreachRoar(0.85f);
+        SetAnimatorInt("ActIndex", 2);
+        SetAnimatorTrigger("Roar");
+        ApplyActVisualState(act: 2);
+        PlayBreachRoar(0.92f);
 
-        DeadweightHUD.Instance?.ShowBossBar(phase2DisplayName, currentHealth, maxHealth);
-        DeadweightHUD.Instance?.TriggerJumpscareFlash(0.55f);
+        ShowCurrentActBossBar();
+        DeadweightHUD.Instance?.TriggerJumpscareFlash(0.65f);
         DeadweightHUD.Instance?.ShowNotification(
-            "<color=#FFD8C8><b>PHASE II:</b> Her ghostly shroud tears away... Beneath the mist, you recognize her face. <b>IT'S YOUR WIFE!</b></color>",
-            5.2f);
+            hasAct3Resurrection
+                ? "<color=#FF9E8A><b>ACT II — UNLEASHED:</b> She shrieks across the water! Her speed surges—stay sharp!</color>"
+                : "<color=#FFD8C8><b>PHASE II:</b> Her shroud tears away... Beneath the mist, it's <b>YOUR WIFE!</b></color>",
+            4.5f);
 
         float waveY = BlackwaterWaterPhysics.SampleWaveHeight(transform.position);
         SpawnTransientSplashRing(
             new Vector3(transform.position.x, waveY + 0.08f, transform.position.z),
-            5.4f,
-            1.15f,
-            new Color(0.92f, 0.86f, 0.98f, 0.95f),
-            0.16f);
+            5.8f, 1.15f, new Color(1.0f, 0.34f, 0.16f, 0.96f), 0.17f);
     }
 
-    /// <summary>Ensures the wife's face is visible during the truth revelation cutscene even if previewed directly.</summary>
+    /// <summary>Legacy compatibility alias for Act II transition.</summary>
+    public void EnterPhase2WifeReveal() => EnterAct2Unleashed();
+
+    /// <summary>
+    /// THE 3-ACT PLOT TWIST (Standard & Nightmare):
+    /// Player drains Boss HP to 0 at end of Act II -> Boss collapses motionless onto its knees ("DEFEATED...?")
+    /// -> 1.8 seconds of false relief -> SUDDEN BOSS FACE JUMPSCARE + ROAR + EXPLOSIVE HEALTH REGENERATION into Act III!!
+    /// </summary>
+    private IEnumerator Act3FakeDeathAndResurrectionRoutine()
+    {
+        isTransitioningAct = true;
+        isLunging = false;
+        SetAnimatorBool("IsLunging", false);
+        SetAnimatorBool("IsSwimming", false);
+        SetAnimatorFloat("Speed", 0f);
+
+        // 1. Fake-out collapse onto knees! Health bar reads 0 and dims to dead grey.
+        SetAnimatorTrigger("FakeDeath");
+        DeadweightHUD.Instance?.UpdateBossBar(0f, currentActMaxHealth);
+        DeadweightHUD.Instance?.SetBossBarAccent(new Color(0.35f, 0.36f, 0.40f, 0.85f), "THE DROWNING ECHO  —  DEFEATED...?");
+        DeadweightHUD.Instance?.ShowNotification("She collapses into the black water... Is it finally over?", 2.2f);
+        if (bossFaceLight != null) bossFaceLight.intensity = 0.25f;
+
+        // Wait 1.85s of eerie false victory so the player genuinely thinks they won!
+        yield return new WaitForSeconds(1.85f);
+
+        // 2. SUDDEN NIGHTMARE TWIST: ULTRA-FAST BOSS FACE JUMPSCARE + EXPLOSIVE RESURRECTION!
+        currentAct = 3;
+        isPhase2 = true;
+        currentActMaxHealth = Mathf.Max(800f, act3RegenHealth);
+        SetAnimatorInt("ActIndex", 3);
+        SetAnimatorTrigger("Resurrect");
+
+        Day2ScreenJumpscare.TriggerFace(
+            Day2ScreenJumpscare.JumpscareFace.Boss,
+            duration: 0.56f,
+            customWhisper: null,
+            intensity: 1.35f,
+            showWhisperNotification: false);
+        PlayBreachRoar(1.0f);
+
+        float waveY = BlackwaterWaterPhysics.SampleWaveHeight(transform.position);
+        Vector3 burstOrigin = new Vector3(transform.position.x, IsOverWater(transform.position) ? waveY + 0.08f : transform.position.y + 0.12f, transform.position.z);
+        SpawnTransientSplashRing(burstOrigin, 7.2f, 1.35f, new Color(1.0f, 0.05f, 0.12f, 1.0f), 0.22f);
+        SpawnTransientSplashRing(burstOrigin, 5.2f, 1.05f, new Color(1.0f, 0.85f, 0.85f, 0.95f), 0.16f);
+        SpawnWaterSprayBurst(burstOrigin, dropletCount: 24, upwardForce: 7.4f, spreadRadius: 3.6f);
+        horrorOverlay?.PlaySpawnMistVfx(transform.position, isCrimson: true);
+
+        ApplyActVisualState(act: 3);
+        DeadweightHUD.Instance?.ShowBossBar(act3DisplayName, 0f, currentActMaxHealth);
+        DeadweightHUD.Instance?.SetBossBarAccent(new Color(1.0f, 0.05f, 0.14f, 1f), act3DisplayName);
+        DeadweightHUD.Instance?.ShowNotification(
+            "<color=#FF3A44><b>ACT III — IT'S NOT OVER!</b>\nShe violently snaps back up — HER HEALTH IS REGENERATING! FIGHT FOR YOUR LIFE!</color>",
+            5.0f);
+
+        // 3. Visibly regenerate Boss Health Bar from 0 -> 100% during her Resurrection Scream!
+        float regenDuration = 1.65f;
+        float t = 0f;
+        while (t < regenDuration)
+        {
+            t += Time.deltaTime;
+            float u = Mathf.Clamp01(t / regenDuration);
+            float ease = 1f - (1f - u) * (1f - u);
+            currentHealth = Mathf.Lerp(0f, currentActMaxHealth, ease);
+            DeadweightHUD.Instance?.UpdateBossBar(currentHealth, currentActMaxHealth);
+
+            if (bossFaceLight != null)
+            {
+                bossFaceLight.intensity = Mathf.Lerp(2.0f, 6.2f, ease) + Mathf.Sin(t * 26f) * 1.2f;
+            }
+            yield return null;
+        }
+
+        currentHealth = currentActMaxHealth;
+        DeadweightHUD.Instance?.UpdateBossBar(currentHealth, currentActMaxHealth);
+        nextLungeTime = Time.time + 1.45f;
+        nextAttackTime = Time.time + 0.60f;
+        isTransitioningAct = false;
+    }
+
+    /// <summary>
+    /// Reveals His Wife's true human appearance for the emotional Truth Cutscene after final defeat
+    /// (while keeping the terrifying BossMonster model active during the actual combat fight).
+    /// </summary>
     public void ForceRevealPhase2WifeFace()
     {
         isPhase2 = true;
-        ApplyPhaseVisualState(revealWifeFace: true);
-    }
-
-    private void BuildTwoPhaseAppearanceRig()
-    {
-        // Hide any legacy blocky Veil cube from old placeholder prefabs so Phase 1/2 silhouettes look clean
-        Transform legacyVeil = transform.Find("Veil");
-        if (legacyVeil != null) legacyVeil.gameObject.SetActive(false);
-
-        hasCustomCharacterModel = transform.Find("CharacterModel") != null || GetComponentInChildren<SkinnedMeshRenderer>(true) != null;
-
-        // Determine head anchor height cleanly on either Humanoid rigs, placeholder Head, or Body capsule
-        Transform anchorParent = transform;
-        Vector3 headLocalPos = new Vector3(0f, 1.72f, 0f);
-
-        Transform existingHead = transform.Find("Head");
-        if (animator != null && animator.isHuman)
+        if (bossMonsterModel != null && cutsceneWifeModel == null)
         {
-            Transform headBone = animator.GetBoneTransform(HumanBodyBones.Head);
-            if (headBone != null)
+            GameObject wifeActor = Resources.Load<GameObject>("Deadweight/Characters/Actor_TheWife");
+            if (wifeActor != null)
             {
-                anchorParent = headBone;
-                headLocalPos = Vector3.zero;
+                cutsceneWifeModel = Instantiate(wifeActor, transform);
+                cutsceneWifeModel.name = "Cutscene_TheWifeModel";
+                cutsceneWifeModel.transform.localPosition = Vector3.zero;
+                cutsceneWifeModel.transform.localRotation = Quaternion.identity;
+                cutsceneWifeModel.transform.localScale = Vector3.one;
+                bossMonsterModel.SetActive(false);
             }
         }
-        else if (existingHead != null)
+        else if (cutsceneWifeModel != null)
         {
-            headLocalPos = existingHead.localPosition;
-            existingHead.gameObject.SetActive(false);
+            if (bossMonsterModel != null) bossMonsterModel.SetActive(false);
+            cutsceneWifeModel.SetActive(true);
         }
-        else
-        {
-            // Compute top of existing body mesh so the head sits naturally on the shoulders
-            Bounds b = default;
-            bool hasBounds = false;
-            foreach (Renderer r in GetComponentsInChildren<Renderer>(false))
-            {
-                if (r == null) continue;
-                if (!hasBounds) { b = r.bounds; hasBounds = true; }
-                else b.Encapsulate(r.bounds);
-            }
-            if (hasBounds)
-            {
-                float topLocalY = transform.InverseTransformPoint(new Vector3(transform.position.x, b.max.y, transform.position.z)).y;
-                headLocalPos = hasCustomCharacterModel
-                    ? new Vector3(0f, Mathf.Clamp(topLocalY - 0.14f, 1.45f, 2.25f), 0f)
-                    : new Vector3(0f, Mathf.Clamp(topLocalY + 0.24f, 1.85f, 2.85f), 0f);
-            }
-        }
-
-        GameObject headPivot = new GameObject("BossTwoPhaseHeadAnchor");
-        headPivot.transform.SetParent(anchorParent, false);
-        headPivot.transform.localPosition = headLocalPos;
-        headPivot.transform.localRotation = Quaternion.identity;
-
-        if (hasCustomCharacterModel)
-        {
-            // Real 3D TheWife character model:
-            // Keep headPivot directly under root (scale 1,1,1) at the head's local position so Mixamo 0.01 bone scale never distorts offsets.
-            Vector3 customHeadPos = new Vector3(0f, 1.62f, 0f);
-            if (animator != null && animator.isHuman)
-            {
-                Transform hb = animator.GetBoneTransform(HumanBodyBones.Head);
-                if (hb != null)
-                {
-                    customHeadPos = transform.InverseTransformPoint(hb.position);
-                }
-            }
-            headPivot.transform.SetParent(transform, false);
-            headPivot.transform.localPosition = customHeadPos;
-            headPivot.transform.localRotation = Quaternion.identity;
-
-            // Phase 1 adds eerie spectral eye glints & dark ghostly mist aura without hiding her silhouette under giant spheres.
-            // Phase 2 strips away the spectral shroud & dark tint to reveal her true 3D face brightly illuminated!
-            phase1GhostFormRoot = new GameObject("Phase1_GhostForm");
-            phase1GhostFormRoot.transform.SetParent(headPivot.transform, false);
-
-            Material modelGhostEyeMat = CreateBossMat("Boss_GhostEyes", new Color(0.75f, 0.94f, 1.0f, 1f), new Color(0.55f, 0.92f, 1.0f) * 2.6f);
-            Vector3 eyeSize = new Vector3(0.042f, 0.026f, 0.024f);
-            CreateBossPrimitive(phase1GhostFormRoot.transform, "GhostEye_L", PrimitiveType.Sphere, new Vector3(-0.048f, 0.055f, 0.115f), eyeSize, modelGhostEyeMat);
-            CreateBossPrimitive(phase1GhostFormRoot.transform, "GhostEye_R", PrimitiveType.Sphere, new Vector3(0.048f, 0.055f, 0.115f), eyeSize, modelGhostEyeMat);
-
-            phase2WifeFaceRoot = null;
-
-            GameObject modelLightObj = new GameObject("BossFaceAuraLight");
-            modelLightObj.transform.SetParent(transform, false);
-            modelLightObj.transform.localPosition = new Vector3(0f, customHeadPos.y + 0.05f, 0.85f);
-            bossFaceLight = modelLightObj.AddComponent<Light>();
-            bossFaceLight.type = LightType.Point;
-            bossFaceLight.range = 6.5f;
-
-            ApplyPhaseVisualState(revealWifeFace: false);
-            return;
-        }
-
-        // ── PHASE 1: NORMAL GHOST FORM (shrouded hood, dark spectral mask, eerie glowing ghost eyes) ──
-        phase1GhostFormRoot = new GameObject("Phase1_GhostForm");
-        phase1GhostFormRoot.transform.SetParent(headPivot.transform, false);
-
-        Material ghostShroudMat = CreateBossMat("Boss_GhostShroud", new Color(0.08f, 0.10f, 0.14f, 1f), new Color(0.04f, 0.10f, 0.14f));
-        Material ghostMistMat = CreateBossMat("Boss_GhostMist", new Color(0.14f, 0.19f, 0.26f, 1f), new Color(0.10f, 0.22f, 0.30f));
-        Material ghostEyeMat = CreateBossMat("Boss_GhostEyes", new Color(0.75f, 0.94f, 1.0f, 1f), new Color(0.55f, 0.92f, 1.0f) * 2.4f);
-
-        CreateBossPrimitive(phase1GhostFormRoot.transform, "GhostHeadCore", PrimitiveType.Sphere, Vector3.zero, new Vector3(0.58f, 0.68f, 0.56f), ghostShroudMat);
-        CreateBossPrimitive(phase1GhostFormRoot.transform, "GhostHoodCrown", PrimitiveType.Sphere, new Vector3(0f, 0.12f, -0.06f), new Vector3(0.74f, 0.78f, 0.72f), ghostShroudMat);
-        CreateBossPrimitive(phase1GhostFormRoot.transform, "GhostFaceVeil", PrimitiveType.Cube, new Vector3(0f, -0.08f, 0.24f), new Vector3(0.48f, 0.64f, 0.12f), ghostMistMat);
-        CreateBossPrimitive(phase1GhostFormRoot.transform, "GhostDrape_L", PrimitiveType.Capsule, new Vector3(-0.34f, -0.32f, -0.02f), new Vector3(0.24f, 0.55f, 0.24f), ghostShroudMat);
-        CreateBossPrimitive(phase1GhostFormRoot.transform, "GhostDrape_R", PrimitiveType.Capsule, new Vector3(0.34f, -0.32f, -0.02f), new Vector3(0.24f, 0.55f, 0.24f), ghostShroudMat);
-        CreateBossPrimitive(phase1GhostFormRoot.transform, "GhostEye_L", PrimitiveType.Sphere, new Vector3(-0.12f, 0.04f, 0.31f), new Vector3(0.085f, 0.055f, 0.045f), ghostEyeMat);
-        CreateBossPrimitive(phase1GhostFormRoot.transform, "GhostEye_R", PrimitiveType.Sphere, new Vector3(0.12f, 0.04f, 0.31f), new Vector3(0.085f, 0.055f, 0.045f), ghostEyeMat);
-
-        // ── PHASE 2: WIFE'S FACE REVEAL (pale illuminated human face portrait, dark hair framing cheeks, sorrowful glow) ──
-        phase2WifeFaceRoot = new GameObject("Phase2_WifeFaceReveal");
-        phase2WifeFaceRoot.transform.SetParent(headPivot.transform, false);
-
-        Material wifeSkinMat = CreateBossMat("Boss_WifeSkin", new Color(0.86f, 0.80f, 0.78f, 1f), new Color(0.14f, 0.13f, 0.16f));
-        Material wifeHairMat = CreateBossMat("Boss_WifeHair", new Color(0.09f, 0.06f, 0.06f, 1f), new Color(0.02f, 0.01f, 0.02f));
-        Material wifeVeilBackMat = CreateBossMat("Boss_WifeVeilBack", new Color(0.76f, 0.78f, 0.84f, 1f), new Color(0.12f, 0.15f, 0.22f));
-
-        // Sculpted pale human head
-        CreateBossPrimitive(phase2WifeFaceRoot.transform, "WifeHead", PrimitiveType.Sphere, Vector3.zero, new Vector3(0.56f, 0.68f, 0.54f), wifeSkinMat);
-
-        // Crisp front-facing painted portrait plate contoured onto the front of her face so her eyes, brows, lips & tears read clearly at combat distance
-        wifeFacePortraitTex = BuildWifeFacePortraitTexture();
-        Shader faceShader = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Transparent") ?? Shader.Find("Sprites/Default");
-        wifeFaceTextureMat = new Material(faceShader) { name = "Boss_WifeFacePortraitMat" };
-        if (wifeFaceTextureMat.HasProperty("_BaseMap")) wifeFaceTextureMat.SetTexture("_BaseMap", wifeFacePortraitTex);
-        if (wifeFaceTextureMat.HasProperty("_MainTex")) wifeFaceTextureMat.SetTexture("_MainTex", wifeFacePortraitTex);
-        if (wifeFaceTextureMat.HasProperty("_BaseColor")) wifeFaceTextureMat.SetColor("_BaseColor", Color.white);
-        if (wifeFaceTextureMat.HasProperty("_Color")) wifeFaceTextureMat.SetColor("_Color", Color.white);
-        if (wifeFaceTextureMat.HasProperty("_Surface")) wifeFaceTextureMat.SetFloat("_Surface", 1f);
-        if (wifeFaceTextureMat.HasProperty("_SrcBlend")) wifeFaceTextureMat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
-        if (wifeFaceTextureMat.HasProperty("_DstBlend")) wifeFaceTextureMat.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
-        if (wifeFaceTextureMat.HasProperty("_ZWrite")) wifeFaceTextureMat.SetFloat("_ZWrite", 0f);
-        wifeFaceTextureMat.renderQueue = 3000;
-
-        GameObject faceQuad = GameObject.CreatePrimitive(PrimitiveType.Quad);
-        faceQuad.name = "WifeFacePortrait";
-        faceQuad.transform.SetParent(phase2WifeFaceRoot.transform, false);
-        faceQuad.transform.localPosition = new Vector3(0f, 0.01f, 0.285f);
-        // Unity Quad faces -Z by default; rotate 180 deg around Y so the face looks forward along +Z toward the player!
-        faceQuad.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
-        faceQuad.transform.localScale = new Vector3(0.54f, 0.64f, 1f);
-        Collider fqCol = faceQuad.GetComponent<Collider>();
-        if (fqCol != null) Destroy(fqCol);
-        Renderer fqRend = faceQuad.GetComponent<Renderer>();
-        if (fqRend != null) fqRend.sharedMaterial = wifeFaceTextureMat;
-
-        // Flowing dark hair framing her face (crown + left/right locks + back cascade)
-        CreateBossPrimitive(phase2WifeFaceRoot.transform, "WifeHairTop", PrimitiveType.Sphere, new Vector3(0f, 0.14f, -0.05f), new Vector3(0.64f, 0.56f, 0.60f), wifeHairMat);
-        CreateBossPrimitive(phase2WifeFaceRoot.transform, "WifeHairLock_L", PrimitiveType.Capsule, new Vector3(-0.29f, -0.24f, 0.03f), new Vector3(0.18f, 0.56f, 0.20f), wifeHairMat);
-        CreateBossPrimitive(phase2WifeFaceRoot.transform, "WifeHairLock_R", PrimitiveType.Capsule, new Vector3(0.29f, -0.24f, 0.03f), new Vector3(0.18f, 0.56f, 0.20f), wifeHairMat);
-        CreateBossPrimitive(phase2WifeFaceRoot.transform, "WifeHairBack", PrimitiveType.Capsule, new Vector3(0f, -0.34f, -0.22f), new Vector3(0.56f, 0.66f, 0.24f), wifeHairMat);
-        // Trailing translucent bridal/memory veil behind her head (pulled back so her face is completely uncovered)
-        CreateBossPrimitive(phase2WifeFaceRoot.transform, "WifeVeilTrailing", PrimitiveType.Cube, new Vector3(0f, -0.18f, -0.34f), new Vector3(0.62f, 1.05f, 0.08f), wifeVeilBackMat);
-
-        // Soft face illumination light attached in front of the head anchor
-        GameObject lightObj = new GameObject("BossFaceAuraLight");
-        lightObj.transform.SetParent(headPivot.transform, false);
-        lightObj.transform.localPosition = new Vector3(0f, 0.05f, 0.85f);
-        bossFaceLight = lightObj.AddComponent<Light>();
-        bossFaceLight.type = LightType.Point;
-        bossFaceLight.range = 6.5f;
-
-        ApplyPhaseVisualState(revealWifeFace: false);
-    }
-
-    private void ApplyPhaseVisualState(bool revealWifeFace)
-    {
-        if (phase1GhostFormRoot != null) phase1GhostFormRoot.SetActive(!revealWifeFace);
-        if (phase2WifeFaceRoot != null) phase2WifeFaceRoot.SetActive(revealWifeFace);
 
         if (bossFaceLight != null)
         {
-            if (revealWifeFace)
+            bossFaceLight.color = new Color(1.0f, 0.94f, 0.88f);
+            bossFaceLight.intensity = 0.75f;
+            bossFaceLight.range = 4.5f;
+        }
+        RefreshCachedRenderers();
+    }
+
+    private void BuildAppearanceRig()
+    {
+        Transform legacyVeil = transform.Find("Veil");
+        if (legacyVeil != null) legacyVeil.gameObject.SetActive(false);
+
+        Transform charModel = transform.Find("CharacterModel");
+        bossMonsterModel = charModel != null ? charModel.gameObject : null;
+        hasCustomCharacterModel = bossMonsterModel != null || GetComponentInChildren<SkinnedMeshRenderer>(true) != null;
+
+        Vector3 headLocalPos = new Vector3(0f, 1.92f, 0f);
+        if (animator != null && animator.isHuman)
+        {
+            Transform hb = animator.GetBoneTransform(HumanBodyBones.Head);
+            if (hb != null) headLocalPos = transform.InverseTransformPoint(hb.position);
+        }
+
+        GameObject lightObj = new GameObject("BossFaceAuraLight");
+        lightObj.transform.SetParent(transform, false);
+        lightObj.transform.localPosition = new Vector3(0f, headLocalPos.y + 0.08f, 0.95f);
+        bossFaceLight = lightObj.AddComponent<Light>();
+        bossFaceLight.type = LightType.Point;
+        bossFaceLight.range = 8.5f;
+
+        ApplyActVisualState(act: 1);
+    }
+
+    private void ApplyActVisualState(int act)
+    {
+        if (bossFaceLight != null)
+        {
+            if (act >= 3)
             {
-                // Soft pale-moonlight glow illuminating the wife's face unmistakably in the dark fog
-                bossFaceLight.color = new Color(0.92f, 0.90f, 1.0f);
-                bossFaceLight.intensity = 3.2f;
+                bossFaceLight.color = new Color(1.0f, 0.14f, 0.16f);
+                bossFaceLight.intensity = 5.6f;
+            }
+            else if (act == 2)
+            {
+                bossFaceLight.color = new Color(1.0f, 0.36f, 0.22f);
+                bossFaceLight.intensity = 3.8f;
             }
             else
             {
-                // Dim eerie spectral blue-crimson glow for Phase 1 Ghost Form
-                bossFaceLight.color = new Color(0.35f, 0.68f, 0.88f);
-                bossFaceLight.intensity = 1.6f;
+                bossFaceLight.color = new Color(0.45f, 0.72f, 0.95f);
+                bossFaceLight.intensity = 2.4f;
             }
         }
 
-        if (hasCustomCharacterModel)
+        Color tint = act >= 3
+            ? new Color(1.0f, 0.74f, 0.74f, 1f)
+            : act == 2
+                ? new Color(0.95f, 0.88f, 0.86f, 1f)
+                : Color.white;
+        Color emission = act >= 3
+            ? new Color(0.32f, 0.03f, 0.05f)
+            : act == 2
+                ? new Color(0.16f, 0.04f, 0.04f)
+                : new Color(0.03f, 0.07f, 0.10f);
+
+        Transform modelRoot = transform.Find("CharacterModel") ?? transform;
+        foreach (Renderer r in modelRoot.GetComponentsInChildren<Renderer>(true))
         {
-            // Phase 1: eerie dark-drowned spectral shroud tint; Phase 2: crisp natural color revealing her real face
-            Color modelTint = revealWifeFace ? Color.white : new Color(0.28f, 0.36f, 0.46f, 1f);
-            Color modelEmission = revealWifeFace ? new Color(0.08f, 0.07f, 0.10f) : new Color(0.04f, 0.14f, 0.20f);
-            Transform modelRoot = transform.Find("CharacterModel") ?? transform;
-            foreach (Renderer r in modelRoot.GetComponentsInChildren<Renderer>(true))
-            {
-                if (r == null || (!(r is SkinnedMeshRenderer) && !(r is MeshRenderer))) continue;
-                if (phase1GhostFormRoot != null && r.transform.IsChildOf(phase1GhostFormRoot.transform)) continue;
-                Material mat = r.material;
-                if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", modelTint);
-                if (mat.HasProperty("_Color")) mat.SetColor("_Color", modelTint);
-                mat.EnableKeyword("_EMISSION");
-                if (mat.HasProperty("_EmissionColor")) mat.SetColor("_EmissionColor", modelEmission);
-            }
-        }
-        else
-        {
-            // Shift primitive placeholder body cloak tone slightly in Phase 2 toward her muted burgundy wool coat silhouette
-            Transform body = transform.Find("Body");
-            if (body != null)
-            {
-                Renderer bodyRend = body.GetComponent<Renderer>();
-                if (bodyRend != null)
-                {
-                    Color target = revealWifeFace ? new Color(0.34f, 0.12f, 0.15f, 1f) : new Color(0.10f, 0.11f, 0.15f, 1f);
-                    if (bodyRend.material.HasProperty("_BaseColor")) bodyRend.material.SetColor("_BaseColor", target);
-                    if (bodyRend.material.HasProperty("_Color")) bodyRend.material.SetColor("_Color", target);
-                }
-            }
+            if (r == null || (!(r is SkinnedMeshRenderer) && !(r is MeshRenderer))) continue;
+            Material mat = r.material;
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", tint);
+            if (mat.HasProperty("_Color")) mat.SetColor("_Color", tint);
+            mat.EnableKeyword("_EMISSION");
+            if (mat.HasProperty("_EmissionColor")) mat.SetColor("_EmissionColor", emission);
         }
 
         RefreshCachedRenderers();
     }
 
-    private static GameObject CreateBossPrimitive(Transform parent, string name, PrimitiveType primitive, Vector3 localPos, Vector3 localScale, Material mat)
-    {
-        GameObject go = GameObject.CreatePrimitive(primitive);
-        go.name = name;
-        go.transform.SetParent(parent, false);
-        go.transform.localPosition = localPos;
-        go.transform.localScale = localScale;
-        Collider col = go.GetComponent<Collider>();
-        if (col != null) Destroy(col);
-        Renderer r = go.GetComponent<Renderer>();
-        if (r != null && mat != null) r.sharedMaterial = mat;
-        return go;
-    }
-
-    private static Material CreateBossMat(string name, Color color, Color emission)
-    {
-        Shader s = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
-        Material m = new Material(s) { name = name };
-        if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", color);
-        if (m.HasProperty("_Color")) m.SetColor("_Color", color);
-        if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", 0.25f);
-        if (emission.maxColorComponent > 0.001f)
-        {
-            m.EnableKeyword("_EMISSION");
-            if (m.HasProperty("_EmissionColor")) m.SetColor("_EmissionColor", emission);
-        }
-        return m;
-    }
-
-    /// <summary>
-    /// Paints a clear, expressive, sorrowful human woman's face portrait onto a transparent 256x256 texture
-    /// (pale skin oval, arched brows, sorrowful eyes with specular highlight, nose, parted lips, silver tear tracks)
-    /// so Phase 2 unmistakably reveals the protagonist's wife's face.
-    /// </summary>
-    private static Texture2D BuildWifeFacePortraitTexture()
-    {
-        const int size = 256;
-        Texture2D tex = new Texture2D(size, size, TextureFormat.RGBA32, false)
-        {
-            name = "WifeFacePortraitTex",
-            filterMode = FilterMode.Bilinear,
-            wrapMode = TextureWrapMode.Clamp
-        };
-
-        Color skinBase = new Color(0.90f, 0.83f, 0.80f, 1f);
-        Color skinShadow = new Color(0.68f, 0.60f, 0.62f, 1f);
-        Color eyeWhite = new Color(0.96f, 0.96f, 0.98f, 1f);
-        Color irisCol = new Color(0.24f, 0.34f, 0.44f, 1f);
-        Color pupilCol = new Color(0.05f, 0.04f, 0.06f, 1f);
-        Color browCol = new Color(0.14f, 0.09f, 0.08f, 1f);
-        Color lipCol = new Color(0.64f, 0.32f, 0.34f, 1f);
-        Color tearCol = new Color(0.84f, 0.94f, 1.0f, 1f);
-
-        for (int py = 0; py < size; py++)
-        {
-            float v = (py + 0.5f) / size; // 0 = chin/bottom, 1 = forehead/top
-            float ny = (v - 0.5f) * 2f;   // -1..1
-            for (int px = 0; px < size; px++)
-            {
-                float u = (px + 0.5f) / size;
-                float nx = (u - 0.5f) * 2f; // -1..1
-
-                // Soft oval face mask (narrower near chin for feminine jawline)
-                float jawTaper = ny < 0f ? 1f + (-ny) * 0.28f : 1f;
-                float ovalDist = Mathf.Sqrt((nx * jawTaper / 0.78f) * (nx * jawTaper / 0.78f) + (ny / 0.92f) * (ny / 0.92f));
-                if (ovalDist > 1.0f)
-                {
-                    tex.SetPixel(px, py, new Color(0f, 0f, 0f, 0f));
-                    continue;
-                }
-
-                float edgeAlpha = Mathf.Clamp01((1.0f - ovalDist) * 8.5f);
-                float shade = Mathf.Clamp01(ovalDist * 0.85f);
-                Color c = Color.Lerp(skinBase, skinShadow, shade * 0.58f);
-
-                // Subtle sorrowful hollows beneath cheekbones
-                float cheekL = Vector2.Distance(new Vector2(nx, ny), new Vector2(-0.34f, -0.06f));
-                float cheekR = Vector2.Distance(new Vector2(nx, ny), new Vector2(0.34f, -0.06f));
-                float cheekHollow = Mathf.Clamp01(1f - Mathf.Min(cheekL, cheekR) / 0.24f);
-                c = Color.Lerp(c, skinShadow, cheekHollow * 0.25f);
-
-                // Eyes (left & right around nx = +-0.30, ny = 0.14)
-                for (int side = -1; side <= 1; side += 2)
-                {
-                    float ex = side * 0.30f;
-                    float ey = 0.14f;
-                    float dx = (nx - ex) / 0.17f;
-                    float dy = (ny - ey) / 0.095f;
-                    float eyeR = Mathf.Sqrt(dx * dx + dy * dy);
-                    if (eyeR < 1.05f)
-                    {
-                        // Dark upper eyelash outline
-                        if (eyeR > 0.82f && dy > -0.15f)
-                        {
-                            c = Color.Lerp(c, pupilCol, 0.85f);
-                        }
-                        else if (eyeR <= 0.88f)
-                        {
-                            c = eyeWhite;
-                            float irisDist = Vector2.Distance(new Vector2(nx, ny), new Vector2(ex, ey));
-                            if (irisDist < 0.068f)
-                            {
-                                c = irisCol;
-                                if (irisDist < 0.036f) c = pupilCol;
-                                // Sorrowful glossy catchlight
-                                if (Vector2.Distance(new Vector2(nx, ny), new Vector2(ex + 0.022f, ey + 0.024f)) < 0.018f)
-                                {
-                                    c = Color.white;
-                                }
-                            }
-                        }
-                    }
-
-                    // Gentle sorrowful arched eyebrows (slightly upturned toward inner center)
-                    float bx = (nx - ex) / 0.22f;
-                    if (Mathf.Abs(bx) < 1f)
-                    {
-                        float archY = 0.31f + (1f - bx * bx) * 0.035f - (side * bx) * 0.025f;
-                        float bDist = Mathf.Abs(ny - archY);
-                        if (bDist < 0.026f)
-                        {
-                            float bMask = Mathf.Clamp01(1f - bDist / 0.026f) * Mathf.Clamp01(1f - Mathf.Abs(bx));
-                            c = Color.Lerp(c, browCol, bMask * 0.85f);
-                        }
-                    }
-
-                    // Subtle glistening tear tracks descending from inner corners of eyes
-                    float tearX = ex - side * 0.04f;
-                    if (ny < ey - 0.07f && ny > -0.45f)
-                    {
-                        float tDist = Mathf.Abs(nx - tearX);
-                        if (tDist < 0.022f)
-                        {
-                            float tMask = Mathf.Clamp01(1f - tDist / 0.022f) * Mathf.InverseLerp(-0.45f, ey - 0.07f, ny);
-                            c = Color.Lerp(c, tearCol, tMask * 0.55f);
-                        }
-                    }
-                }
-
-                // Delicate nose bridge & tip shadow
-                if (ny > -0.18f && ny < 0.14f)
-                {
-                    float noseBridge = Mathf.Abs(nx) / 0.055f;
-                    if (noseBridge < 1f)
-                    {
-                        c = Color.Lerp(c, Color.white, (1f - noseBridge) * 0.08f);
-                    }
-                }
-                float noseTip = Vector2.Distance(new Vector2(nx * 1.4f, ny), new Vector2(0f, -0.18f));
-                if (noseTip < 0.08f)
-                {
-                    c = Color.Lerp(c, skinShadow, (1f - noseTip / 0.08f) * 0.45f);
-                }
-
-                // Parted sorrowful lips (around ny = -0.42)
-                float lx = nx / 0.23f;
-                if (Mathf.Abs(lx) < 1f)
-                {
-                    float upperCurve = -0.39f + (1f - lx * lx) * 0.035f;
-                    float lowerCurve = -0.46f - (1f - lx * lx) * 0.032f;
-                    if (ny <= upperCurve && ny >= lowerCurve)
-                    {
-                        float lipCenterLine = Mathf.Abs(ny - (-0.425f));
-                        c = lipCenterLine < 0.012f
-                            ? Color.Lerp(lipCol, pupilCol, 0.55f)
-                            : Color.Lerp(c, lipCol, 0.85f);
-                    }
-                }
-
-                c.a = edgeAlpha;
-                tex.SetPixel(px, py, c);
-            }
-        }
-
-        tex.Apply();
-        return tex;
-    }
-
     private void OnDefeated()
     {
+        if (isDefeated) return;
         isDefeated = true;
         isLunging = false;
         isBreachingIntro = false;
+        isTransitioningAct = false;
         ActiveBosses.Remove(this);
+
+        SetAnimatorBool("IsLunging", false);
+        SetAnimatorBool("IsSwimming", false);
+        SetAnimatorBool("IsDead", true);
         SetAnimatorFloat("Speed", 0f);
+        SetAnimatorTrigger("Die");
+        horrorOverlay?.SetSuppressMotion(true);
+        PlayDeathAudio();
+
         DeadweightHUD.Instance?.HideBossBar();
+        IsAnyBossDying = true;
 
         foreach (Collider col in GetComponentsInChildren<Collider>())
         {
             col.enabled = false;
         }
 
-        // Calm visual tint before dialogue
+        StartCoroutine(FinalDeathSequenceRoutine());
+    }
+
+    private IEnumerator FinalDeathSequenceRoutine()
+    {
+        // Let the dramatic Boss_Death collapse animation play out cleanly (never pop out!)
+        horrorOverlay?.PlayDeathDissolveVfx(transform.position, isCrimson: true);
+        yield return new WaitForSeconds(2.15f);
+
         foreach (Renderer r in cachedRenderers)
         {
             if (r == null) continue;
             Material mat = r.material;
-            Color calm = hasCustomCharacterModel ? Color.white : new Color(0.82f, 0.85f, 0.9f);
+            Color calm = Color.white;
             if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", calm);
             if (mat.HasProperty("_Color")) mat.SetColor("_Color", calm);
         }
 
+        IsAnyBossDying = false;
         if (InsanityManager.Instance != null)
         {
             InsanityManager.Instance.NotifyBossDefeated(this);
@@ -1043,13 +1030,18 @@ public class BossEnemy : MonoBehaviour, IDamageable
 
     private IEnumerator FadeOutAndDestroy()
     {
+        horrorOverlay?.PlayDeathDissolveVfx(transform.position, isCrimson: false);
+        Vector3 startPos = transform.position;
         Vector3 startScale = transform.localScale;
-        float duration = 1.2f;
+        float duration = 1.35f;
         float t = 0f;
         while (t < duration)
         {
             t += Time.unscaledDeltaTime;
-            transform.localScale = Vector3.Lerp(startScale, Vector3.zero, t / duration);
+            float u = Mathf.Clamp01(t / duration);
+            float ease = u * u;
+            transform.position = startPos + Vector3.down * (ease * 1.1f);
+            transform.localScale = Vector3.Lerp(startScale, startScale * 0.15f, ease);
             yield return null;
         }
         Destroy(gameObject);
@@ -1057,7 +1049,7 @@ public class BossEnemy : MonoBehaviour, IDamageable
 
     private IEnumerator HitFlashRoutine()
     {
-        Color flash = new Color(0.95f, 0.28f, 0.28f, 1f);
+        Color flash = new Color(1.0f, 0.24f, 0.22f, 1f);
         for (int i = 0; i < cachedRenderers.Length; i++)
         {
             if (cachedRenderers[i] == null) continue;
@@ -1074,8 +1066,9 @@ public class BossEnemy : MonoBehaviour, IDamageable
             {
                 if (cachedRenderers[i] == null) continue;
                 Material mat = cachedRenderers[i].material;
-                if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", baseColors[i]);
-                if (mat.HasProperty("_Color")) mat.SetColor("_Color", baseColors[i]);
+                Color restore = (baseColors != null && i < baseColors.Length) ? baseColors[i] : Color.white;
+                if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", restore);
+                if (mat.HasProperty("_Color")) mat.SetColor("_Color", restore);
             }
         }
     }
@@ -1091,10 +1084,7 @@ public class BossEnemy : MonoBehaviour, IDamageable
 
     private float EvaluateSurfaceHeightAt(Vector3 position)
     {
-        if (TryFindDryGroundHeight(position, out float dryY))
-        {
-            return dryY + 0.05f;
-        }
+        if (TryFindDryGroundHeight(position, out float dryY)) return dryY + 0.05f;
         float waveY = BlackwaterWaterPhysics.SampleWaveHeight(position);
         return waveY - waterGlideSubmergeOffset;
     }
@@ -1110,9 +1100,9 @@ public class BossEnemy : MonoBehaviour, IDamageable
         if (position.z >= BlackwaterWaterPhysics.ShorelineZ - 0.5f)
         {
             float waveY = BlackwaterWaterPhysics.SampleWaveHeight(position);
-            float bob = Mathf.Sin(Time.time * 3.2f) * 0.09f;
+            float bob = Mathf.Sin(Time.time * 3.6f) * 0.09f;
             float waterTargetY = waveY - waterGlideSubmergeOffset + bob;
-            position.y = Mathf.Lerp(transform.position.y, waterTargetY, 1f - Mathf.Exp(-8.5f * Time.deltaTime));
+            position.y = Mathf.Lerp(transform.position.y, waterTargetY, 1f - Mathf.Exp(-9f * Time.deltaTime));
         }
         return position;
     }
@@ -1158,8 +1148,8 @@ public class BossEnemy : MonoBehaviour, IDamageable
         wakeRippleRing.useWorldSpace = true;
         wakeRippleRing.loop = true;
         wakeRippleRing.positionCount = 32;
-        wakeRippleRing.startWidth = 0.07f;
-        wakeRippleRing.endWidth = 0.07f;
+        wakeRippleRing.startWidth = 0.08f;
+        wakeRippleRing.endWidth = 0.08f;
         wakeRippleRing.shadowCastingMode = ShadowCastingMode.Off;
         wakeRippleRing.receiveShadows = false;
         wakeRippleRing.enabled = false;
@@ -1200,7 +1190,7 @@ public class BossEnemy : MonoBehaviour, IDamageable
 
         wakeRippleRing.startColor = c;
         wakeRippleRing.endColor = c;
-        wakeRippleRing.startWidth = Mathf.Lerp(0.085f, 0.02f, t);
+        wakeRippleRing.startWidth = Mathf.Lerp(0.095f, 0.02f, t);
         wakeRippleRing.endWidth = wakeRippleRing.startWidth;
 
         float surfaceY = BlackwaterWaterPhysics.SampleWaveHeight(transform.position) + 0.04f;
@@ -1247,7 +1237,7 @@ public class BossEnemy : MonoBehaviour, IDamageable
             lr.startWidth = Mathf.Lerp(startWidth, 0.015f, u);
             lr.endWidth = lr.startWidth;
 
-            float waveY = BlackwaterWaterPhysics.SampleWaveHeight(centerPos) + 0.05f;
+            float waveY = IsOverWater(centerPos) ? BlackwaterWaterPhysics.SampleWaveHeight(centerPos) + 0.05f : centerPos.y;
             for (int i = 0; i < 32; i++)
             {
                 float ang = i * Mathf.PI * 2f / 32f;
@@ -1324,52 +1314,125 @@ public class BossEnemy : MonoBehaviour, IDamageable
         if (dropletMat != null) Destroy(dropletMat);
     }
 
-    private void PlayBreachRoar(float volume = 0.72f)
+    // -------------------------------------------------------------------------
+    // SYNTHESIZED BOSS AUDIO
+    // -------------------------------------------------------------------------
+    private void EnsureAudio()
     {
-        if (audioSource != null && phase2RoarClip != null)
+        if (audioSource != null) return;
+        audioSource = GetComponent<AudioSource>();
+        if (audioSource == null) audioSource = gameObject.AddComponent<AudioSource>();
+        audioSource.spatialBlend = 0f;
+        audioSource.playOnAwake = false;
+    }
+
+    private void PlayBreachRoar(float volume = 0.80f)
+    {
+        EnsureAudio();
+        if (phase2RoarClip != null)
         {
             audioSource.PlayOneShot(phase2RoarClip, volume);
             return;
         }
-
-        AudioClip clip = GetOrCreateBreachRoarClip();
-        if (clip == null) return;
-
-        if (audioSource == null)
+        if (cachedBreachRoarClip == null)
         {
-            audioSource = gameObject.AddComponent<AudioSource>();
-            audioSource.spatialBlend = 0f;
-            audioSource.playOnAwake = false;
+            const int sr = 22050;
+            const float dur = 1.40f;
+            int n = Mathf.RoundToInt(sr * dur);
+            float[] s = new float[n];
+            for (int i = 0; i < n; i++)
+            {
+                float t = i / (float)sr;
+                float env = Mathf.Clamp01(t / 0.09f) * Mathf.Exp(-t * 1.85f);
+                float sub = Mathf.Sin(2f * Mathf.PI * (48f + 34f * Mathf.Exp(-t * 2.8f)) * t) * 0.72f;
+                float wail = (Mathf.Sin(2f * Mathf.PI * (310f - 65f * t) * t) * 0.28f
+                            + Mathf.Sin(2f * Mathf.PI * (332f - 58f * t) * t) * 0.26f) * Mathf.Clamp01((t - 0.08f) / 0.18f);
+                float spray = (Random.value * 2f - 1f) * 0.36f * Mathf.Exp(-t * 2.4f);
+                s[i] = Mathf.Clamp((sub + wail + spray) * env * 1.4f, -1f, 1f);
+            }
+            cachedBreachRoarClip = AudioClip.Create("BossWaterBreachRoar", n, 1, sr, false);
+            cachedBreachRoarClip.SetData(s, 0);
         }
-        audioSource.PlayOneShot(clip, volume);
+        audioSource.PlayOneShot(cachedBreachRoarClip, volume);
     }
 
-    private static AudioClip GetOrCreateBreachRoarClip()
+    private void PlaySlashAudio()
     {
-        if (cachedBreachRoarClip != null) return cachedBreachRoarClip;
-
-        const int sampleRate = 22050;
-        const float duration = 1.25f;
-        int sampleCount = Mathf.RoundToInt(sampleRate * duration);
-        float[] samples = new float[sampleCount];
-
-        // Deep ocean water-breach surge + haunting resonant wail
-        for (int i = 0; i < sampleCount; i++)
+        EnsureAudio();
+        if (attackClip != null)
         {
-            float t = i / (float)sampleRate;
-            float env = Mathf.Clamp01(t / 0.14f) * Mathf.Exp(-t * 2.1f);
-            float subSurge = Mathf.Sin(2f * Mathf.PI * (54f + 26f * Mathf.Exp(-t * 2.5f)) * t) * 0.55f;
-            float wail = (Mathf.Sin(2f * Mathf.PI * (240f - 45f * t) * t) * 0.20f
-                        + Mathf.Sin(2f * Mathf.PI * (257f - 42f * t) * t) * 0.18f) * Mathf.Clamp01((t - 0.12f) / 0.25f);
-            float waterSprayNoise = (Random.value * 2f - 1f) * 0.34f * Mathf.Exp(-t * 2.8f);
-            samples[i] = Mathf.Clamp((subSurge + wail + waterSprayNoise) * env, -1f, 1f);
+            audioSource.PlayOneShot(attackClip);
+            return;
         }
-
-        cachedBreachRoarClip = AudioClip.Create("BossWaterBreachRoar", sampleCount, 1, sampleRate, false);
-        cachedBreachRoarClip.SetData(samples, 0);
-        return cachedBreachRoarClip;
+        if (cachedSlashClip == null)
+        {
+            const int sr = 22050;
+            const float dur = 0.42f;
+            int n = Mathf.RoundToInt(sr * dur);
+            float[] s = new float[n];
+            for (int i = 0; i < n; i++)
+            {
+                float t = i / (float)sr;
+                float env = Mathf.Clamp01(t / 0.015f) * Mathf.Exp(-t * 7.5f);
+                float whoosh = Mathf.Sin(2f * Mathf.PI * (380f - 240f * t) * t) * 0.55f + (Random.value * 2f - 1f) * 0.45f;
+                s[i] = Mathf.Clamp(whoosh * env * 1.3f, -1f, 1f);
+            }
+            cachedSlashClip = AudioClip.Create("BossSlashAttack", n, 1, sr, false);
+            cachedSlashClip.SetData(s, 0);
+        }
+        audioSource.PlayOneShot(cachedSlashClip, 0.85f);
     }
 
+    private void PlayHeavySmashAudio()
+    {
+        EnsureAudio();
+        if (cachedHeavySmashClip == null)
+        {
+            const int sr = 22050;
+            const float dur = 0.68f;
+            int n = Mathf.RoundToInt(sr * dur);
+            float[] s = new float[n];
+            for (int i = 0; i < n; i++)
+            {
+                float t = i / (float)sr;
+                float env = Mathf.Clamp01(t / 0.01f) * Mathf.Exp(-t * 4.5f);
+                float slam = Mathf.Sin(2f * Mathf.PI * (95f * Mathf.Exp(-t * 7f) + 32f) * t) * 0.95f
+                           + (Random.value * 2f - 1f) * 0.42f * Mathf.Exp(-t * 5f);
+                s[i] = Mathf.Clamp(slam * env * 1.5f, -1f, 1f);
+            }
+            cachedHeavySmashClip = AudioClip.Create("BossHeavySmash", n, 1, sr, false);
+            cachedHeavySmashClip.SetData(s, 0);
+        }
+        audioSource.PlayOneShot(cachedHeavySmashClip, 0.95f);
+    }
+
+    private void PlayDeathAudio()
+    {
+        EnsureAudio();
+        if (cachedDeathClip == null)
+        {
+            const int sr = 22050;
+            const float dur = 1.90f;
+            int n = Mathf.RoundToInt(sr * dur);
+            float[] s = new float[n];
+            for (int i = 0; i < n; i++)
+            {
+                float t = i / (float)sr;
+                float env = Mathf.Clamp01(t / 0.08f) * Mathf.Exp(-t * 1.65f);
+                float freq = Mathf.Lerp(420f, 68f, t / dur);
+                float wail = Mathf.Sin(2f * Mathf.PI * freq * t) * 0.48f
+                           + Mathf.Sin(2f * Mathf.PI * (freq * 1.25f) * t) * 0.30f;
+                s[i] = Mathf.Clamp(wail * env * 1.3f, -1f, 1f);
+            }
+            cachedDeathClip = AudioClip.Create("BossFinalDeathWail", n, 1, sr, false);
+            cachedDeathClip.SetData(s, 0);
+        }
+        audioSource.PlayOneShot(cachedDeathClip, 0.90f);
+    }
+
+    // -------------------------------------------------------------------------
+    // SAFE ANIMATOR HELPERS
+    // -------------------------------------------------------------------------
     private void SetAnimatorFloat(string param, float value)
     {
         if (animator == null || animator.runtimeAnimatorController == null) return;
@@ -1378,6 +1441,32 @@ public class BossEnemy : MonoBehaviour, IDamageable
             if (p.name == param && p.type == AnimatorControllerParameterType.Float)
             {
                 animator.SetFloat(param, value);
+                return;
+            }
+        }
+    }
+
+    private void SetAnimatorBool(string param, bool value)
+    {
+        if (animator == null || animator.runtimeAnimatorController == null) return;
+        foreach (AnimatorControllerParameter p in animator.parameters)
+        {
+            if (p.name == param && p.type == AnimatorControllerParameterType.Bool)
+            {
+                animator.SetBool(param, value);
+                return;
+            }
+        }
+    }
+
+    private void SetAnimatorInt(string param, int value)
+    {
+        if (animator == null || animator.runtimeAnimatorController == null) return;
+        foreach (AnimatorControllerParameter p in animator.parameters)
+        {
+            if (p.name == param && p.type == AnimatorControllerParameterType.Int)
+            {
+                animator.SetInteger(param, value);
                 return;
             }
         }

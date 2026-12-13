@@ -35,6 +35,8 @@ public class BasicBehaviour : MonoBehaviour
 	// Get current horizontal and vertical axes.
 	public float GetH => h;
 	public float GetV => v;
+	public bool IsBotInputActive => botInputActive;
+	public bool BotWantsSprint => botSprint;
 
 	public void SetBotInput(float horizontal, float vertical, bool wantsSprint)
 	{

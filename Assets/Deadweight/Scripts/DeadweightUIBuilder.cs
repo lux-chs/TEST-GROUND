@@ -532,33 +532,24 @@ public static class DeadweightUIBuilder
             Color.white,
             20f);
 
-        // Cutscene Dialogue Panel (distinct maritime navy-slate dialogue box with colored border & accent strip)
-        GameObject dlgPanel = CreatePanel(canvasObj.transform, "CutsceneDialoguePanel", new Vector2(0.1f, 0.04f), new Vector2(0.9f, 0.30f), new Color(0.08f, 0.14f, 0.22f, 0.96f));
-        UnityEngine.UI.Outline dlgBorder = dlgPanel.AddComponent<UnityEngine.UI.Outline>();
-        dlgBorder.effectColor = new Color(0.80f, 0.68f, 0.42f, 0.85f);
-        dlgBorder.effectDistance = new Vector2(2f, -2f);
-        GameObject dlgAccent = new GameObject("DialogueAccentBar");
-        dlgAccent.transform.SetParent(dlgPanel.transform, false);
-        RectTransform dlgAccentRt = dlgAccent.AddComponent<RectTransform>();
-        dlgAccentRt.anchorMin = new Vector2(0f, 1f);
-        dlgAccentRt.anchorMax = new Vector2(1f, 1f);
-        dlgAccentRt.pivot = new Vector2(0.5f, 1f);
-        dlgAccentRt.anchoredPosition = Vector2.zero;
-        dlgAccentRt.sizeDelta = new Vector2(0f, 5f);
-        Image dlgAccentImg = dlgAccent.AddComponent<Image>();
-        dlgAccentImg.color = new Color(0.95f, 0.74f, 0.42f, 0.95f);
-        dlgAccentImg.raycastTarget = false;
+        // Cutscene Dialogue Bar (integrated seamlessly into the bottom black cinematic letterbox strip)
+        GameObject dlgPanel = CreatePanel(canvasObj.transform, "CutsceneDialoguePanel", new Vector2(0f, 0f), new Vector2(1f, 0f), new Color(0.01f, 0.01f, 0.02f, 0.95f));
+        RectTransform dlgRt = dlgPanel.GetComponent<RectTransform>();
+        dlgRt.pivot = new Vector2(0.5f, 0f);
+        dlgRt.anchoredPosition = Vector2.zero;
+        dlgRt.sizeDelta = new Vector2(0f, 146f);
 
         hud.dialogueRoot = dlgPanel;
-        hud.dialogueSpeakerText = CreateLabel(dlgPanel.transform, "Speaker", "His Wife", new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(230f, -34f), 26, TextAlignmentOptions.Left, 420f, new Color(0.96f, 0.70f, 0.78f), 36f);
+        hud.dialogueSpeakerText = CreateLabel(dlgPanel.transform, "Speaker", "HIS WIFE", new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -26f), 19, TextAlignmentOptions.Center, 520f, new Color(0.96f, 0.70f, 0.78f), 28f);
         hud.dialogueSpeakerText.fontStyle = FontStyles.Bold;
-        hud.dialogueBodyText = CreateLabel(dlgPanel.transform, "DialogueBody", "", new Vector2(0.5f, 0.54f), new Vector2(0.5f, 0.54f), Vector2.zero, 23, TextAlignmentOptions.Center, 1340f, new Color(0.97f, 0.95f, 0.90f), 128f);
+        hud.dialogueSpeakerText.characterSpacing = 3.2f;
+        hud.dialogueBodyText = CreateLabel(dlgPanel.transform, "DialogueBody", "", new Vector2(0.5f, 0.42f), new Vector2(0.5f, 0.42f), Vector2.zero, 21, TextAlignmentOptions.Center, 1280f, new Color(0.95f, 0.94f, 0.91f), 86f);
         hud.dialogueBodyText.textWrappingMode = TextWrappingModes.Normal;
         hud.dialogueBodyText.enableAutoSizing = true;
-        hud.dialogueBodyText.fontSizeMin = 16f;
-        hud.dialogueBodyText.fontSizeMax = 24f;
-        hud.dialogueProgressText = CreateLabel(dlgPanel.transform, "DialogueProgress", "[1/9]", new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(305f, 28f), 17, TextAlignmentOptions.Left, 560f, Color.white, 30f);
-        hud.dialogueContinueButton = CreateButton(dlgPanel.transform, "ContinueButton", "CONTINUE >", new Vector2(0.90f, 0.18f), new Vector2(190f, 48f), new Color(0.22f, 0.38f, 0.50f, 1f), 20);
+        hud.dialogueBodyText.fontSizeMin = 15f;
+        hud.dialogueBodyText.fontSizeMax = 21f;
+        hud.dialogueProgressText = CreateLabel(dlgPanel.transform, "DialogueProgress", "[1/9]", new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(120f, 24f), 15, TextAlignmentOptions.Left, 200f, new Color(0.75f, 0.78f, 0.82f, 0.75f), 26f);
+        hud.dialogueContinueButton = CreateButton(dlgPanel.transform, "ContinueButton", "CONTINUE >", new Vector2(0.90f, 0.28f), new Vector2(170f, 40f), new Color(0.14f, 0.22f, 0.30f, 0.92f), 17);
 
         // Pause Panel
         GameObject pausePanel = CreatePanel(canvasObj.transform, "PausePanel", new Vector2(0.30f, 0.18f), new Vector2(0.70f, 0.82f), new Color(0.03f, 0.04f, 0.06f, 0.96f));

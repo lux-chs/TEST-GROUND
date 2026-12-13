@@ -87,8 +87,10 @@ public class HarborNPC : MonoBehaviour
             NPCRole.SisterMara_Lighthouse => day < 3
                 ? "Sister Mara (Lighthouse): [E] Talk  |  [B] Daily Sanity Blessing"
                 : (loop != null && !loop.spotlightUnlocked
-                    ? "Sister Mara (Lighthouse): [E] Unlock Boat Spotlight (Day 3)  |  [B] Daily Sanity Blessing"
-                    : "Sister Mara (Lighthouse): [E] Upgrade Boat Spotlight  |  [B] Daily Sanity Blessing"),
+                    ? "Sister Mara (Lighthouse): [E] Unlock Boat Spotlight (Cuts Fog, Sanity Drain & Slows Shadows)  |  [B] Daily Sanity Blessing"
+                    : (loop != null && loop.boatSpotlightLevel >= 2
+                        ? "Sister Mara (Lighthouse): [E] Talk (Boat Spotlight MAX Lv.2)  |  [B] Daily Sanity Blessing"
+                        : "Sister Mara (Lighthouse): [E] Upgrade Boat Spotlight ($160 — Cuts Fog -44%, Sanity Drain -30%, Slows Shadows)  |  [B] Daily Sanity Blessing")),
             NPCRole.BoyOnPier => "Boy on the Pier: [E] Talk",
             _ => "[E] Talk"
         };

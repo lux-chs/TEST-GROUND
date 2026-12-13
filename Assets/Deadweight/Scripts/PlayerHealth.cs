@@ -31,6 +31,15 @@ public class PlayerHealth : MonoBehaviour
 
     public void TakeDamage(float amount)
     {
+        TakeDamage(amount, null, null, Day2ScreenJumpscare.JumpscareFace.Shadow);
+    }
+
+    public void TakeDamage(
+        float amount,
+        Transform attackerTransform,
+        Animator attackerAnimator,
+        Day2ScreenJumpscare.JumpscareFace killerFace)
+    {
         if (isDead || botInvincible || amount <= 0f) return;
         if (Time.time - lastHitTime < invulnerabilityWindow) return;
 
@@ -48,7 +57,24 @@ public class PlayerHealth : MonoBehaviour
         if (currentHealth <= 0f)
         {
             isDead = true;
-            TriggerDeathOutcome("Consumed by the shoreline shadows.");
+            string reason = killerFace == Day2ScreenJumpscare.JumpscareFace.Robber
+                ? "Cut down by the night intruder."
+                : killerFace == Day2ScreenJumpscare.JumpscareFace.Boss
+                    ? "Dragged beneath the black water by the Manifestation."
+                    : "Consumed by the shoreline shadows.";
+
+            if (attackerTransform != null && !EnemyKillSequence.IsPlaying)
+            {
+                EnemyKillSequence.TryPlayKillSequence(
+                    attackerTransform,
+                    attackerAnimator,
+                    killerFace,
+                    () => TriggerDeathOutcome(reason));
+            }
+            else
+            {
+                TriggerDeathOutcome(reason);
+            }
         }
     }
 

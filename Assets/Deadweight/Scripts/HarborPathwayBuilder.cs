@@ -763,4 +763,430 @@ public static class HarborPathwayBuilder
         tex.Apply(true);
         return tex;
     }
+
+    // -------------------------------------------------------------------------
+    // SHARED TOWN ROAD & STORE DOORWAY ROUTER (Used by Auto-Play Bot & Objective Trail!)
+    // -------------------------------------------------------------------------
+    private struct StoreDoorInfo
+    {
+        public string buildingName;
+        public Bounds interiorBounds;
+        public Vector3 frontDir;
+        public Vector3 insideDoorPoint;
+        public Vector3 outsideDoorThreshold;
+        public Vector3 roadSpur;
+    }
+
+    private static readonly List<Vector3> cachedRoadNodes = new List<Vector3>(32);
+    private static readonly List<List<(int to, float cost)>> cachedRoadAdj = new List<List<(int to, float cost)>>(32);
+    private static readonly List<Bounds> cachedTownBuildingBounds = new List<Bounds>(12);
+    private static readonly List<StoreDoorInfo> cachedStoreDoors = new List<StoreDoorInfo>(4);
+    private static float nextTownGraphCacheTime = -10f;
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetTownNavigationCache()
+    {
+        cachedRoadNodes.Clear();
+        cachedRoadAdj.Clear();
+        cachedTownBuildingBounds.Clear();
+        cachedStoreDoors.Clear();
+        nextTownGraphCacheTime = -10f;
+    }
+
+    public static void InvalidateTownNavigationCache()
+    {
+        nextTownGraphCacheTime = -10f;
+    }
+
+    private static void EnsureTownNavigationGraph()
+    {
+        if (cachedRoadNodes.Count > 0 && Time.unscaledTime < nextTownGraphCacheTime) return;
+        nextTownGraphCacheTime = Time.unscaledTime + 6.0f;
+
+        cachedRoadNodes.Clear();
+        cachedRoadAdj.Clear();
+        cachedTownBuildingBounds.Clear();
+        cachedStoreDoors.Clear();
+
+        List<RoadEdge> edges = BuildConnectedRoadGraph(out _);
+        List<Bounds> liveBounds = BlackwaterTownBuilder.CollectAllLiveBuildingBounds(padding: 1.05f);
+        if (liveBounds != null) cachedTownBuildingBounds.AddRange(liveBounds);
+
+        // Build compact undirected adjacency graph from the exact visual road edges
+        for (int i = 0; i < edges.Count; i++)
+        {
+            int idxA = GetOrAddRoadNode(edges[i].a);
+            int idxB = GetOrAddRoadNode(edges[i].b);
+            if (idxA == idxB) continue;
+            float dist = Vector2.Distance(
+                new Vector2(cachedRoadNodes[idxA].x, cachedRoadNodes[idxA].z),
+                new Vector2(cachedRoadNodes[idxB].x, cachedRoadNodes[idxB].z));
+            AddRoadAdjacency(idxA, idxB, dist);
+            AddRoadAdjacency(idxB, idxA, dist);
+        }
+
+        // Cache live enterable store bounds + doorway waypoints (Barnaby, Rusty Pete, Vance Office)
+        CacheStoreDoor("Building_Barnaby_Store", BlackwaterTownBuilder.GetLiveBarnabyDoorThreshold(),
+            BlackwaterTownBuilder.GetLiveBuildingFrontDir("Building_Barnaby_Store", Vector3.forward));
+        CacheStoreDoor("Building_RustyPete_Gunsmith", BlackwaterTownBuilder.GetLiveRustyPeteDoorThreshold(),
+            BlackwaterTownBuilder.GetLiveBuildingFrontDir("Building_RustyPete_Gunsmith", Vector3.forward));
+        CacheStoreDoor("Building_Vance_HarborOffice", BlackwaterTownBuilder.GetLiveVanceDoorThreshold(),
+            BlackwaterTownBuilder.GetLiveBuildingFrontDir("Building_Vance_HarborOffice", Vector3.forward));
+    }
+
+    private static void CacheStoreDoor(string buildingName, Vector3 doorThreshold, Vector3 frontDir)
+    {
+        GameObject obj = GameObject.Find(buildingName);
+        if (obj == null) return;
+
+        Transform floorTf = obj.transform.Find("Floor");
+        Renderer[] rends = floorTf != null
+            ? floorTf.GetComponentsInChildren<Renderer>(true)
+            : obj.GetComponentsInChildren<Renderer>(true);
+        bool init = false;
+        Bounds b = default;
+        for (int i = 0; i < rends.Length; i++)
+        {
+            if (rends[i] == null) continue;
+            if (!init) { b = rends[i].bounds; init = true; }
+            else b.Encapsulate(rends[i].bounds);
+        }
+        if (!init) return;
+
+        b.Expand(new Vector3(0.45f, 6f, 0.45f));
+        frontDir.y = 0f;
+        if (frontDir.sqrMagnitude < 0.001f) frontDir = Vector3.forward;
+        frontDir.Normalize();
+
+        Vector3 threshold = new Vector3(doorThreshold.x, 0f, doorThreshold.z);
+        Vector3 spur = threshold + frontDir * 4.8f;
+        Vector3 inside = threshold - frontDir * 2.1f;
+
+        cachedStoreDoors.Add(new StoreDoorInfo
+        {
+            buildingName = buildingName,
+            interiorBounds = b,
+            frontDir = frontDir,
+            insideDoorPoint = inside,
+            outsideDoorThreshold = threshold,
+            roadSpur = spur
+        });
+    }
+
+    private static int GetOrAddRoadNode(Vector3 pos)
+    {
+        Vector3 flat = new Vector3(pos.x, 0f, pos.z);
+        for (int i = 0; i < cachedRoadNodes.Count; i++)
+        {
+            if (Vector2.Distance(new Vector2(cachedRoadNodes[i].x, cachedRoadNodes[i].z), new Vector2(flat.x, flat.z)) < 0.85f)
+            {
+                return i;
+            }
+        }
+        cachedRoadNodes.Add(flat);
+        cachedRoadAdj.Add(new List<(int to, float cost)>(4));
+        return cachedRoadNodes.Count - 1;
+    }
+
+    private static void AddRoadAdjacency(int from, int to, float cost)
+    {
+        var list = cachedRoadAdj[from];
+        for (int i = 0; i < list.Count; i++)
+        {
+            if (list[i].to == to) return;
+        }
+        list.Add((to, cost));
+    }
+
+    /// <summary>
+    /// Returns true if worldPos is inside one of the enterable town stores (Barnaby, Rusty Pete, Vance Office)
+    /// and outputs its clean interior-doorway, porch threshold, and road spur waypoints.
+    /// </summary>
+    public static bool TryGetStoreDoorwayForPoint(
+        Vector3 worldPos,
+        out string buildingName,
+        out Vector3 insideDoorPoint,
+        out Vector3 outsideDoorThreshold,
+        out Vector3 roadSpur)
+    {
+        EnsureTownNavigationGraph();
+        for (int i = 0; i < cachedStoreDoors.Count; i++)
+        {
+            StoreDoorInfo s = cachedStoreDoors[i];
+            if (IsPointInBoundsXZ(worldPos, s.interiorBounds))
+            {
+                buildingName = s.buildingName;
+                insideDoorPoint = s.insideDoorPoint;
+                outsideDoorThreshold = s.outsideDoorThreshold;
+                roadSpur = s.roadSpur;
+                return true;
+            }
+        }
+        buildingName = null;
+        insideDoorPoint = worldPos;
+        outsideDoorThreshold = worldPos;
+        roadSpur = worldPos;
+        return false;
+    }
+
+    public static bool DoesOutdoorSegmentHitAnyBuilding(Vector3 a, Vector3 b, float extraMargin = 0f)
+    {
+        EnsureTownNavigationGraph();
+        for (int i = 0; i < cachedTownBuildingBounds.Count; i++)
+        {
+            Bounds box = cachedTownBuildingBounds[i];
+            if (extraMargin > 0.01f) box.Expand(new Vector3(extraMargin * 2f, 0f, extraMargin * 2f));
+            if (IsPointInBoundsXZ(a, box) || IsPointInBoundsXZ(b, box)) continue;
+            if (SegmentIntersectsBoundsXZ(a, b, box)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Builds an obstacle-free outdoor town route from fromWorld to toWorld using the live road network,
+    /// routing cleanly out of/into store front doors and around Cabin_House & all town buildings.
+    /// </summary>
+    public static bool TryBuildOutdoorTownRoute(Vector3 fromWorld, Vector3 toWorld, List<Vector3> outWaypoints)
+    {
+        outWaypoints.Clear();
+        EnsureTownNavigationGraph();
+
+        bool startInStore = TryGetStoreDoorwayForPoint(fromWorld, out string startStoreName, out Vector3 startInsideDoor, out Vector3 startDoorOut, out Vector3 startSpur);
+        bool endInStore = TryGetStoreDoorwayForPoint(toWorld, out string endStoreName, out Vector3 endInsideDoor, out Vector3 endDoorOut, out Vector3 endSpur);
+
+        // Same store interior -> straight line inside the store
+        if (startInStore && endInStore && startStoreName == endStoreName)
+        {
+            outWaypoints.Add(toWorld);
+            return true;
+        }
+
+        Vector3 outdoorStart = fromWorld;
+        Vector3 outdoorEnd = toWorld;
+
+        // 1. If starting inside a store, exit strictly FORWARD through its open front door onto the road spur
+        //    (never add any exit staging waypoint that is already behind the player!)
+        if (startInStore)
+        {
+            Vector3 exitDir = (startSpur - startInsideDoor);
+            exitDir.y = 0f;
+            if (exitDir.sqrMagnitude < 0.001f) exitDir = Vector3.forward;
+            exitDir.Normalize();
+
+            if (Vector3.Dot(startInsideDoor - fromWorld, exitDir) > 0.35f)
+            {
+                AppendUniqueWaypoint(outWaypoints, startInsideDoor, fromWorld);
+            }
+            if (Vector3.Dot(startDoorOut - fromWorld, exitDir) > 0.35f)
+            {
+                AppendUniqueWaypoint(outWaypoints, startDoorOut, fromWorld);
+            }
+            if (Vector3.Dot(startSpur - fromWorld, exitDir) > 0.35f)
+            {
+                AppendUniqueWaypoint(outWaypoints, startSpur, fromWorld);
+            }
+            outdoorStart = startSpur;
+        }
+
+        if (endInStore)
+        {
+            outdoorEnd = endSpur;
+        }
+
+        // 2. Check if outdoorStart -> outdoorEnd is blocked by ANY building (Cabin_House, stores, prop houses)
+        //    or crosses onto/off the narrow wooden pier
+        bool startOnPier = outdoorStart.z > 7.4f && Mathf.Abs(outdoorStart.x) < 2.8f;
+        bool endOnPier = outdoorEnd.z > 7.4f && Mathf.Abs(outdoorEnd.x) < 2.8f;
+        float outdoorDist = Vector2.Distance(new Vector2(outdoorStart.x, outdoorStart.z), new Vector2(outdoorEnd.x, outdoorEnd.z));
+        bool blockedByBuilding = outdoorDist > 1.5f && DoesOutdoorSegmentHitAnyBuilding(outdoorStart, outdoorEnd, 0.35f);
+
+        // Also follow road graph when traveling long distances across town (> 22m) OR whenever blocked by a building
+        bool useRoadGraph = cachedRoadNodes.Count >= 2 && (blockedByBuilding || outdoorDist > 22f || startInStore || endInStore);
+
+        if (useRoadGraph && outdoorDist > 2.5f)
+        {
+            int startNode = FindBestRoadNodeForPoint(outdoorStart, outdoorEnd, excludeStoreDoor: startInStore ? startDoorOut : (Vector3?)null);
+            int endNode = FindBestRoadNodeForPoint(outdoorEnd, outdoorStart, excludeStoreDoor: endInStore ? endDoorOut : (Vector3?)null);
+
+            if (startNode >= 0 && endNode >= 0)
+            {
+                var nodePath = RunRoadDijkstra(startNode, endNode);
+                if (nodePath != null && nodePath.Count > 0)
+                {
+                    // Skip leading road node if walking to it backtracks behind our path to the second node
+                    int firstIdx = 0;
+                    if (nodePath.Count >= 2)
+                    {
+                        Vector3 n0 = cachedRoadNodes[nodePath[0]];
+                        Vector3 n1 = cachedRoadNodes[nodePath[1]];
+                        if (!DoesOutdoorSegmentHitAnyBuilding(outdoorStart, n1, 0.25f)
+                            && Vector2.Distance(new Vector2(outdoorStart.x, outdoorStart.z), new Vector2(n1.x, n1.z))
+                               < Vector2.Distance(new Vector2(n0.x, n0.z), new Vector2(n1.x, n1.z)) + 1.5f)
+                        {
+                            firstIdx = 1;
+                        }
+                    }
+
+                    // Skip trailing road node if outdoorEnd is already past it without hitting a building
+                    int lastIdx = nodePath.Count - 1;
+                    if (lastIdx - firstIdx >= 1)
+                    {
+                        Vector3 nPrev = cachedRoadNodes[nodePath[lastIdx - 1]];
+                        Vector3 nLast = cachedRoadNodes[nodePath[lastIdx]];
+                        if (!DoesOutdoorSegmentHitAnyBuilding(nPrev, outdoorEnd, 0.25f)
+                            && Vector2.Distance(new Vector2(nPrev.x, nPrev.z), new Vector2(outdoorEnd.x, outdoorEnd.z))
+                               < Vector2.Distance(new Vector2(nPrev.x, nPrev.z), new Vector2(nLast.x, nLast.z)) + 1.5f)
+                        {
+                            lastIdx--;
+                        }
+                    }
+
+                    for (int i = firstIdx; i <= lastIdx; i++)
+                    {
+                        Vector3 rn = cachedRoadNodes[nodePath[i]];
+                        // Never bounce back onto the store door node we just exited!
+                        if (startInStore && Vector2.Distance(new Vector2(rn.x, rn.z), new Vector2(startDoorOut.x, startDoorOut.z)) < 1.8f)
+                        {
+                            continue;
+                        }
+                        AppendUniqueWaypoint(outWaypoints, rn, fromWorld);
+                    }
+                }
+            }
+        }
+        else if (startOnPier != endOnPier)
+        {
+            AppendUniqueWaypoint(outWaypoints, new Vector3(0f, 0f, 6.2f), fromWorld);
+        }
+
+        // 3. If destination is inside a store, enter cleanly through its road spur -> open door -> interior counter
+        if (endInStore)
+        {
+            AppendUniqueWaypoint(outWaypoints, endSpur, fromWorld);
+            AppendUniqueWaypoint(outWaypoints, endDoorOut, fromWorld);
+            AppendUniqueWaypoint(outWaypoints, endInsideDoor, fromWorld);
+            AppendUniqueWaypoint(outWaypoints, toWorld, fromWorld);
+        }
+        else
+        {
+            AppendUniqueWaypoint(outWaypoints, toWorld, fromWorld);
+        }
+
+        return outWaypoints.Count > 0;
+    }
+
+    private static int FindBestRoadNodeForPoint(Vector3 pt, Vector3 biasToward, Vector3? excludeStoreDoor = null)
+    {
+        int bestClear = -1;
+        float bestClearScore = float.MaxValue;
+        int bestAny = -1;
+        float bestAnyDist = float.MaxValue;
+
+        Vector2 p2 = new Vector2(pt.x, pt.z);
+        Vector2 b2 = new Vector2(biasToward.x, biasToward.z);
+
+        for (int i = 0; i < cachedRoadNodes.Count; i++)
+        {
+            Vector3 n = cachedRoadNodes[i];
+            if (excludeStoreDoor.HasValue)
+            {
+                Vector3 ex = excludeStoreDoor.Value;
+                if (Vector2.Distance(new Vector2(n.x, n.z), new Vector2(ex.x, ex.z)) < 1.8f) continue;
+            }
+            // Never pick any store's dead-end door threshold node as a road graph entry/exit
+            // (store entry/exit staging is handled explicitly in steps 1 & 3, so picking a door node
+            // only ever pulls the player backwards toward a porch/doorway!).
+            bool isStoreDoorNode = false;
+            for (int s = 0; s < cachedStoreDoors.Count; s++)
+            {
+                Vector3 dt = cachedStoreDoors[s].outsideDoorThreshold;
+                if (Vector2.Distance(new Vector2(n.x, n.z), new Vector2(dt.x, dt.z)) < 1.8f)
+                {
+                    isStoreDoorNode = true;
+                    break;
+                }
+            }
+            if (isStoreDoorNode) continue;
+            Vector2 n2 = new Vector2(n.x, n.z);
+            float d = Vector2.Distance(p2, n2);
+            if (d < bestAnyDist)
+            {
+                bestAnyDist = d;
+                bestAny = i;
+            }
+            if (!DoesOutdoorSegmentHitAnyBuilding(pt, n, 0.15f))
+            {
+                float score = d + Vector2.Distance(n2, b2) * 0.12f;
+                if (score < bestClearScore)
+                {
+                    bestClearScore = score;
+                    bestClear = i;
+                }
+            }
+        }
+        return bestClear >= 0 ? bestClear : bestAny;
+    }
+
+    private static List<int> RunRoadDijkstra(int startIdx, int goalIdx)
+    {
+        int n = cachedRoadNodes.Count;
+        float[] dist = new float[n];
+        int[] prev = new int[n];
+        bool[] visited = new bool[n];
+        for (int i = 0; i < n; i++) { dist[i] = float.MaxValue; prev[i] = -1; }
+        dist[startIdx] = 0f;
+
+        for (int iter = 0; iter < n; iter++)
+        {
+            int u = -1;
+            float best = float.MaxValue;
+            for (int i = 0; i < n; i++)
+            {
+                if (!visited[i] && dist[i] < best) { best = dist[i]; u = i; }
+            }
+            if (u < 0 || u == goalIdx) break;
+            visited[u] = true;
+
+            var adj = cachedRoadAdj[u];
+            for (int j = 0; j < adj.Count; j++)
+            {
+                int v = adj[j].to;
+                float alt = dist[u] + adj[j].cost;
+                if (alt < dist[v])
+                {
+                    dist[v] = alt;
+                    prev[v] = u;
+                }
+            }
+        }
+
+        if (prev[goalIdx] < 0 && goalIdx != startIdx) return null;
+        var path = new List<int>(16);
+        int cur = goalIdx;
+        while (cur >= 0)
+        {
+            path.Add(cur);
+            if (cur == startIdx) break;
+            cur = prev[cur];
+        }
+        path.Reverse();
+        return path;
+    }
+
+    private static void AppendUniqueWaypoint(List<Vector3> list, Vector3 wp, Vector3 startPos)
+    {
+        if (list.Count == 0)
+        {
+            if (Vector2.Distance(new Vector2(startPos.x, startPos.z), new Vector2(wp.x, wp.z)) > 0.65f)
+            {
+                list.Add(wp);
+            }
+            return;
+        }
+        Vector3 last = list[list.Count - 1];
+        if (Vector2.Distance(new Vector2(last.x, last.z), new Vector2(wp.x, wp.z)) > 0.65f)
+        {
+            list.Add(wp);
+        }
+    }
 }

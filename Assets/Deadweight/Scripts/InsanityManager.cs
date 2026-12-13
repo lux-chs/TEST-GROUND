@@ -333,6 +333,15 @@ public class InsanityManager : MonoBehaviour
                 float sanityDrain = wasHallucination
                     ? (currentDay >= 4 ? 18f : 14f)
                     : (currentDay >= 4 ? 8f : 5f);
+
+                // Boat Spotlight protects your mind on the open water (-15% drain at Lv.1, -30% at Lv.2)
+                if (BoatController.ActiveBoat != null && BoatController.ActiveBoat.IsPlayerAboard
+                    && BlackwaterLoopManager.Instance != null && BlackwaterLoopManager.Instance.boatSpotlightLevel > 0)
+                {
+                    float lightProtect = BlackwaterLoopManager.Instance.boatSpotlightLevel >= 2 ? 0.70f : 0.85f;
+                    sanityDrain *= lightProtect;
+                }
+
                 AddInsanity(sanityDrain);
             }
 
@@ -661,7 +670,10 @@ public class InsanityManager : MonoBehaviour
     private IEnumerator SleepThenWakeRoutine(int nextDay)
     {
         isBedSequenceActive = true;
+        // Set down carried Fish Cooler onto the cabin table before climbing into bed!
+        (FishBoxChest.Instance ?? FindAnyObjectByType<FishBoxChest>())?.PlaceOnDefaultTable();
         BasicBehaviour player = FindAnyObjectByType<BasicBehaviour>();
+        if (player != null) PlayerCarryPickupAnimator.GetOrAdd(player.transform)?.SetCarrying(false);
         Animator anim = player != null ? player.GetComponentInChildren<Animator>() : null;
         SetPlayerMovementLockedForBed(player, locked: true);
 
@@ -1393,11 +1405,19 @@ public class InsanityManager : MonoBehaviour
         targetTimeOfDay = 1f;
         ApplyAtmosphereImmediate(updateGI: true);
         if (enemySpawner != null) enemySpawner.ClearAllEnemies();
+        BlackwaterLoopManager.Instance?.StopActiveVoyage();
         BlackwaterLoopManager.Instance?.ResetDailyFlags();
         BlackwaterLoopManager.Instance?.SetStoryUnlocksImmediate(gun: true, pills: true, spotlight: true);
+        BoatController.ActiveBoat?.ResetDailyObjectiveState();
         SyncBlackwaterLoopDayAndSanity();
         ApplyTutorialStateForDay();
         UpdateUI();
+    }
+
+    /// <summary>Smoothly shifts the sky/lighting to Night during a Night Ambush voyage.</summary>
+    public void SetNightAmbushAtmosphere()
+    {
+        targetTimeOfDay = 2f;
     }
 
     public void RestoreFromDay3Checkpoint()
@@ -1888,7 +1908,7 @@ public class InsanityManager : MonoBehaviour
             updateEnvironmentGI: shouldRefreshGI);
     }
 
-    private void ApplyAtmosphereImmediate(bool updateGI = true)
+    public void ApplyAtmosphereImmediate(bool updateGI = true)
     {
         if (!controlFogAndLighting) return;
 
@@ -1941,13 +1961,41 @@ public class InsanityManager : MonoBehaviour
         else
         {
             string sanityTag = HasSanityLoss ? $" — {Mathf.RoundToInt(SanityPercent)}% Sanity" : "";
+            BlackwaterLoopManager loop = BlackwaterLoopManager.Instance;
+            DeadweightInventory inv = DeadweightInventory.Instance;
             switch (currentPhase)
             {
                 case DailyPhase.Morning_FreeRoam:
-                    DeadweightHUD.Instance?.SetObjective($"Day {currentDay}/{totalDays} (Morning Free Roam): Explore the harbor or speak to Foreman Vance by the pier to start shift{sanityTag}");
+                    if (currentDay >= 3 && loop != null && !loop.gunUnlocked)
+                    {
+                        DeadweightHUD.Instance?.SetObjective($"DAY {currentDay} PRIORITY 1: Visit Rusty Pete's Gunsmith for your Hunting Rifle (enemies hunt at night!){sanityTag}");
+                    }
+                    else if (currentDay >= 3 && loop != null && !loop.pillsUnlocked)
+                    {
+                        DeadweightHUD.Instance?.SetObjective($"DAY {currentDay} PRIORITY 2: Visit Barnaby's Store to unlock Sanity & HP Pills [H]/[J]{sanityTag}");
+                    }
+                    else if (currentDay >= 3 && loop != null && !loop.spotlightUnlocked)
+                    {
+                        DeadweightHUD.Instance?.SetObjective($"DAY {currentDay} PRIORITY 3: Sail to Lighthouse Island for Sister Mara's Boat Spotlight, or talk to Foreman Vance{sanityTag}");
+                    }
+                    else if (inv != null && inv.CaughtItems.Count > 0)
+                    {
+                        DeadweightHUD.Instance?.SetObjective($"Day {currentDay}/{totalDays} (Morning): Sell fish & upgrade gear at Barnaby's Store, or talk to Foreman Vance to start shift{sanityTag}");
+                    }
+                    else
+                    {
+                        DeadweightHUD.Instance?.SetObjective($"Day {currentDay}/{totalDays} (Morning): Talk to Foreman Vance by the pier to begin today's shift{sanityTag}");
+                    }
                     break;
                 case DailyPhase.Sunset_QuestActive:
-                    DeadweightHUD.Instance?.SetObjective($"Day {currentDay}/{totalDays} (Sunset): Catch fish ({catchesToday}/{targetCatchesToday}) for Foreman Vance{sanityTag}");
+                    if (currentDay >= 3 && loop != null && !loop.gunUnlocked)
+                    {
+                        DeadweightHUD.Instance?.SetObjective($"WARNING: Visit Rusty Pete's Gunsmith for your Rifle BEFORE hunting shadows attack! ({catchesToday}/{targetCatchesToday}){sanityTag}");
+                    }
+                    else
+                    {
+                        DeadweightHUD.Instance?.SetObjective($"Day {currentDay}/{totalDays} (Sunset): Catch fish ({catchesToday}/{targetCatchesToday}) for Foreman Vance{sanityTag}");
+                    }
                     break;
                 case DailyPhase.Night_TurnInRequired:
                     DeadweightHUD.Instance?.SetObjective($"Day {currentDay}/{totalDays} (Night): Quota Complete! Talk to Foreman Vance by the pier to turn in your job{sanityTag}");

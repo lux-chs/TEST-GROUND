@@ -352,6 +352,15 @@ public class GraveEpilogueCutscene : MonoBehaviour
         Time.timeScale = 1f;
         BlackwaterInputGuard.IsCameraTransitionActive = true;
 
+        // Stow carried Fish Cooler before ending cutscenes so he never hugs a cooler while popping pills or laying flowers!
+        FishBoxChest cooler = FishBoxChest.Instance ?? FindAnyObjectByType<FishBoxChest>();
+        if (cooler != null && cooler.IsCarriedByPlayer)
+        {
+            cooler.PlaceOnDefaultTable();
+        }
+        BasicBehaviour epPlayer = FindAnyObjectByType<BasicBehaviour>();
+        if (epPlayer != null) PlayerCarryPickupAnimator.GetOrAdd(epPlayer.transform)?.SetCarrying(false);
+
         CaptureAndLockSceneState();
         EnsureOverlayUI();
 
@@ -428,18 +437,16 @@ public class GraveEpilogueCutscene : MonoBehaviour
         Transform playerTf = cachedPlayerTf;
         Animator anim = cachedPlayerAnim;
 
-        // Soft peaceful twilight/dawn atmosphere over the graveyard
-        ApplyAtmospherePreset(
-            fogDensity: 0.011f,
-            fogColor: new Color(0.24f, 0.25f, 0.30f),
-            ambient: new Color(0.28f, 0.28f, 0.32f),
-            sunIntensity: 0.65f,
-            sunColor: new Color(1.0f, 0.88f, 0.74f),
-            sunRot: Quaternion.Euler(18f, 180f, 0f),
-            skyTint: new Color(0.32f, 0.38f, 0.50f),
-            groundTint: new Color(0.16f, 0.16f, 0.18f),
-            exposure: 0.82f,
-            atmoThickness: 0.95f);
+        // Soft peaceful twilight/dawn atmosphere over the graveyard (using live BlackwaterAtmospherePresets + FX!)
+        BlackwaterAtmospherePresets.AtmosphereState graveAtmo = BlackwaterAtmospherePresets.CreatePeacefulDawn();
+        graveAtmo.sunLightIntensity = 0.72f;
+        graveAtmo.skyExposure = 0.84f;
+        graveAtmo.bloomIntensity = 0.22f;
+        graveAtmo.fogDensity = 0.011f;
+        ApplyBlackwaterAtmosphereState(graveAtmo);
+
+        // Prevent gravestone overexposure & hide any stray green terrain hump poking inside the graveyard fence
+        PolishGraveyardShrineForCutscene(graveTf);
 
         Vector3 W(float x, float y, float z) => graveTf.TransformPoint(new Vector3(x, y, z));
 
@@ -822,10 +829,10 @@ public class GraveEpilogueCutscene : MonoBehaviour
             hl.range = 12f;
             spawnedObjects.Add(horrorLightObj);
 
-            // Sub-shot 3A: Rotting pier & pitch-black water with unsettling Dutch angle
+            // Sub-shot 3A: Rotting pier & pitch-black water with unsettling Dutch angle (kept clear of player body!)
             {
-                Vector3 cStart = new Vector3(-2.25f, 0.96f, 14.95f);
-                Vector3 cEnd = new Vector3(1.35f, 1.18f, 11.45f);
+                Vector3 cStart = new Vector3(-2.35f, 1.54f, 14.85f);
+                Vector3 cEnd = new Vector3(-0.72f, 1.66f, 15.25f);
                 const float dur = 2.8f;
                 float t = 0f;
                 while (t < dur && !skipRequested)
@@ -839,12 +846,12 @@ public class GraveEpilogueCutscene : MonoBehaviour
 
                     if (cam != null)
                     {
-                        Vector3 jitter = new Vector3(Mathf.Sin(t * 52f) * 0.032f, Mathf.Cos(t * 47f) * 0.025f, 0f);
+                        Vector3 jitter = new Vector3(Mathf.Sin(t * 52f) * 0.026f, Mathf.Cos(t * 47f) * 0.020f, 0f);
                         Vector3 camPos = Vector3.Lerp(cStart, cEnd, u) + jitter;
-                        Vector3 look = pierPause + new Vector3(0f, 1.05f, 0.3f);
-                        cam.fieldOfView = Mathf.Lerp(56f, 62f, u);
+                        Vector3 look = pierPause + new Vector3(0.15f, 1.25f, 0.10f);
+                        cam.fieldOfView = Mathf.Lerp(52f, 58f, u);
                         cam.transform.position = camPos;
-                        cam.transform.rotation = Quaternion.LookRotation((look - camPos).normalized, Vector3.up) * Quaternion.Euler(0f, 0f, 6.5f);
+                        cam.transform.rotation = Quaternion.LookRotation((look - camPos).normalized, Vector3.up) * Quaternion.Euler(0f, 0f, 5.5f);
                     }
 
                     yield return null;
@@ -1381,47 +1388,116 @@ public class GraveEpilogueCutscene : MonoBehaviour
 
     private void ApplySunnyMorningLieAtmosphere()
     {
-        ApplyAtmospherePreset(
-            fogDensity: 0.0055f,
-            fogColor: new Color(0.68f, 0.76f, 0.84f),
-            ambient: new Color(0.56f, 0.58f, 0.62f),
-            sunIntensity: 1.45f,
-            sunColor: new Color(1.0f, 0.94f, 0.82f),
-            sunRot: Quaternion.Euler(30f, 158f, 0f),
-            skyTint: new Color(0.48f, 0.64f, 0.84f),
-            groundTint: new Color(0.28f, 0.30f, 0.32f),
-            exposure: 1.15f,
-            atmoThickness: 0.85f);
+        // Drive the REAL BlackwaterAtmospherePresets + BlackwaterAtmosphereFX sky/ocean/bloom/fog
+        // so Ending 2 genuinely looks like a bright, blue-sky, peaceful sunlit morning (NOT crimson Day 5 sunset!)
+        BlackwaterAtmospherePresets.AtmosphereState sunny = BlackwaterAtmospherePresets.CreatePeacefulDawn();
+        sunny.sunLightIntensity = 1.48f;
+        sunny.skyExposure = 1.18f;
+        sunny.fogDensity = 0.0045f;
+        sunny.vignetteStrength = 0.10f;
+        sunny.saturation = 1.08f;
+        ApplyBlackwaterAtmosphereState(sunny);
     }
 
     private void ApplyHorrorFlickerAtmosphere()
     {
-        ApplyAtmospherePreset(
-            fogDensity: 0.068f,
-            fogColor: new Color(0.045f, 0.012f, 0.016f),
-            ambient: new Color(0.055f, 0.018f, 0.022f),
-            sunIntensity: 0.10f,
-            sunColor: new Color(0.80f, 0.14f, 0.12f),
-            sunRot: Quaternion.Euler(8f, 195f, 0f),
-            skyTint: new Color(0.04f, 0.01f, 0.015f),
-            groundTint: new Color(0.02f, 0.01f, 0.01f),
-            exposure: 0.22f,
-            atmoThickness: 2.2f);
+        BlackwaterAtmospherePresets.AtmosphereState horror = BlackwaterAtmospherePresets.CreateMoonlitNight();
+        horror.fogDensity = 0.058f;
+        horror.fogColor = new Color(0.05f, 0.014f, 0.018f);
+        horror.fogSunColor = new Color(0.22f, 0.03f, 0.04f);
+        horror.ambientSky = new Color(0.06f, 0.02f, 0.024f);
+        horror.ambientEquator = new Color(0.05f, 0.016f, 0.020f);
+        horror.ambientGround = new Color(0.02f, 0.01f, 0.012f);
+        horror.sunLightIntensity = 0.14f;
+        horror.sunLightColor = new Color(0.85f, 0.14f, 0.12f);
+        horror.skyZenith = new Color(0.03f, 0.01f, 0.016f);
+        horror.skyMid = new Color(0.06f, 0.015f, 0.022f);
+        horror.skyHorizon = new Color(0.14f, 0.02f, 0.025f);
+        horror.skyHorizonGlow = new Color(0.24f, 0.03f, 0.03f);
+        horror.skyExposure = 0.35f;
+        horror.waterDeep = new Color(0.01f, 0.01f, 0.015f);
+        horror.waterShallow = new Color(0.03f, 0.015f, 0.02f);
+        horror.vignetteStrength = 0.68f;
+        horror.saturation = 0.65f;
+        ApplyBlackwaterAtmosphereState(horror);
     }
 
     private void ApplyConsumedDawnAtmosphere()
     {
-        ApplyAtmospherePreset(
-            fogDensity: 0.030f,
-            fogColor: new Color(0.13f, 0.17f, 0.23f),
-            ambient: new Color(0.17f, 0.21f, 0.27f),
-            sunIntensity: 0.52f,
-            sunColor: new Color(0.70f, 0.78f, 0.90f),
-            sunRot: Quaternion.Euler(11f, 180f, 0f),
-            skyTint: new Color(0.18f, 0.24f, 0.34f),
-            groundTint: new Color(0.06f, 0.08f, 0.11f),
-            exposure: 0.62f,
-            atmoThickness: 1.35f);
+        BlackwaterAtmospherePresets.AtmosphereState dawn = BlackwaterAtmospherePresets.CreateMoonlitNight();
+        dawn.fogDensity = 0.026f;
+        dawn.fogColor = new Color(0.14f, 0.18f, 0.25f);
+        dawn.ambientSky = new Color(0.20f, 0.24f, 0.32f);
+        dawn.sunLightIntensity = 0.52f;
+        dawn.sunLightColor = new Color(0.72f, 0.80f, 0.92f);
+        dawn.skyExposure = 0.68f;
+        dawn.vignetteStrength = 0.34f;
+        ApplyBlackwaterAtmosphereState(dawn);
+    }
+
+    private void ApplyBlackwaterAtmosphereState(BlackwaterAtmospherePresets.AtmosphereState state)
+    {
+        if (InsanityManager.Instance != null)
+        {
+            InsanityManager.Instance.controlFogAndLighting = false;
+        }
+        BlackwaterAtmosphereFX fx = cachedCam != null
+            ? cachedCam.GetComponent<BlackwaterAtmosphereFX>()
+            : FindAnyObjectByType<BlackwaterAtmosphereFX>();
+        BlackwaterAtmospherePresets.ApplyToScene(
+            state,
+            cachedSunLight,
+            RenderSettings.skybox,
+            fx,
+            enableFog: true,
+            updateEnvironmentGI: true);
+    }
+
+    private static void PolishGraveyardShrineForCutscene(Transform graveTf)
+    {
+        if (graveTf == null) return;
+
+        // Dial back baked shrine point lights so the central headstone NEVER blows out to pure white
+        foreach (Light l in graveTf.GetComponentsInChildren<Light>(true))
+        {
+            if (l != null && l.type == LightType.Point)
+            {
+                l.intensity = Mathf.Min(l.intensity, 0.85f);
+            }
+        }
+
+        // Gently weather the FamilyHeadstone material so its carved stone surface reads clearly under candlelight
+        Transform headstone = FindChildTransformRecursive(graveTf, "FamilyHeadstone");
+        if (headstone != null)
+        {
+            foreach (Renderer r in headstone.GetComponentsInChildren<Renderer>(true))
+            {
+                if (r == null) continue;
+                Material m = r.material;
+                Color weathered = new Color(0.66f, 0.65f, 0.63f, 1f);
+                if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", weathered);
+                if (m.HasProperty("_Color")) m.SetColor("_Color", weathered);
+                if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", 0.12f);
+                if (m.HasProperty("_EmissionColor")) m.SetColor("_EmissionColor", Color.black);
+            }
+        }
+
+        // Hide any legacy/stray bright-green terrain mound poking up inside the graveyard perimeter
+        Bounds gravePlot = new Bounds(graveTf.position, new Vector3(17f, 8f, 17f));
+        GameObject terrainRoot = GameObject.Find("LowPoly_TerrainRoot");
+        if (terrainRoot != null)
+        {
+            foreach (Renderer r in terrainRoot.GetComponentsInChildren<Renderer>(true))
+            {
+                if (r == null) continue;
+                string n = r.gameObject.name.ToLowerInvariant();
+                if (n.Contains("ground") || n.Contains("plane") || n.Contains("underlay") || n.Contains("floor")) continue;
+                if (gravePlot.Contains(new Vector3(r.bounds.center.x, graveTf.position.y, r.bounds.center.z)) && r.bounds.size.x < 12f)
+                {
+                    r.gameObject.SetActive(false);
+                }
+            }
+        }
     }
 
     private void ApplyAtmospherePreset(
@@ -1902,6 +1978,7 @@ public class GraveEpilogueCutscene : MonoBehaviour
         if (InsanityManager.Instance != null)
         {
             InsanityManager.Instance.controlFogAndLighting = savedInsanityControlsLighting;
+            InsanityManager.Instance.ApplyAtmosphereImmediate(updateGI: true);
         }
 
         if (DeadweightHUD.Instance != null)
@@ -2190,9 +2267,9 @@ public class GraveEpilogueCutscene : MonoBehaviour
         flowerLightObj.transform.position = worldPos + Vector3.up * 0.45f;
         Light fl = flowerLightObj.AddComponent<Light>();
         fl.type = LightType.Point;
-        fl.color = new Color(1.0f, 0.88f, 0.65f);
-        fl.intensity = 1.45f;
-        fl.range = 4.5f;
+        fl.color = new Color(1.0f, 0.86f, 0.62f);
+        fl.intensity = 0.58f;
+        fl.range = 3.8f;
         spawnedObjects.Add(flowerLightObj);
         flickeringLights.Add(fl);
         flickeringBaseIntensities.Add(fl.intensity);
@@ -2201,23 +2278,23 @@ public class GraveEpilogueCutscene : MonoBehaviour
     private void SpawnShrineAtmosphere(Transform graveTf, Vector3 shrineCenterWorld)
     {
         GameObject keyLightObj = new GameObject("Epilogue_ShrineKeyLight");
-        keyLightObj.transform.position = shrineCenterWorld + Vector3.up * 0.9f + (graveTf != null ? -graveTf.right * 1.3f : Vector3.zero);
+        keyLightObj.transform.position = shrineCenterWorld + Vector3.up * 1.15f + (graveTf != null ? -graveTf.right * 1.65f : Vector3.zero);
         Light keyLight = keyLightObj.AddComponent<Light>();
         keyLight.type = LightType.Point;
         keyLight.color = new Color(1.0f, 0.80f, 0.52f);
-        keyLight.intensity = 2.6f;
-        keyLight.range = 11.5f;
+        keyLight.intensity = 0.88f;
+        keyLight.range = 9.5f;
         spawnedObjects.Add(keyLightObj);
         flickeringLights.Add(keyLight);
         flickeringBaseIntensities.Add(keyLight.intensity);
 
         GameObject rimLightObj = new GameObject("Epilogue_MoonRimLight");
-        rimLightObj.transform.position = shrineCenterWorld + Vector3.up * 4.2f + (graveTf != null ? graveTf.right * 2.2f : Vector3.forward * 2f);
+        rimLightObj.transform.position = shrineCenterWorld + Vector3.up * 4.4f + (graveTf != null ? graveTf.right * 2.4f : Vector3.forward * 2f);
         Light rimLight = rimLightObj.AddComponent<Light>();
         rimLight.type = LightType.Point;
         rimLight.color = new Color(0.68f, 0.78f, 0.96f);
-        rimLight.intensity = 1.8f;
-        rimLight.range = 16.0f;
+        rimLight.intensity = 0.68f;
+        rimLight.range = 14.0f;
         spawnedObjects.Add(rimLightObj);
 
         GameObject vfxObj = new GameObject("Epilogue_PeacefulMotes");

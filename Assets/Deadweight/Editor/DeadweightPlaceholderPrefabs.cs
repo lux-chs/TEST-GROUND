@@ -17,6 +17,7 @@ public static class DeadweightPlaceholderPrefabs
         CreateFishingRodPrefab();
         CreateDistinctNpcPrefabs();
         CreateWifeBossPrefab();
+        CreateShadowAndRobberEnemyPrefabs();
         CreateFlowersPrefab();
 
         AssetDatabase.SaveAssets();
@@ -196,11 +197,19 @@ public static class DeadweightPlaceholderPrefabs
 
         GameObject root = new GameObject("Wife_Boss_Placeholder");
 
-        GameObject wifeModel = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Deadweight/Models/Characters/TheWife.fbx");
-        if (wifeModel != null)
+        // Primary Boss 3D model from ORIG CHAR\Boss.blend (fallback to TheWife.fbx if missing)
+        GameObject bossModel = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Deadweight/Models/Characters/BossMonster.fbx");
+        Material bossMat = AssetDatabase.LoadAssetAtPath<Material>("Assets/Deadweight/Materials/Characters/Mat_BossMonster.mat");
+        if (bossModel == null)
         {
-            GameObject instance = (GameObject)PrefabUtility.InstantiatePrefab(wifeModel, root.transform);
-            if (instance == null) instance = Object.Instantiate(wifeModel, root.transform);
+            bossModel = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Deadweight/Models/Characters/TheWife.fbx");
+            bossMat = AssetDatabase.LoadAssetAtPath<Material>("Assets/Deadweight/Materials/Characters/Mat_TheWife.mat");
+        }
+
+        if (bossModel != null)
+        {
+            GameObject instance = (GameObject)PrefabUtility.InstantiatePrefab(bossModel, root.transform);
+            if (instance == null) instance = Object.Instantiate(bossModel, root.transform);
             instance.name = "CharacterModel";
             instance.transform.localPosition = Vector3.zero;
             instance.transform.localRotation = Quaternion.identity;
@@ -216,42 +225,157 @@ public static class DeadweightPlaceholderPrefabs
                 if (!PrefabUtility.IsPartOfPrefabInstance(rb)) Object.DestroyImmediate(rb);
             }
 
-            Material wifeMat = AssetDatabase.LoadAssetAtPath<Material>("Assets/Deadweight/Materials/Characters/Mat_TheWife.mat");
-            if (wifeMat != null)
+            if (bossMat != null)
             {
                 foreach (Renderer r in instance.GetComponentsInChildren<Renderer>(true))
                 {
                     if (!(r is MeshRenderer) && !(r is SkinnedMeshRenderer)) continue;
                     int count = Mathf.Max(1, r.sharedMaterials != null ? r.sharedMaterials.Length : 1);
                     Material[] mats = new Material[count];
-                    for (int i = 0; i < count; i++) mats[i] = wifeMat;
+                    for (int i = 0; i < count; i++) mats[i] = bossMat;
                     r.sharedMaterials = mats;
+                    if (r is SkinnedMeshRenderer smr) smr.updateWhenOffscreen = true;
                 }
             }
 
             Animator anim = instance.GetComponent<Animator>();
             if (anim == null) anim = instance.AddComponent<Animator>();
-            RuntimeAnimatorController bossCtrl = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>("Assets/Deadweight/Animations/WifeBoss_Idle.controller");
-            if (bossCtrl == null) bossCtrl = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>("Assets/Deadweight/Animations/NPC_Idle.controller");
+            RuntimeAnimatorController bossCtrl = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(DeadweightEnemyAnimationBuilder.BossControllerPath);
+            if (bossCtrl == null) bossCtrl = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>("Assets/Deadweight/Animations/WifeBoss_Idle.controller");
             if (bossCtrl != null) anim.runtimeAnimatorController = bossCtrl;
             anim.applyRootMotion = false;
-            anim.cullingMode = AnimatorCullingMode.CullUpdateTransforms;
+            anim.cullingMode = AnimatorCullingMode.AlwaysAnimate;
         }
         else
         {
             CreatePart("Body", PrimitiveType.Capsule, root.transform, new Vector3(0f, 1f, 0f), new Vector3(0.95f, 1.05f, 0.95f), new Color(0.15f, 0.14f, 0.18f));
-            CreatePart("Veil", PrimitiveType.Cube, root.transform, new Vector3(0f, 1.65f, -0.1f), new Vector3(0.7f, 0.9f, 0.5f), new Color(0.65f, 0.68f, 0.75f));
         }
 
+        // Body hitbox + dedicated Head hitbox for accurate rifle headshots
         var col = root.AddComponent<CapsuleCollider>();
-        col.center = new Vector3(0f, 0.96f, 0f);
-        col.radius = 0.42f;
-        col.height = 1.92f;
+        col.center = new Vector3(0f, 1.02f, 0f);
+        col.radius = 0.46f;
+        col.height = 1.96f;
+
+        GameObject headHitbox = new GameObject("HeadHitbox");
+        headHitbox.transform.SetParent(root.transform, false);
+        headHitbox.transform.localPosition = new Vector3(0f, 2.08f, 0.04f);
+        SphereCollider headCol = headHitbox.AddComponent<SphereCollider>();
+        headCol.radius = 0.25f;
+
         root.AddComponent<BossEnemy>();
+        var overlay = root.AddComponent<EnemyHorrorMotionOverlay>();
+        overlay.isBossEntity = true;
 
         string prefabPath = $"{PrefabFolder}/Wife_Boss_Placeholder.prefab";
         PrefabUtility.SaveAsPrefabAsset(root, prefabPath);
         PrefabUtility.SaveAsPrefabAsset(root, "Assets/Resources/Deadweight/Wife_Boss.prefab");
+        Object.DestroyImmediate(root);
+    }
+
+    public static void CreateShadowAndRobberEnemyPrefabs()
+    {
+        EnsureFolder("Assets/Deadweight", "Prefabs");
+        EnsureFolder("Assets", "Resources");
+        EnsureFolder("Assets/Resources", "Deadweight");
+
+        BuildEnemyPrefab(
+            prefabName: "Shadow_Enemy",
+            modelPath: "Assets/Deadweight/Models/Characters/ShadowEnemy.fbx",
+            matPath: "Assets/Deadweight/Materials/Characters/Mat_ShadowEnemy.mat",
+            archetype: ShadowEnemy.EnemyArchetype.Shadow,
+            displayName: "Drowned Shadow",
+            capsuleHeight: 1.88f,
+            headHeight: 1.84f);
+
+        BuildEnemyPrefab(
+            prefabName: "Robber_Enemy",
+            modelPath: "Assets/Deadweight/Models/Characters/Robber.fbx",
+            matPath: "Assets/Deadweight/Materials/Characters/Mat_Robber.mat",
+            archetype: ShadowEnemy.EnemyArchetype.Robber,
+            displayName: "Cabin Intruder",
+            capsuleHeight: 1.78f,
+            headHeight: 1.72f);
+    }
+
+    private static void BuildEnemyPrefab(
+        string prefabName,
+        string modelPath,
+        string matPath,
+        ShadowEnemy.EnemyArchetype archetype,
+        string displayName,
+        float capsuleHeight,
+        float headHeight)
+    {
+        GameObject root = new GameObject(prefabName);
+        GameObject modelFbx = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
+        Material mat = AssetDatabase.LoadAssetAtPath<Material>(matPath);
+
+        if (modelFbx != null)
+        {
+            GameObject inst = (GameObject)PrefabUtility.InstantiatePrefab(modelFbx, root.transform);
+            if (inst == null) inst = Object.Instantiate(modelFbx, root.transform);
+            inst.name = "CharacterModel";
+            inst.transform.localPosition = Vector3.zero;
+            inst.transform.localRotation = Quaternion.identity;
+            inst.transform.localScale = Vector3.one;
+
+            foreach (Collider c in inst.GetComponentsInChildren<Collider>(true))
+            {
+                if (!PrefabUtility.IsPartOfPrefabInstance(c)) Object.DestroyImmediate(c);
+                else c.enabled = false;
+            }
+            foreach (Rigidbody rb in inst.GetComponentsInChildren<Rigidbody>(true))
+            {
+                if (!PrefabUtility.IsPartOfPrefabInstance(rb)) Object.DestroyImmediate(rb);
+            }
+
+            if (mat != null)
+            {
+                foreach (Renderer r in inst.GetComponentsInChildren<Renderer>(true))
+                {
+                    if (!(r is MeshRenderer) && !(r is SkinnedMeshRenderer)) continue;
+                    int count = Mathf.Max(1, r.sharedMaterials != null ? r.sharedMaterials.Length : 1);
+                    Material[] mats = new Material[count];
+                    for (int i = 0; i < count; i++) mats[i] = mat;
+                    r.sharedMaterials = mats;
+                    if (r is SkinnedMeshRenderer smr) smr.updateWhenOffscreen = true;
+                }
+            }
+
+            Animator anim = inst.GetComponent<Animator>();
+            if (anim == null) anim = inst.AddComponent<Animator>();
+            RuntimeAnimatorController enemyCtrl = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(DeadweightEnemyAnimationBuilder.EnemyControllerPath);
+            if (enemyCtrl != null) anim.runtimeAnimatorController = enemyCtrl;
+            anim.applyRootMotion = false;
+            anim.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+        }
+        else
+        {
+            CreatePart("Body", PrimitiveType.Capsule, root.transform, new Vector3(0f, 1f, 0f), new Vector3(0.75f, 1f, 0.75f), new Color(0.06f, 0.06f, 0.08f));
+        }
+
+        CapsuleCollider bodyCol = root.AddComponent<CapsuleCollider>();
+        bodyCol.center = new Vector3(0f, capsuleHeight * 0.5f, 0f);
+        bodyCol.radius = 0.36f;
+        bodyCol.height = capsuleHeight;
+
+        GameObject headHitbox = new GameObject("HeadHitbox");
+        headHitbox.transform.SetParent(root.transform, false);
+        headHitbox.transform.localPosition = new Vector3(0f, headHeight, 0.03f);
+        SphereCollider headCol = headHitbox.AddComponent<SphereCollider>();
+        headCol.radius = 0.22f;
+
+        ShadowEnemy enemy = root.AddComponent<ShadowEnemy>();
+        enemy.archetype = archetype;
+        enemy.displayName = displayName;
+
+        root.AddComponent<EnemyWorldHealthBar>();
+        var overlay = root.AddComponent<EnemyHorrorMotionOverlay>();
+        overlay.isBossEntity = false;
+
+        PrefabUtility.SaveAsPrefabAsset(root, $"{PrefabFolder}/{prefabName}.prefab");
+        PrefabUtility.SaveAsPrefabAsset(root, $"Assets/Resources/Deadweight/{prefabName}.prefab");
         Object.DestroyImmediate(root);
     }
 

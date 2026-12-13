@@ -1002,7 +1002,11 @@ public class BoatController : MonoBehaviour
             else if (reachedDeepWaterToday && IsNearPier)
             {
                 reachedDeepWaterToday = false;
-                loop.BeginPhase2Voyage(fromJumpscare: false);
+                // Never trigger Night Ambush when Day 5 Boss is ready, active, or already defeated!
+                if (mgr == null || (!mgr.IsBossCatchReady && !mgr.IsBossActive && !mgr.IsBossDefeated))
+                {
+                    loop.BeginPhase2Voyage(fromJumpscare: false);
+                }
             }
         }
     }
@@ -1014,6 +1018,7 @@ public class BoatController : MonoBehaviour
 
     public void TeleportBoat(Vector3 worldPos, float yawDegrees)
     {
+        if (worldPos.z < 18f) reachedDeepWaterToday = false;
         currentYaw = yawDegrees;
         currentSpeed = 0f;
         currentTurnRate = 0f;
@@ -1336,6 +1341,35 @@ public class BoatController : MonoBehaviour
                 bowSpotlight.color = new Color(1.0f, 0.85f, 0.58f);
                 break;
         }
+    }
+
+    /// <summary>
+    /// Returns a movement speed multiplier (&lt; 1f) for enemies caught inside the upgraded Boat Spotlight cone
+    /// while the player is aboard: Lv.1 slows by 16% up to 44m; Lv.2 slows by 28% up to 68m.
+    /// </summary>
+    public static float GetSpotlightShadowSlowFactor(Vector3 enemyWorldPos)
+    {
+        if (ActiveBoat == null || !ActiveBoat.IsPlayerAboard) return 1f;
+        int level = BlackwaterLoopManager.Instance != null ? BlackwaterLoopManager.Instance.boatSpotlightLevel : 0;
+        if (level <= 0) return 1f;
+
+        Vector3 boatPos = ActiveBoat.transform.position;
+        Vector3 toEnemy = new Vector3(enemyWorldPos.x - boatPos.x, 0f, enemyWorldPos.z - boatPos.z);
+        float dist = toEnemy.magnitude;
+        float maxRange = level >= 2 ? 68f : 44f;
+        if (dist < 0.5f || dist > maxRange) return 1f;
+
+        Vector3 bowFwd = ActiveBoat.VisualBowForward;
+        bowFwd.y = 0f;
+        if (bowFwd.sqrMagnitude < 0.001f) return 1f;
+        bowFwd.Normalize();
+
+        float cosHalfCone = level >= 2 ? 0.72f : 0.82f; // ~44 deg / ~35 deg half-angle
+        if (Vector3.Dot(toEnemy / dist, bowFwd) >= cosHalfCone)
+        {
+            return level >= 2 ? 0.72f : 0.84f;
+        }
+        return 1f;
     }
 
     private void EnsureBoatFishingZone()

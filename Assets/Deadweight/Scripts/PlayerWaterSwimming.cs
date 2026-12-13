@@ -148,8 +148,9 @@ public class PlayerWaterSwimming : MonoBehaviour
         float dt = Time.fixedDeltaTime;
         float waveY = BlackwaterWaterPhysics.SampleWaveHeight(transform.position, Time.fixedTime);
 
-        float h = Input.GetAxis("Horizontal");
-        float v = Input.GetAxis("Vertical");
+        bool botDriving = basicBehaviour != null && basicBehaviour.IsBotInputActive;
+        float h = botDriving ? basicBehaviour.GetH : Input.GetAxis("Horizontal");
+        float v = botDriving ? basicBehaviour.GetV : Input.GetAxis("Vertical");
         Vector2 input = new Vector2(h, v);
         if (input.sqrMagnitude > 1f) input.Normalize();
 
@@ -170,7 +171,9 @@ public class PlayerWaterSwimming : MonoBehaviour
             moveDir = (camFwd * input.y + camRight * input.x).normalized;
         }
 
-        bool sprintSwim = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+        bool sprintSwim = botDriving
+            ? basicBehaviour.BotWantsSprint
+            : (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift));
         float maxSpeed = sprintSwim ? fastSwimSpeed : swimSpeed;
         if (isDrowning) maxSpeed *= Mathf.Lerp(0.32f, 0.72f, breathNormalized);
 

@@ -101,12 +101,14 @@ public class BlackwaterLoopManager : MonoBehaviour
         HotbarManager hotbar = FindAnyObjectByType<HotbarManager>();
         hotbar?.UnlockRifleInHotbar(autoEquip: true);
         OnStateChanged?.Invoke();
+        InsanityManager.Instance?.UpdateUI();
         DeadweightAutoSave.SaveCurrentRunIfSafe();
 
         if (firstTime && playCutscene)
         {
             ItemUnlockCutscene.PlayRifleUnlock(rustyPeteTransform, () =>
             {
+                InsanityManager.Instance?.UpdateUI();
                 DeadweightHUD.Instance?.ShowNotification(
                     "Hunting Rifle unlocked in Slot [3]! Hold [RMB] to Aim Down Sights (ADS), then [LMB] to fire.",
                     7.2f);
@@ -136,12 +138,14 @@ public class BlackwaterLoopManager : MonoBehaviour
         DeadweightHUD.Instance?.UpdateHpPills(hpPills);
         DeadweightHUD.Instance?.RefreshControlsQuickStrip();
         OnStateChanged?.Invoke();
+        InsanityManager.Instance?.UpdateUI();
         DeadweightAutoSave.SaveCurrentRunIfSafe();
 
         if (firstTime && playCutscene)
         {
             ItemUnlockCutscene.PlaySanityPillsUnlock(barnabyTransform, () =>
             {
+                InsanityManager.Instance?.UpdateUI();
                 DeadweightHUD.Instance?.ShowNotification(
                     "Sanity Pills [H] & HP Pills [J] unlocked! Barnaby gave you 1 of each to start.",
                     7.2f);
@@ -166,6 +170,7 @@ public class BlackwaterLoopManager : MonoBehaviour
         }
 
         OnStateChanged?.Invoke();
+        InsanityManager.Instance?.UpdateUI();
         DeadweightAutoSave.SaveCurrentRunIfSafe();
 
         if (firstTime && playCutscene)
@@ -179,6 +184,7 @@ public class BlackwaterLoopManager : MonoBehaviour
                 },
                 onCompleted: () =>
                 {
+                    InsanityManager.Instance?.UpdateUI();
                     DeadweightHUD.Instance?.ShowNotification(
                         "Boat Spotlight Lv.1 unlocked! Talk to Sister Mara again to reinforce it further.",
                         7.2f);
@@ -434,9 +440,13 @@ public class BlackwaterLoopManager : MonoBehaviour
         inv.money -= cost;
         boatSpotlightLevel++;
         DeadweightAchievementManager.GetOrCreate()?.RecordSpotlightUpgraded(boatSpotlightLevel);
+        BoatController.ActiveBoat?.RefreshSpotlightVisuals();
         UpdateSanityVisuals();
         DeadweightHUD.Instance?.UpdateBagSummary(inv.CaughtItems.Count, inv.money);
-        DeadweightHUD.Instance?.ShowNotification($"Boat Spotlight upgraded to Lv.{boatSpotlightLevel}!", 2.5f);
+        string benefits = boatSpotlightLevel >= 2
+            ? "Beam reaches 68m, cuts fog/darkness -44%, lowers boat sanity drain -30%, & slows shadows in its beam!"
+            : "Beam reaches 44m, cuts fog/darkness -22%, lowers boat sanity drain -15%, & slows shadows in its beam!";
+        DeadweightHUD.Instance?.ShowNotification($"Boat Spotlight upgraded to Lv.{boatSpotlightLevel}! {benefits}", 4.5f);
         return true;
     }
 
@@ -524,7 +534,7 @@ public class BlackwaterLoopManager : MonoBehaviour
         }
         else
         {
-            bool bossActive = InsanityManager.Instance != null && InsanityManager.Instance.IsBossActive;
+            bool bossActive = InsanityManager.Instance != null && (InsanityManager.Instance.IsBossActive || InsanityManager.Instance.IsBossCatchReady);
             if (bossActive)
             {
                 DeadweightHUD.Instance?.SetObjective("SURVIVE & FIGHT: Defeat the Manifestation on the water!");
@@ -532,6 +542,8 @@ public class BlackwaterLoopManager : MonoBehaviour
             }
             else
             {
+                // Shift sky & lighting to Night so Night Ambush genuinely looks dark and eerie
+                InsanityManager.Instance?.SetNightAmbushAtmosphere();
                 DeadweightMenuLobby.DifficultyTier diff = DeadweightMenuLobby.ActiveDifficulty;
                 int monsterCount;
                 if (diff == DeadweightMenuLobby.DifficultyTier.Story)

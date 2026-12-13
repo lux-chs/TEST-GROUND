@@ -66,11 +66,15 @@ public class DeadweightAutoPlayBot : MonoBehaviour
     private bool wasDrivingMovement;
     private bool wasDrivingAim;
 
-    // Cabin / interior A* waypoint follower
+    // Cabin / interior A* waypoint follower + outdoor town road & store doorway follower
     private readonly List<Vector3> navWaypoints = new List<Vector3>(32);
     private int navWaypointIndex;
     private Vector3 lastNavGoal = new Vector3(9999f, 0f, 9999f);
     private float nextNavRepathTime;
+    private readonly List<Vector3> outdoorWaypoints = new List<Vector3>(24);
+    private int outdoorWaypointIndex;
+    private Vector3 lastOutdoorGoal = new Vector3(9999f, 0f, 9999f);
+    private float nextOutdoorRepathTime;
     private FurnishedCabinDoor[] cachedCabinDoors;
     private SwingDoor[] cachedSwingDoors;
     private float nextDoorCacheTime;
@@ -236,8 +240,11 @@ public class DeadweightAutoPlayBot : MonoBehaviour
 
         if (boat != null)
         {
+            boat.ResetDailyObjectiveState();
             boat.TeleportBoat(new Vector3(4.4f, -0.10f, 12.8f), 90f);
         }
+
+        BlackwaterLoopManager.Instance?.StopActiveVoyage();
 
         float startSanity = selectedEnding switch
         {
@@ -377,6 +384,17 @@ public class DeadweightAutoPlayBot : MonoBehaviour
             }
         }
 
+        // Wait patiently while Boss is playing her final collapse/death animation (never cast rod during death beat!)
+        if (BossEnemy.IsAnyBossDying)
+        {
+            ReleaseMovementAndAimOnly();
+            fishingController?.CancelFishingForBot();
+            BoatController.ActiveBoat?.SetBotBoatInput(0f, 0f);
+            CurrentActionStatus = "BOSS DEFEATED — WATCHING COLLAPSE...";
+            RefreshHudBadge();
+            return;
+        }
+
         // Find active combat threats (Boss or Shadow Enemies)
         BossEnemy activeBoss = FindActiveTargetableBoss();
         ShadowEnemy nearestShadow = FindNearestActiveShadow(playerBehaviour.transform.position);
@@ -401,8 +419,10 @@ public class DeadweightAutoPlayBot : MonoBehaviour
             Vector3 aimPoint = GetTargetAimPoint(threatTf, isBoss: activeBoss != null);
             bool isBossTarget = activeBoss != null;
 
-            // Ending 3 special case on Day 5: engage the Boss briefly, then let Sanity drain cleanly to 0% to trigger Ending 3!
-            bool holdFireForEnding3 = autoFinishGameEnabled
+            // Ending 3 special case on Day 5: ONLY hold fire against the Boss so Sanity drains cleanly to 0%
+            // (NEVER hold fire against Shadow Enemies, or Night Ambush deadlocks!)
+            bool holdFireForEnding3 = isBossTarget
+                                      && autoFinishGameEnabled
                                       && selectedEnding == TargetEnding.Ending3_ConsumedByTheDeep
                                       && InsanityManager.Instance != null
                                       && InsanityManager.Instance.IsLastDay;
@@ -746,16 +766,17 @@ public class DeadweightAutoPlayBot : MonoBehaviour
                 return;
             }
 
-            // Step 3B: Walk out onto the wooden pier & board the Fishing Boat!
+            // Step 3B: Walk onto the wooden pier OR swim out to the Fishing Boat if it is far from the pier!
             if (boat != null && !boat.IsPlayerAboard)
             {
                 fishingController?.CancelFishingForBot();
-                Vector3 pierBoardSpot = new Vector3(0.4f, 0.52f, Mathf.Clamp(boat.transform.position.z, 10.2f, 13.5f));
-                float distToBoat = Vector2.Distance(
-                    new Vector2(playerBehaviour.transform.position.x, playerBehaviour.transform.position.z),
-                    new Vector2(boat.transform.position.x, boat.transform.position.z));
+                Vector3 playerPos = playerBehaviour.transform.position;
+                Vector3 boatPos = boat.transform.position;
+                float distToBoat = Vector2.Distance(new Vector2(playerPos.x, playerPos.z), new Vector2(boatPos.x, boatPos.z));
+                float boardReach = Mathf.Max(5.2f, boat.boardInteractDistance - 0.55f);
 
-                if (distToBoat <= Mathf.Max(5.5f, boat.boardInteractDistance - 1.2f) && playerBehaviour.transform.position.z >= 9.2f)
+                // Board immediately whenever within reach (either from the wooden pier OR while swimming beside the hull!)
+                if (distToBoat <= boardReach && (PlayerWaterSwimming.IsPlayerSwimming || playerPos.z >= 7.8f))
                 {
                     ReleaseMovementOnly();
                     boat.BoardBoat();
@@ -765,8 +786,45 @@ public class DeadweightAutoPlayBot : MonoBehaviour
                     return;
                 }
 
-                MoveTowardWorldPoint(pierBoardSpot, stopDistance: 1.3f, sprint: true);
-                CurrentActionStatus = $"DAY {mgr.currentDay}: WALKING TO BOAT";
+                // Determine whether the boat is moored close enough to board from the wooden pier
+                Vector3 pierBoardSpot = new Vector3(0.0f, 0.52f, Mathf.Clamp(boatPos.z, 9.6f, 13.8f));
+                float boatDistFromPier = Vector2.Distance(new Vector2(pierBoardSpot.x, pierBoardSpot.z), new Vector2(boatPos.x, boatPos.z));
+                bool boatReachableFromPier = !PlayerWaterSwimming.IsPlayerSwimming
+                                             && (boat.IsNearPier || boatDistFromPier <= Mathf.Max(6.8f, boat.boardInteractDistance + 1.2f))
+                                             && boatPos.z <= 22.5f
+                                             && Mathf.Abs(boatPos.x) <= 10.5f;
+
+                if (boatReachableFromPier)
+                {
+                    // Walk along the wooden pier centerline (never step off the side into the water!)
+                    if (playerPos.z < 7.2f && Mathf.Abs(playerPos.x) > 1.6f)
+                    {
+                        MoveTowardWorldPoint(new Vector3(0f, 0.52f, 6.2f), stopDistance: 1.1f, sprint: true);
+                    }
+                    else
+                    {
+                        MoveTowardWorldPoint(pierBoardSpot, stopDistance: 1.25f, sprint: true);
+                    }
+                    CurrentActionStatus = $"DAY {mgr.currentDay}: WALKING ON PIER TO BOAT ({Mathf.RoundToInt(distToBoat)}m)";
+                    return;
+                }
+
+                // Boat is FAR out in the water (or we're already swimming): walk into the water & SWIM straight to it!
+                if (PlayerWaterSwimming.IsPlayerSwimming)
+                {
+                    SwimTowardWorldPoint(boatPos, sprint: true);
+                    CurrentActionStatus = $"DAY {mgr.currentDay}: SWIMMING TO BOAT ({Mathf.RoundToInt(distToBoat)}m)";
+                }
+                else
+                {
+                    // Pick an open sandy beach entry point clear of the wooden pier rails (|x| >= 4.2m) so we wade straight in
+                    float swimEntryX = Mathf.Abs(boatPos.x) >= 4.2f
+                        ? Mathf.Clamp(boatPos.x, -52f, 52f)
+                        : (boatPos.x >= 0f ? 5.2f : -5.2f);
+                    Vector3 waterEntryPoint = new Vector3(swimEntryX, 0f, BlackwaterWaterPhysics.ShorelineZ + 3.2f);
+                    MoveTowardWorldPoint(waterEntryPoint, stopDistance: 0.6f, sprint: true, allowWaterEntry: true);
+                    CurrentActionStatus = $"DAY {mgr.currentDay}: HEADING TO WATER TO SWIM TO BOAT ({Mathf.RoundToInt(distToBoat)}m)";
+                }
                 return;
             }
 
@@ -1192,12 +1250,35 @@ public class DeadweightAutoPlayBot : MonoBehaviour
     }
 
     /// <summary>
+    /// Drives the player smoothly while swimming through ocean water (works with PlayerWaterSwimming bot input).
+    /// </summary>
+    private void SwimTowardWorldPoint(Vector3 worldTarget, bool sprint)
+    {
+        if (playerBehaviour == null) return;
+        Vector3 playerPos = playerBehaviour.transform.position;
+        Vector3 dir = new Vector3(worldTarget.x - playerPos.x, 0f, worldTarget.z - playerPos.z);
+        if (dir.sqrMagnitude < 0.001f)
+        {
+            playerBehaviour.SetBotInput(0f, 0f, false);
+            wasDrivingMovement = true;
+            return;
+        }
+        dir.Normalize();
+        AimCameraAtDirection(dir, pitchDeg: -8f, lerpSpeed: 7f);
+        ApplyWorldMoveToPlayer(dir, sprint: sprint, inputMagnitude: 1f);
+        wasDrivingMovement = true;
+    }
+
+    /// <summary>
     /// Moves the real player character smoothly toward worldTarget using BasicBehaviour input axes.
-    /// Automatically uses CabinNavigationGrid A* when exiting/entering/walking inside Cabin_House,
-    /// opens closed cabin/store doors automatically, and avoids obstacles outdoors.
+    /// Automatically handles:
+    /// - Swimming back to shore if currently in water heading for land
+    /// - Cabin_House A* navigation & crisp doorway centerline transitions (in AND out)
+    /// - Live town road graph & store front-doorway routing (Barnaby, Rusty Pete, Vance Office)
+    ///   so the bot NEVER tries to walk through Cabin_House or store back/side walls!
     /// Returns true once within stopDistance.
     /// </summary>
-    private bool MoveTowardWorldPoint(Vector3 worldTarget, float stopDistance, bool sprint)
+    private bool MoveTowardWorldPoint(Vector3 worldTarget, float stopDistance, bool sprint, bool allowWaterEntry = false)
     {
         if (playerBehaviour == null) return true;
 
@@ -1205,30 +1286,55 @@ public class DeadweightAutoPlayBot : MonoBehaviour
         Vector3 flatDelta = new Vector3(worldTarget.x - playerPos.x, 0f, worldTarget.z - playerPos.z);
         float dist = flatDelta.magnitude;
 
+        // 0. If currently swimming in the sea, swim cleanly toward target (or back to open sandy shoreline for land goals)
+        if (PlayerWaterSwimming.IsPlayerSwimming)
+        {
+            if (dist <= stopDistance)
+            {
+                stuckTimer = 0f;
+                return true;
+            }
+            if (allowWaterEntry || worldTarget.z > BlackwaterWaterPhysics.ShorelineZ + 1.5f)
+            {
+                SwimTowardWorldPoint(worldTarget, sprint: sprint);
+            }
+            else
+            {
+                // Swim back to open beach clear of pier pilings (|x| >= 4.2m) so PlayerWaterSwimming steps cleanly onto dry land
+                float shoreX = Mathf.Abs(playerPos.x) >= 4.2f
+                    ? Mathf.Clamp(playerPos.x, -52f, 52f)
+                    : (playerPos.x >= 0f ? 5.2f : -5.2f);
+                Vector3 shoreReturn = new Vector3(shoreX, 0f, BlackwaterWaterPhysics.ShorelineZ - 2.6f);
+                SwimTowardWorldPoint(shoreReturn, sprint: true);
+            }
+            return false;
+        }
+
         bool hasCabinGrid = CabinNavigationGrid.HasValidGrid && CabinNavigationGrid.HasMainDoor;
-        bool playerOutsideMainDoor = hasCabinGrid && CabinNavigationGrid.IsPositionOnOutsideOfMainDoor(playerPos, 0.50f);
+        bool playerOutsideMainDoor = hasCabinGrid && CabinNavigationGrid.IsPositionOnOutsideOfMainDoor(playerPos, 0.55f);
         bool playerInCabin = hasCabinGrid
                              && !playerOutsideMainDoor
-                             && CabinNavigationGrid.IsPositionInsideCabinFootprint(playerPos, extraPadding: 0.08f);
+                             && CabinNavigationGrid.IsPositionInsideCabinFootprint(playerPos, extraPadding: 0.12f);
         bool targetInCabin = hasCabinGrid
-                             && !CabinNavigationGrid.IsPositionOnOutsideOfMainDoor(worldTarget, 0.50f)
-                             && CabinNavigationGrid.IsPositionInsideCabinFootprint(worldTarget, extraPadding: 0.08f);
-        bool outsideNeedsCabinDetour = hasCabinGrid
-                                       && !playerInCabin
-                                       && !targetInCabin
-                                       && CabinNavigationGrid.IsPositionInGridBounds(playerPos)
-                                       && CabinNavigationGrid.DoesSegmentIntersectCabinInterior(playerPos, worldTarget, 0.45f);
+                             && !CabinNavigationGrid.IsPositionOnOutsideOfMainDoor(worldTarget, 0.55f)
+                             && CabinNavigationGrid.IsPositionInsideCabinFootprint(worldTarget, extraPadding: 0.12f);
 
-        // Never consider the target "reached" through a cabin wall if one side is inside and the other outside!
-        if (dist <= stopDistance && playerInCabin == targetInCabin)
+        // Also check store interior containment so we never claim arrival through a store's outer back/side wall!
+        bool playerInStore = HarborPathwayBuilder.TryGetStoreDoorwayForPoint(playerPos, out string playerStoreName, out _, out _, out _);
+        bool targetInStore = HarborPathwayBuilder.TryGetStoreDoorwayForPoint(worldTarget, out string targetStoreName, out _, out _, out _);
+        bool sameEnclosure = (playerInCabin == targetInCabin) && (!targetInStore || (playerInStore && playerStoreName == targetStoreName));
+
+        if (dist <= stopDistance && sameEnclosure)
         {
             stuckTimer = 0f;
             navWaypoints.Clear();
             navWaypointIndex = 0;
+            outdoorWaypoints.Clear();
+            outdoorWaypointIndex = 0;
             return true;
         }
 
-        // Brief pause while a freshly opened door swings clear so the player walks smoothly through the doorway
+        // Brief pause while a freshly opened door swings clear
         if (Time.time < doorPauseUntil)
         {
             playerBehaviour.SetBotInput(0f, 0f, false);
@@ -1238,138 +1344,184 @@ public class DeadweightAutoPlayBot : MonoBehaviour
 
         Vector3 steerTarget = worldTarget;
         bool followingCabinAStar = false;
+        bool followingOutdoorRoute = false;
 
-        // 1. Cabin A* navigation (exiting cabin -> Main Door -> outside, entering cabin -> Main Door -> inside,
-        //    room-to-room, or routing cleanly around cabin exterior walls)
-        if (hasCabinGrid && (playerInCabin || targetInCabin || outsideNeedsCabinDetour))
+        // ------------------------------------------------------------------
+        // 1. CABIN INTERIOR / DOORWAY A* NAVIGATION
+        //    - Exiting Cabin -> A* to MainDoorOutsideApproachWorld (always opens doors & centers doorway!)
+        //    - Entering Cabin (once near cabin grid) -> A* from MainDoorOutsideApproachWorld into room
+        //    - Entering Cabin (from far outdoors) -> FIRST follow Outdoor Town Road Graph to MainDoorOutsideApproachWorld!
+        // ------------------------------------------------------------------
+        bool useCabinAStarNow = hasCabinGrid && (playerInCabin || (targetInCabin && CabinNavigationGrid.IsPositionInGridBounds(playerPos)));
+
+        if (useCabinAStarNow)
         {
-            Vector3 navGoal;
-            bool exitingCabin = playerInCabin && !targetInCabin;
-            if (exitingCabin)
-            {
-                cabinExitElapsed += Time.deltaTime;
-                // Route cleanly around bedroom/living-room walls & furniture out through the Cabin Main Door
-                navGoal = CabinNavigationGrid.MainDoorOutsideApproachWorld;
-            }
-            else if (outsideNeedsCabinDetour)
-            {
-                cabinExitElapsed = 0f;
-                navGoal = worldTarget;
-            }
-            else
-            {
-                cabinExitElapsed = 0f;
-                if (!playerInCabin && targetInCabin && !CabinNavigationGrid.IsPositionInGridBounds(playerPos))
-                {
-                    // First approach the outside of the Cabin Main Door before entering the cabin A* grid
-                    navGoal = CabinNavigationGrid.MainDoorOutsideApproachWorld;
-                    steerTarget = navGoal;
-                }
-                else
-                {
-                    navGoal = worldTarget;
-                }
-            }
+            outdoorWaypoints.Clear();
+            outdoorWaypointIndex = 0;
 
-            // Unconditionally open ANY nearby closed cabin/interior door (even if facing sideways around a corner!)
+            bool exitingCabin = playerInCabin && !targetInCabin;
+            Vector3 navGoal = exitingCabin ? CabinNavigationGrid.MainDoorOutsideApproachWorld : worldTarget;
+            if (exitingCabin) cabinExitElapsed += Time.deltaTime;
+            else cabinExitElapsed = 0f;
+
+            // Always proactively open ANY closed cabin or interior door within 3.3m (ignoring facing direction!)
             if (TryAutoOpenDoorAlongPath(playerPos, flatDelta, ignoreFacingCheck: true))
             {
-                doorPauseUntil = Time.time + 0.35f;
+                doorPauseUntil = Time.time + 0.28f;
                 stuckTimer = 0f;
                 playerBehaviour.SetBotInput(0f, 0f, false);
                 wasDrivingMovement = true;
                 return false;
             }
 
-            if (playerInCabin || CabinNavigationGrid.IsPositionInGridBounds(playerPos))
+            bool goalChanged = Vector2.Distance(new Vector2(navGoal.x, navGoal.z), new Vector2(lastNavGoal.x, lastNavGoal.z)) > 0.65f;
+            bool strayedFromPath = false;
+            if (navWaypoints.Count > 0 && navWaypointIndex < navWaypoints.Count)
             {
-                bool goalChanged = Vector2.Distance(new Vector2(navGoal.x, navGoal.z), new Vector2(lastNavGoal.x, lastNavGoal.z)) > 0.75f;
-                bool strayedFromPath = false;
-                if (navWaypoints.Count > 0 && navWaypointIndex < navWaypoints.Count)
-                {
-                    Vector3 curWp = navWaypoints[navWaypointIndex];
-                    strayedFromPath = Vector2.Distance(new Vector2(playerPos.x, playerPos.z), new Vector2(curWp.x, curWp.z)) > 4.2f;
-                }
+                Vector3 curWp = navWaypoints[navWaypointIndex];
+                strayedFromPath = Vector2.Distance(new Vector2(playerPos.x, playerPos.z), new Vector2(curWp.x, curWp.z)) > 3.6f;
+            }
 
-                // Do NOT constantly reset navWaypointIndex=0 while making smooth progress; only repath on goal change, completion, stray, or stall
-                bool needsRepath = navWaypoints.Count == 0
-                                   || navWaypointIndex >= navWaypoints.Count
-                                   || goalChanged
-                                   || (Time.time >= nextNavRepathTime && (strayedFromPath || stuckTimer > 0.85f));
-                if (needsRepath)
+            bool needsRepath = navWaypoints.Count == 0
+                               || navWaypointIndex >= navWaypoints.Count
+                               || goalChanged
+                               || (Time.time >= nextNavRepathTime && (strayedFromPath || stuckTimer > 0.65f));
+            if (needsRepath)
+            {
+                lastNavGoal = navGoal;
+                nextNavRepathTime = Time.time + 1.1f;
+                navWaypoints.Clear();
+                navWaypointIndex = 0;
+                CabinNavigationGrid.TryFindPath(playerPos, navGoal, navWaypoints);
+                // Guarantee clean doorway centerline exit/entry waypoint so we never hook on the door frame
+                if (exitingCabin && navWaypoints.Count > 0)
                 {
-                    lastNavGoal = navGoal;
-                    nextNavRepathTime = Time.time + 1.4f;
-                    navWaypoints.Clear();
-                    navWaypointIndex = 0;
-                    CabinNavigationGrid.TryFindPath(playerPos, navGoal, navWaypoints);
+                    Vector3 lastPt = navWaypoints[navWaypoints.Count - 1];
+                    Vector3 doorOut = CabinNavigationGrid.MainDoorOutsideApproachWorld;
+                    if (Vector2.Distance(new Vector2(lastPt.x, lastPt.z), new Vector2(doorOut.x, doorOut.z)) > 0.4f)
+                    {
+                        navWaypoints.Add(doorOut);
+                    }
                 }
+            }
 
-                // Advance past reached or already-passed waypoints (prevents tight-corner 360-degree orbiting!)
-                while (navWaypointIndex < navWaypoints.Count)
+            while (navWaypointIndex < navWaypoints.Count)
+            {
+                Vector3 wp = navWaypoints[navWaypointIndex];
+                float wpDist = Vector2.Distance(new Vector2(playerPos.x, playerPos.z), new Vector2(wp.x, wp.z));
+                if (wpDist <= 0.62f)
                 {
-                    Vector3 wp = navWaypoints[navWaypointIndex];
-                    float wpDist = Vector2.Distance(new Vector2(playerPos.x, playerPos.z), new Vector2(wp.x, wp.z));
-                    if (wpDist <= 0.72f)
+                    navWaypointIndex++;
+                    continue;
+                }
+                if (navWaypointIndex + 1 < navWaypoints.Count)
+                {
+                    Vector3 nextWp = navWaypoints[navWaypointIndex + 1];
+                    float segLen = Vector2.Distance(new Vector2(wp.x, wp.z), new Vector2(nextWp.x, nextWp.z));
+                    float distToNext = Vector2.Distance(new Vector2(playerPos.x, playerPos.z), new Vector2(nextWp.x, nextWp.z));
+                    if (distToNext < segLen + 0.12f && wpDist < 1.20f)
                     {
                         navWaypointIndex++;
                         continue;
                     }
+                }
+                break;
+            }
 
-                    // If we are already closer to the NEXT waypoint than the current waypoint is, skip current to prevent orbiting
-                    if (navWaypointIndex + 1 < navWaypoints.Count)
-                    {
-                        Vector3 nextWp = navWaypoints[navWaypointIndex + 1];
-                        float segLen = Vector2.Distance(new Vector2(wp.x, wp.z), new Vector2(nextWp.x, nextWp.z));
-                        float distToNext = Vector2.Distance(new Vector2(playerPos.x, playerPos.z), new Vector2(nextWp.x, nextWp.z));
-                        if (distToNext < segLen + 0.15f && wpDist < 1.35f)
-                        {
-                            navWaypointIndex++;
-                            continue;
-                        }
-                    }
-                    break;
-                }
-
-                if (navWaypointIndex < navWaypoints.Count)
-                {
-                    // Pure-pursuit lookahead: blend slightly toward the following waypoint when approaching a corner
-                    Vector3 wp = navWaypoints[navWaypointIndex];
-                    if (navWaypointIndex + 1 < navWaypoints.Count)
-                    {
-                        float wpDist = Vector2.Distance(new Vector2(playerPos.x, playerPos.z), new Vector2(wp.x, wp.z));
-                        if (wpDist < 1.05f)
-                        {
-                            float lookBlend = Mathf.InverseLerp(1.05f, 0.55f, wpDist) * 0.45f;
-                            wp = Vector3.Lerp(wp, navWaypoints[navWaypointIndex + 1], lookBlend);
-                        }
-                    }
-                    steerTarget = wp;
-                    followingCabinAStar = true;
-                }
-                else
-                {
-                    steerTarget = navGoal;
-                }
+            if (navWaypointIndex < navWaypoints.Count)
+            {
+                steerTarget = navWaypoints[navWaypointIndex];
+                followingCabinAStar = true;
+            }
+            else
+            {
+                steerTarget = navGoal;
+                followingCabinAStar = true;
             }
         }
         else
         {
+            // ------------------------------------------------------------------
+            // 2. OUTDOOR TOWN ROAD & STORE DOORWAY GRAPH NAVIGATION
+            //    Routes smoothly around Cabin_House & ALL buildings along the real dirt roads
+            //    and enters/exits Barnaby's Store, Rusty Pete's Gunsmith, and Cabin Front Porch cleanly!
+            // ------------------------------------------------------------------
             cabinExitElapsed = 0f;
             navWaypoints.Clear();
             navWaypointIndex = 0;
 
-            // Smart waypoint detour when transitioning onto or off the narrow wooden pier (x in [-2, 2], z > 7.2)
+            Vector3 outdoorGoal = (hasCabinGrid && targetInCabin)
+                ? CabinNavigationGrid.MainDoorOutsideApproachWorld
+                : worldTarget;
+
+            bool goalChanged = Vector2.Distance(new Vector2(outdoorGoal.x, outdoorGoal.z), new Vector2(lastOutdoorGoal.x, lastOutdoorGoal.z)) > 1.2f;
+            bool strayed = outdoorWaypoints.Count > 0 && outdoorWaypointIndex < outdoorWaypoints.Count
+                && Vector2.Distance(new Vector2(playerPos.x, playerPos.z), new Vector2(outdoorWaypoints[outdoorWaypointIndex].x, outdoorWaypoints[outdoorWaypointIndex].z)) > 26f;
+
+            if (outdoorWaypoints.Count == 0 || outdoorWaypointIndex >= outdoorWaypoints.Count || goalChanged || (Time.time >= nextOutdoorRepathTime && (strayed || stuckTimer > 1.2f)))
+            {
+                lastOutdoorGoal = outdoorGoal;
+                nextOutdoorRepathTime = Time.time + 2.0f;
+                outdoorWaypointIndex = 0;
+                HarborPathwayBuilder.TryBuildOutdoorTownRoute(playerPos, outdoorGoal, outdoorWaypoints);
+            }
+
+            while (outdoorWaypointIndex < outdoorWaypoints.Count)
+            {
+                Vector3 wp = outdoorWaypoints[outdoorWaypointIndex];
+                float wpDist = Vector2.Distance(new Vector2(playerPos.x, playerPos.z), new Vector2(wp.x, wp.z));
+                bool isLast = outdoorWaypointIndex == outdoorWaypoints.Count - 1;
+                float reachRadius = isLast ? Mathf.Max(0.85f, stopDistance * 0.55f) : (playerInStore ? 1.55f : 2.55f);
+                if (wpDist <= reachRadius)
+                {
+                    outdoorWaypointIndex++;
+                    continue;
+                }
+
+                // ANTI-ORBITING GUARANTEE: If obstacle avoidance deflected us around a barrel/post/tree past wp,
+                // or we are already closer to nextWp with no building between us and nextWp, advance IMMEDIATELY!
+                if (!isLast)
+                {
+                    Vector3 nextWp = outdoorWaypoints[outdoorWaypointIndex + 1];
+                    Vector2 seg = new Vector2(nextWp.x - wp.x, nextWp.z - wp.z);
+                    Vector2 pastWp = new Vector2(playerPos.x - wp.x, playerPos.z - wp.z);
+                    float segLen = seg.magnitude;
+                    float distToNext = Vector2.Distance(new Vector2(playerPos.x, playerPos.z), new Vector2(nextWp.x, nextWp.z));
+
+                    bool passedWpPlane = segLen > 0.2f && Vector2.Dot(pastWp, seg) > 0f && wpDist < 7.5f;
+                    bool closerToNext = distToNext < segLen + 0.5f && wpDist < 7.5f;
+
+                    if ((passedWpPlane || closerToNext) && !playerInStore
+                        && !HarborPathwayBuilder.DoesOutdoorSegmentHitAnyBuilding(playerPos, nextWp, 0.25f))
+                    {
+                        outdoorWaypointIndex++;
+                        continue;
+                    }
+                }
+                break;
+            }
+
+            if (outdoorWaypointIndex < outdoorWaypoints.Count)
+            {
+                steerTarget = outdoorWaypoints[outdoorWaypointIndex];
+                followingOutdoorRoute = true;
+            }
+            else
+            {
+                steerTarget = outdoorGoal;
+            }
+
+            // Smart pier gate alignment when stepping onto or off the narrow wooden pier
             bool playerOnPier = playerPos.z > 7.4f && Mathf.Abs(playerPos.x) < 2.6f;
-            bool targetOnPier = worldTarget.z > 7.4f && Mathf.Abs(worldTarget.x) < 2.6f;
+            bool targetOnPier = steerTarget.z > 7.4f && Mathf.Abs(steerTarget.x) < 2.6f;
             if (playerOnPier && !targetOnPier)
             {
                 steerTarget = new Vector3(0f, 0f, 5.8f);
             }
-            else if (!playerOnPier && targetOnPier && (Mathf.Abs(playerPos.x) > 1.7f || playerPos.z < 5.2f))
+            else if (!playerOnPier && targetOnPier && !allowWaterEntry && (Mathf.Abs(playerPos.x) > 1.7f || playerPos.z < 5.2f))
             {
                 Vector3 pierEntry = new Vector3(0f, 0f, 6.4f);
-                if (Vector2.Distance(new Vector2(playerPos.x, playerPos.z), new Vector2(pierEntry.x, pierEntry.z)) > 1.5f)
+                if (Vector2.Distance(new Vector2(playerPos.x, playerPos.z), new Vector2(pierEntry.x, pierEntry.z)) > 1.4f)
                 {
                     steerTarget = pierEntry;
                 }
@@ -1380,10 +1532,10 @@ public class DeadweightAutoPlayBot : MonoBehaviour
         dir.y = 0f;
         if (dir.sqrMagnitude > 0.0001f) dir.Normalize();
 
-        // 2. Automatically open ANY closed cabin or store door along our path!
-        if (!playerInCabin && TryAutoOpenDoorAlongPath(playerPos, dir))
+        // Automatically open ANY closed cabin or store door along our path!
+        if (!playerInCabin && TryAutoOpenDoorAlongPath(playerPos, dir, ignoreFacingCheck: true))
         {
-            doorPauseUntil = Time.time + 0.35f;
+            doorPauseUntil = Time.time + 0.28f;
             stuckTimer = 0f;
             AimCameraAtDirection(dir, pitchDeg: -6f, lerpSpeed: 9f);
             playerBehaviour.SetBotInput(0f, 0f, false);
@@ -1391,13 +1543,13 @@ public class DeadweightAutoPlayBot : MonoBehaviour
             return false;
         }
 
-        // 3. Outdoor whisker obstacle avoidance (buildings, fences, rocks, shop walls)
+        // Outdoor whisker obstacle avoidance (trees, rocks, lamp posts, fences)
         if (!followingCabinAStar)
         {
             dir = ApplyOutdoorObstacleAvoidance(playerPos, dir);
         }
 
-        // 4. Stuck detection & safe obstacle recovery
+        // Stuck detection & crisp recovery
         float moved = Vector2.Distance(new Vector2(playerPos.x, playerPos.z), new Vector2(lastProgressPos.x, lastProgressPos.z));
         if (moved < 0.08f * Time.deltaTime * 6f)
         {
@@ -1405,19 +1557,19 @@ public class DeadweightAutoPlayBot : MonoBehaviour
         }
         else
         {
-            stuckTimer = Mathf.Max(0f, stuckTimer - Time.deltaTime * 2f);
+            stuckTimer = Mathf.Max(0f, stuckTimer - Time.deltaTime * 2.5f);
             lastProgressPos = playerPos;
         }
 
-        if (stuckTimer > 1.0f && followingCabinAStar)
+        if (stuckTimer > 0.70f && followingCabinAStar)
         {
             TryAutoOpenDoorAlongPath(playerPos, dir, ignoreFacingCheck: true);
             nextNavRepathTime = 0f;
         }
 
-        if (stuckTimer > 1.6f && Time.time > unstuckStrafeUntil)
+        if (stuckTimer > 1.25f && Time.time > unstuckStrafeUntil)
         {
-            unstuckStrafeUntil = Time.time + 0.75f;
+            unstuckStrafeUntil = Time.time + 0.65f;
             strafeDirection = -strafeDirection;
         }
         if (Time.time < unstuckStrafeUntil && !followingCabinAStar)
@@ -1426,14 +1578,14 @@ public class DeadweightAutoPlayBot : MonoBehaviour
             dir = (dir * 0.45f + side * 0.9f).normalized;
         }
 
-        // Hard guarantee against ever getting wedged indoors by an open door leaf or tight kitchen corner:
-        // advance cleanly to the next walkable A* waypoint (or right outside the front door if exiting > 10s).
-        if (stuckTimer > 2.2f || (playerInCabin && !targetInCabin && cabinExitElapsed > 10f))
+        // Fast, clean anti-snag guarantee indoors (door jambs / corners) and outdoors (trees / props)
+        float stallLimit = followingCabinAStar ? 1.35f : 1.95f;
+        if (stuckTimer > stallLimit || (playerInCabin && !targetInCabin && cabinExitElapsed > 7.5f))
         {
             stuckTimer = 0f;
             TryAutoOpenDoorAlongPath(playerPos, dir, ignoreFacingCheck: true);
 
-            if (playerInCabin && !targetInCabin && cabinExitElapsed > 10f && CabinNavigationGrid.HasMainDoor)
+            if (playerInCabin && !targetInCabin && cabinExitElapsed > 7.5f && CabinNavigationGrid.HasMainDoor)
             {
                 cabinExitElapsed = 0f;
                 Vector3 doorOut = CabinNavigationGrid.MainDoorOutsideApproachWorld;
@@ -1446,13 +1598,32 @@ public class DeadweightAutoPlayBot : MonoBehaviour
 
             if (followingCabinAStar && navWaypoints.Count > 0)
             {
-                // Skip ahead to the next verified walkable A* waypoint so we clear the snag cleanly
                 int nextIdx = Mathf.Min(navWaypointIndex + 1, navWaypoints.Count - 1);
                 Vector3 safeWp = navWaypoints[nextIdx];
                 safeWp.y = playerPos.y;
                 TeleportBotSafely(safeWp);
                 navWaypointIndex = nextIdx;
-                nextNavRepathTime = Time.time + 0.9f;
+                nextNavRepathTime = Time.time + 0.8f;
+            }
+            else if (followingOutdoorRoute && outdoorWaypointIndex < outdoorWaypoints.Count)
+            {
+                Vector3 toWp = outdoorWaypoints[outdoorWaypointIndex] - playerPos;
+                toWp.y = 0f;
+                float dWp = toWp.magnitude;
+                if (dWp > 0.4f)
+                {
+                    Vector3 stepDir = ApplyOutdoorObstacleAvoidance(playerPos, toWp / dWp);
+                    Vector3 candidate = playerPos + stepDir * Mathf.Min(1.65f, dWp);
+                    candidate.y = playerPos.y;
+                    if (!IsProbeBlocked(playerPos + Vector3.up * 0.95f, stepDir, 1.7f))
+                    {
+                        TeleportBotSafely(candidate);
+                    }
+                    else
+                    {
+                        nextOutdoorRepathTime = 0f;
+                    }
+                }
             }
             else
             {
@@ -1466,22 +1637,20 @@ public class DeadweightAutoPlayBot : MonoBehaviour
             }
         }
 
-        // Inside tight rooms, steer body heading crisply toward dir so MoveBehaviour's wide turnSmoothing never orbits corners!
+        // Crisp body alignment indoors/near store doors so tight doorways & props never cause circular orbiting!
         float moveScale = 1f;
-        if (followingCabinAStar && dir.sqrMagnitude > 0.001f)
+        bool nearStoreDoor = playerInStore || (followingOutdoorRoute && outdoorWaypointIndex <= 1 && dist > 8f);
+        if ((followingCabinAStar || nearStoreDoor) && dir.sqrMagnitude > 0.001f)
         {
             Quaternion desiredRot = Quaternion.LookRotation(dir, Vector3.up);
             float facingError = Quaternion.Angle(playerBehaviour.transform.rotation, desiredRot);
-            playerBehaviour.transform.rotation = Quaternion.Slerp(playerBehaviour.transform.rotation, desiredRot, Mathf.Clamp01(14f * Time.deltaTime));
-            // Slow slightly while making sharp >55-deg doorway/hallway turns so we pivot cleanly on the spot
-            if (facingError > 55f) moveScale = 0.40f;
+            playerBehaviour.transform.rotation = Quaternion.Slerp(playerBehaviour.transform.rotation, desiredRot, Mathf.Clamp01(18f * Time.deltaTime));
+            if (facingError > 65f) moveScale = 0.45f;
         }
 
-        // Walk cleanly indoors (never sprint into narrow doorways/furniture), sprint outdoors over open distances
-        bool allowSprint = sprint && !playerInCabin && !followingCabinAStar && dist > stopDistance + 1.8f;
+        bool allowSprint = sprint && !playerInCabin && !followingCabinAStar && !nearStoreDoor && dist > stopDistance + 2.2f;
 
-        // Smoothly align camera behind movement direction (gentle indoors so camera & input don't fight on corners)
-        AimCameraAtDirection(dir, pitchDeg: -6f, lerpSpeed: followingCabinAStar ? 3.5f : 5.5f);
+        AimCameraAtDirection(dir, pitchDeg: -6f, lerpSpeed: followingCabinAStar ? 4.5f : 6.0f);
         ApplyWorldMoveToPlayer(dir, sprint: allowSprint, inputMagnitude: moveScale);
         wasDrivingMovement = true;
         return false;
@@ -1505,15 +1674,15 @@ public class DeadweightAutoPlayBot : MonoBehaviour
     private bool TryAutoOpenDoorAlongPath(Vector3 playerPos, Vector3 moveDir, bool ignoreFacingCheck = false)
     {
         // Fast path via CabinNavigationGrid for all Cabin_House doors
-        if (CabinNavigationGrid.HasValidGrid && CabinNavigationGrid.TryOpenClosedDoorNear(playerPos, moveDir, 2.75f, out _))
+        if (CabinNavigationGrid.HasValidGrid && CabinNavigationGrid.TryOpenClosedDoorNear(playerPos, moveDir, 3.25f, out _))
         {
             return true;
         }
 
         if (Time.time >= nextDoorCacheTime || cachedCabinDoors == null)
         {
-            cachedCabinDoors = FindObjectsByType<FurnishedCabinDoor>(FindObjectsSortMode.None);
-            cachedSwingDoors = FindObjectsByType<SwingDoor>(FindObjectsSortMode.None);
+            cachedCabinDoors = FindObjectsByType<FurnishedCabinDoor>();
+            cachedSwingDoors = FindObjectsByType<SwingDoor>();
             nextDoorCacheTime = Time.time + 2.5f;
         }
 
@@ -1531,7 +1700,7 @@ public class DeadweightAutoPlayBot : MonoBehaviour
                 Vector3 dc = d.GetDoorWorldCenter();
                 Vector3 toDoor = new Vector3(dc.x - playerPos.x, 0f, dc.z - playerPos.z);
                 float horiz = toDoor.magnitude;
-                if (horiz <= 2.75f && Mathf.Abs(playerPos.y - (dc.y - 1.0f)) <= 2.4f)
+                if (horiz <= 3.25f && Mathf.Abs(playerPos.y - (dc.y - 1.0f)) <= 2.4f)
                 {
                     if (!ignoreFacingCheck && hasMove && horiz > 0.55f && Vector3.Dot(toDoor / horiz, flatMove) < 0.05f) continue;
                     if (d.OpenByEnemy()) return true;
@@ -1549,7 +1718,7 @@ public class DeadweightAutoPlayBot : MonoBehaviour
                 Vector3 dc = sd.transform.position;
                 Vector3 toDoor = new Vector3(dc.x - playerPos.x, 0f, dc.z - playerPos.z);
                 float horiz = toDoor.magnitude;
-                if (horiz <= 2.75f && Mathf.Abs(playerPos.y - dc.y) <= 2.2f)
+                if (horiz <= 3.25f && Mathf.Abs(playerPos.y - dc.y) <= 2.2f)
                 {
                     if (!ignoreFacingCheck && hasMove && horiz > 0.55f && Vector3.Dot(toDoor / horiz, flatMove) < 0.05f) continue;
                     if (sd.OpenByEnemy()) return true;
@@ -1572,8 +1741,9 @@ public class DeadweightAutoPlayBot : MonoBehaviour
             return desiredDir;
         }
 
-        // Probe left & right angles to steer smoothly around buildings, rocks, fences, and shop walls
-        float[] testAngles = { 35f, -35f, 65f, -65f, 95f, -95f };
+        // Probe alternating angles (preferring strafeDirection side) so we don't always pull endlessly to one side
+        float s = strafeDirection >= 0f ? 1f : -1f;
+        float[] testAngles = { 30f * s, -30f * s, 58f * s, -58f * s, 88f * s, -88f * s };
         for (int i = 0; i < testAngles.Length; i++)
         {
             Vector3 candidate = Quaternion.AngleAxis(testAngles[i], Vector3.up) * desiredDir;
@@ -1747,7 +1917,7 @@ public class DeadweightAutoPlayBot : MonoBehaviour
 
     private static Transform FindNpcTransform(HarborNPC.NPCRole role)
     {
-        foreach (HarborNPC npc in FindObjectsByType<HarborNPC>(FindObjectsSortMode.None))
+        foreach (HarborNPC npc in FindObjectsByType<HarborNPC>())
         {
             if (npc != null && npc.role == role) return npc.transform;
         }

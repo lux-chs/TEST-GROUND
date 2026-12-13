@@ -592,14 +592,14 @@ public static class BasementAnnexBuilder
             new Vector3(doorMaxX + Mathf.Min(0.45f, rightPierW * 0.5f), floorY + doorH * 0.78f, outerMaxZ + 0.12f),
             ironMat);
 
-        // ── 7. Lower Stairwell Concrete Ceiling Cap (underground above lower steps) ──
+        // ── 7. Lower Stairwell Concrete Ceiling Cap (raised cleanly above brick ceiling to eliminate Z-fighting) ──
         float lowerMinX = interiorMinX - 3.66f * baseScale;
         float lowerMaxX = interiorMinX + 0.08f;
         float lowerMaxZ = interiorMinZ + 4.02f * baseScale;
-        float capY = floorY - (7.80f - 7.60f) * baseScale;
+        float capY = floorY - (7.80f - 7.60f) * baseScale + 0.18f;
         CreateWorldMappedBox(parent, "Shed_LowerStairCeilingCap",
             new Vector3((lowerMinX + lowerMaxX) * 0.5f, capY, (interiorMinZ + lowerMaxZ) * 0.5f),
-            new Vector3(lowerMaxX - lowerMinX, 0.10f, lowerMaxZ - interiorMinZ),
+            new Vector3(lowerMaxX - lowerMinX, 0.08f, lowerMaxZ - interiorMinZ),
             Quaternion.identity, concreteMat, 0.5f, addCollider: false);
 
         // ── 8. Interior Stairwell Handrail & Moody Warm Stair Bulbs ──────────

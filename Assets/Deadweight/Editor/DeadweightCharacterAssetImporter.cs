@@ -18,8 +18,8 @@ using UnityEngine.SceneManagement;
 [InitializeOnLoad]
 public static class DeadweightCharacterAssetImporter
 {
-    private const string AutoRunSessionKey = "Deadweight_OrigCharAutoReplace_V5_FixUnityNullCoalescing";
-    private const string TriangulatedRefreshPrefKey = "Deadweight_OrigCharTriangulatedApplied_V5";
+    private const string AutoRunSessionKey = "Deadweight_OrigCharAutoReplace_V6_BossShadowRobberAnimated";
+    private const string TriangulatedRefreshPrefKey = "Deadweight_OrigCharTriangulatedApplied_V6";
     public const string ModelsRoot = "Assets/Deadweight/Models/Characters";
     public const string TexturesRoot = "Assets/Deadweight/Models/Characters/Textures";
     public const string MaterialsRoot = "Assets/Deadweight/Materials/Characters";
@@ -53,6 +53,9 @@ public static class DeadweightCharacterAssetImporter
         new CharacterSpec("TheWife",      0.42f, true),
         new CharacterSpec("Child",        0.30f, true),
         new CharacterSpec("SisterMara",   0.94f, false),
+        new CharacterSpec("BossMonster",  0.45f, true),
+        new CharacterSpec("ShadowEnemy",  0.36f, true),
+        new CharacterSpec("Robber",       0.37f, true),
     };
 
     static DeadweightCharacterAssetImporter()
@@ -78,11 +81,19 @@ public static class DeadweightCharacterAssetImporter
         if (UnityEngine.Object.FindAnyObjectByType<BasicBehaviour>() == null) return;
 
         bool needsImport = !File.Exists($"{MaterialsRoot}/Mat_Fisherman.mat")
+                        || !File.Exists($"{MaterialsRoot}/Mat_BossMonster.mat")
+                        || !File.Exists($"{MaterialsRoot}/Mat_ShadowEnemy.mat")
+                        || !File.Exists($"{MaterialsRoot}/Mat_Robber.mat")
                         || !File.Exists(NpcIdleControllerPath)
+                        || !File.Exists(DeadweightEnemyAnimationBuilder.EnemyControllerPath)
+                        || !File.Exists(DeadweightEnemyAnimationBuilder.BossControllerPath)
                         || !File.Exists("Assets/Resources/Deadweight/Wife_Boss.prefab")
+                        || !File.Exists("Assets/Resources/Deadweight/Shadow_Enemy.prefab")
+                        || !File.Exists("Assets/Resources/Deadweight/Robber_Enemy.prefab")
                         || !File.Exists($"{ResourcesActorsRoot}/Actor_Fisherman.prefab")
                         || !File.Exists($"{ResourcesActorsRoot}/Actor_TheWife.prefab")
-                        || !File.Exists($"{ResourcesActorsRoot}/Actor_Child.prefab");
+                        || !File.Exists($"{ResourcesActorsRoot}/Actor_Child.prefab")
+                        || !File.Exists($"{ResourcesActorsRoot}/Actor_Robber.prefab");
 
         bool needsSceneUpgrade = DoesSceneStillHavePlaceholderCharacters();
         bool needsTriangulatedRefresh = !EditorPrefs.GetBool(TriangulatedRefreshPrefKey, false);
@@ -333,7 +344,7 @@ public static class DeadweightCharacterAssetImporter
             ConfigureCharacterFbx(fbxPath, spec, materialsByKey[spec.Key], forceReimport);
         }
 
-        // 3. Create reusable Humanoid Idle AnimatorControllers for NPCs & Wife Boss
+        // 3. Create reusable Humanoid Idle AnimatorControllers for NPCs + Full Animated Enemy/Boss Controllers
         CreateOrUpdateIdleController(
             NpcIdleControllerPath,
             "Idle",
@@ -346,8 +357,33 @@ public static class DeadweightCharacterAssetImporter
             "Assets/3rdPerson+Fly/Animations/Fly/fly_idle.anim",
             fallbackClipPath: "Assets/3rdPerson+Fly/Animations/Idle/Idle.anim");
 
+        ConfigureJumpscareFaceTextures();
+        DeadweightEnemyAnimationBuilder.BuildAllEnemyAndBossAnimations();
+
         AssetDatabase.SaveAssets();
         AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+    }
+
+    private static void ConfigureJumpscareFaceTextures()
+    {
+        string[] paths =
+        {
+            "Assets/Resources/Deadweight/Jumpscares/Jumpscare_BossFace.png",
+            "Assets/Resources/Deadweight/Jumpscares/Jumpscare_ShadowFace.png",
+            "Assets/Resources/Deadweight/Jumpscares/Jumpscare_RobberFace.png",
+        };
+        foreach (string p in paths)
+        {
+            TextureImporter imp = AssetImporter.GetAtPath(p) as TextureImporter;
+            if (imp == null) continue;
+            bool changed = false;
+            if (imp.textureType != TextureImporterType.Default) { imp.textureType = TextureImporterType.Default; changed = true; }
+            if (!imp.alphaIsTransparency) { imp.alphaIsTransparency = true; changed = true; }
+            if (!imp.sRGBTexture) { imp.sRGBTexture = true; changed = true; }
+            if (imp.wrapMode != TextureWrapMode.Clamp) { imp.wrapMode = TextureWrapMode.Clamp; changed = true; }
+            if (imp.maxTextureSize < 1024) { imp.maxTextureSize = 1024; changed = true; }
+            if (changed) imp.SaveAndReimport();
+        }
     }
 
     public static void ImportAndReplaceAll(bool openMainSceneIfNeeded, bool saveScene)
@@ -366,9 +402,10 @@ public static class DeadweightCharacterAssetImporter
             }
         }
 
-        // 4. Rebuild all 5 NPC prefabs + Wife Boss prefab + runtime Cutscene Actor prefabs
+        // 4. Rebuild all 5 NPC prefabs + BossMonster prefab + Shadow & Robber Enemy prefabs + Cutscene Actor prefabs
         DeadweightPlaceholderPrefabs.CreateDistinctNpcPrefabs();
         DeadweightPlaceholderPrefabs.CreateWifeBossPrefab();
+        DeadweightPlaceholderPrefabs.CreateShadowAndRobberEnemyPrefabs();
         ExportRuntimeCutsceneActorPrefabs();
         AssetDatabase.SaveAssets();
 
@@ -382,8 +419,9 @@ public static class DeadweightCharacterAssetImporter
         // 5. Replace all scene NPCs with the newly built character prefabs (preserving poses)
         ReplaceSceneNpcs();
 
-        // 6. Wire InsanityManager.bossPrefab to Wife_Boss_Placeholder.prefab
+        // 6. Wire InsanityManager.bossPrefab & EnemySpawner enemy prefabs in scene
         WireBossPrefabInScene();
+        WireEnemyPrefabsInScene();
 
         // 7. Replace Player placeholder (ERICA / shadow) with Fisherman.fbx
         ReplacePlayerWithFisherman();
@@ -640,6 +678,7 @@ public static class DeadweightCharacterAssetImporter
             ("Actor_TheWife",   "TheWife"),
             ("Actor_Child",     "Child"),
             ("Actor_Boy",       "BoyOnPier"),
+            ("Actor_Robber",    "Robber"),
         };
 
         foreach (var entry in actors)
@@ -726,7 +765,22 @@ public static class DeadweightCharacterAssetImporter
             mgr.bossPrefab = wifeBossPrefab;
             EditorUtility.SetDirty(mgr);
         }
-        Debug.Log($"[Deadweight] Wired Wife_Boss_Placeholder.prefab (TheWife 3D model) onto {managers.Length} InsanityManager(s).");
+        Debug.Log($"[Deadweight] Wired Wife_Boss_Placeholder.prefab (BossMonster 3D model) onto {managers.Length} InsanityManager(s).");
+    }
+
+    private static void WireEnemyPrefabsInScene()
+    {
+        GameObject shadowPrefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Deadweight/Prefabs/Shadow_Enemy.prefab");
+        GameObject robberPrefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Deadweight/Prefabs/Robber_Enemy.prefab");
+        EnemySpawner[] spawners = UnityEngine.Object.FindObjectsByType<EnemySpawner>(FindObjectsInactive.Include);
+        foreach (EnemySpawner sp in spawners)
+        {
+            if (sp == null) continue;
+            if (shadowPrefab != null) sp.enemyPrefab = shadowPrefab;
+            if (robberPrefab != null) sp.robberEnemyPrefab = robberPrefab;
+            EditorUtility.SetDirty(sp);
+        }
+        Debug.Log($"[Deadweight] Wired Shadow_Enemy & Robber_Enemy prefabs onto {spawners.Length} EnemySpawner(s).");
     }
 
     private static void ReplacePlayerWithFisherman()

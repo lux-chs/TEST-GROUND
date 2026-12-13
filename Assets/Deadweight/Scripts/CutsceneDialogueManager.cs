@@ -85,13 +85,25 @@ public class CutsceneDialogueManager : MonoBehaviour
     private GameObject memoryRobbersGroup;
     private GameObject memoryFamilyGroup;
     private GameObject memoryFishermanActor;
+    private Transform memoryRobberA;
+    private Transform memoryRobberB;
+    private Transform memoryWifeActor;
+    private Transform memoryChildA;
+    private Transform memoryChildB;
+    private Vector3 robberAStartPos, robberAEndPos;
+    private Vector3 robberBStartPos, robberBEndPos;
+    private Vector3 wifeBasePos;
     private Light memoryDramaticLight;
     private Light memoryBasementGlowLight;
+    private Light memoryMuzzleFlashLight;
+    private FurnishedCabinDoor flashbackFrontDoor;
+    private bool flashbackDoorWasOpen;
     private Vector3 cabinFrontAnchor;
     private Vector3 cabinFrontForward;
     private Vector3 cabinFrontRight;
     private Vector3 memoryFishermanStartPos;
     private Vector3 memoryFishermanEndPos;
+    private GameObject hiddenEquippedProp;
 
     // Cinematic Overlay UI (letterbox bars, memory tint, flash, act caption)
     private GameObject cinemaOverlayRoot;
@@ -141,9 +153,19 @@ public class CutsceneDialogueManager : MonoBehaviour
         skipWidget?.HideAndReset();
         DeadweightHUD.Instance?.HideDialogue();
         CleanupCutsceneResourcesImmediate();
+        RestoreHiddenEquippedProp();
         RestoreCutsceneCamera();
         Time.timeScale = 1f;
         activeBoss = null;
+    }
+
+    private void RestoreHiddenEquippedProp()
+    {
+        if (hiddenEquippedProp != null)
+        {
+            hiddenEquippedProp.SetActive(true);
+            hiddenEquippedProp = null;
+        }
     }
 
     void Update()
@@ -218,6 +240,17 @@ public class CutsceneDialogueManager : MonoBehaviour
         BlackwaterInputGuard.IsCameraTransitionActive = true;
         SetPlayerMovementFrozen(true);
 
+        // Stow Fish Cooler & hide equipped fishing rod/rifle during the emotional Revelation cutscene
+        FishBoxChest cooler = FishBoxChest.Instance ?? FindAnyObjectByType<FishBoxChest>();
+        if (cooler != null && cooler.IsCarriedByPlayer) cooler.PlaceOnDefaultTable();
+        if (playerTransform != null) PlayerCarryPickupAnimator.GetOrAdd(playerTransform)?.SetCarrying(false);
+        HotbarManager hotbar = FindAnyObjectByType<HotbarManager>();
+        if (hotbar != null && hotbar.CurrentEquippedInstance != null && hotbar.CurrentEquippedInstance.activeSelf)
+        {
+            hiddenEquippedProp = hotbar.CurrentEquippedInstance;
+            hiddenEquippedProp.SetActive(false);
+        }
+
         SetupCutsceneCamera();
         EnsureCinemaOverlayUI();
         if (cinemaOverlayRoot != null) cinemaOverlayRoot.SetActive(true);
@@ -279,6 +312,7 @@ public class CutsceneDialogueManager : MonoBehaviour
         skipWidget?.HideAndReset();
         DeadweightHUD.Instance?.HideDialogue();
         CleanupCutsceneResourcesImmediate();
+        RestoreHiddenEquippedProp();
         RestoreCutsceneCamera();
 
         Time.timeScale = 1f;
@@ -307,12 +341,36 @@ public class CutsceneDialogueManager : MonoBehaviour
         instantSnapNextShot = false;
 
         Transform bossTr = activeBoss != null ? activeBoss.transform : null;
+        BoatController boat = BoatController.ActiveBoat;
+
+        // Place His Wife cleanly over open water well clear of the boat bow so camera & model NEVER clip railings!
+        if (bossTr != null && playerTransform != null && (beat == 0 || beat == 1 || beat == 6 || beat >= 8))
+        {
+            Vector3 flatFwd = (bossTr.position - playerTransform.position);
+            flatFwd.y = 0f;
+            if (flatFwd.sqrMagnitude < 0.25f)
+            {
+                flatFwd = boat != null ? boat.VisualBowForward : playerTransform.forward;
+                flatFwd.y = 0f;
+            }
+            if (flatFwd.sqrMagnitude < 0.01f) flatFwd = Vector3.forward;
+            flatFwd.Normalize();
+
+            Vector3 idealWifePos = playerTransform.position + flatFwd * 7.6f;
+            if (boat != null && boat.IsPlayerAboard)
+            {
+                idealWifePos = KeepPointClearOfBoat(idealWifePos, boat, extraPad: 3.4f, liftIfInside: false);
+            }
+            float waveY = BlackwaterWaterPhysics.SampleWaveHeight(idealWifePos);
+            bossTr.position = new Vector3(idealWifePos.x, waveY - 0.12f, idealWifePos.z);
+        }
+
         Vector3 bossHead = bossTr != null
-            ? bossTr.position + Vector3.up * 1.52f
-            : (playerTransform != null ? playerTransform.position + playerTransform.forward * 4.5f + Vector3.up * 1.52f : new Vector3(0f, 1.52f, 14f));
+            ? bossTr.position + Vector3.up * 1.54f
+            : (playerTransform != null ? playerTransform.position + playerTransform.forward * 7.2f + Vector3.up * 1.54f : new Vector3(0f, 1.54f, 14f));
         Vector3 playerHead = playerTransform != null
             ? playerTransform.position + Vector3.up * 1.52f
-            : bossHead - Vector3.forward * 4.5f;
+            : bossHead - Vector3.forward * 7.2f;
 
         Vector3 toBoss = bossHead - playerHead;
         toBoss.y = 0f;
@@ -331,27 +389,27 @@ public class CutsceneDialogueManager : MonoBehaviour
             case 0:
                 DestroyMemoryStage();
                 SetActHeader("THE REVELATION");
-                SetMemoryTint(new Color(0.06f, 0.10f, 0.16f), 0.14f);
-                // Slow push-in onto His Wife's revealed face over the dark water
+                SetMemoryTint(new Color(0.06f, 0.10f, 0.16f), 0.12f);
+                // Clean unobstructed side-three-quarter push-in onto His Wife over open water (100% clear of boat bow!)
                 SetShot(
-                    bossHead - seaDir * 3.1f + seaRight * 0.75f + Vector3.up * 0.25f,
-                    bossHead - seaDir * 2.15f + seaRight * 0.35f + Vector3.up * 0.12f,
+                    KeepPointClearOfBoat(bossHead - seaDir * 2.55f + seaRight * 1.35f + Vector3.up * 0.36f, boat, 1.35f),
+                    KeepPointClearOfBoat(bossHead - seaDir * 1.95f + seaRight * 0.72f + Vector3.up * 0.18f, boat, 1.35f),
+                    bossHead - Vector3.up * 0.08f,
                     bossHead,
-                    bossHead + Vector3.up * 0.04f,
-                    46f, 40f, 7.5f, snap: true);
+                    44f, 38f, 7.5f, snap: true);
                 break;
 
             case 1:
                 DestroyMemoryStage();
                 SetActHeader("THE REVELATION");
-                SetMemoryTint(new Color(0.06f, 0.10f, 0.16f), 0.14f);
-                // Reverse angle on the Fisherman trembling
+                SetMemoryTint(new Color(0.06f, 0.10f, 0.16f), 0.12f);
+                // Reverse angle on the Fisherman above the gunwale (clear of boat console/railing)
                 SetShot(
-                    playerHead + seaDir * 2.35f - seaRight * 0.70f + Vector3.up * 0.18f,
-                    playerHead + seaDir * 1.85f - seaRight * 0.42f + Vector3.up * 0.14f,
-                    playerHead,
-                    playerHead,
-                    44f, 40f, 7.0f, snap: false);
+                    playerHead + seaDir * 2.15f - seaRight * 1.15f + Vector3.up * 0.34f,
+                    playerHead + seaDir * 1.72f - seaRight * 0.72f + Vector3.up * 0.22f,
+                    playerHead - Vector3.up * 0.06f,
+                    playerHead - Vector3.up * 0.04f,
+                    44f, 39f, 7.0f, snap: false);
                 break;
 
             // ACT II — 3D MEMORY FLASHBACK AT CABIN_HOUSE ("THAT NIGHT")
@@ -498,17 +556,43 @@ public class CutsceneDialogueManager : MonoBehaviour
                 DestroyMemoryStage();
                 SetActHeader("SAY GOODBYE");
                 SetMemoryTint(new Color(0.20f, 0.17f, 0.12f), 0.10f);
-                TriggerFlash(new Color(1.0f, 0.97f, 0.90f), 0.60f);
+                TriggerFlash(new Color(1.0f, 0.97f, 0.90f), 0.55f);
 
-                // Final serene golden-moonlight close-up on His Wife before she fades into peace
+                // Final serene golden-moonlight close-up on His Wife completely clear of the boat bow & railing!
                 SetShot(
-                    bossHead - seaDir * 2.6f - seaRight * 0.45f + Vector3.up * 0.18f,
-                    bossHead - seaDir * 1.95f + seaRight * 0.25f + Vector3.up * 0.22f,
-                    bossHead,
-                    bossHead + Vector3.up * 0.08f,
-                    42f, 37f, 8.0f, snap: true);
+                    KeepPointClearOfBoat(bossHead - seaDir * 2.35f - seaRight * 1.25f + Vector3.up * 0.34f, boat, 1.35f),
+                    KeepPointClearOfBoat(bossHead - seaDir * 1.85f - seaRight * 0.55f + Vector3.up * 0.22f, boat, 1.35f),
+                    bossHead - Vector3.up * 0.06f,
+                    bossHead + Vector3.up * 0.02f,
+                    42f, 36f, 8.0f, snap: true);
                 break;
         }
+    }
+
+    private static Vector3 KeepPointClearOfBoat(Vector3 worldPos, BoatController boat, float extraPad = 1.25f, bool liftIfInside = true)
+    {
+        if (boat == null) return worldPos;
+        Vector3 local = boat.transform.InverseTransformPoint(worldPos);
+        Vector3 ext = boat.HullHalfExtents;
+        Vector3 center = boat.HullLocalCenter;
+        float padX = ext.x + extraPad;
+        float padZ = ext.z + extraPad;
+
+        float dx = local.x - center.x;
+        float dz = local.z - center.z;
+        if (Mathf.Abs(dx) < padX && Mathf.Abs(dz) < padZ)
+        {
+            float pushX = padX - Mathf.Abs(dx);
+            float pushZ = padZ - Mathf.Abs(dz);
+            if (pushX < pushZ) local.x = center.x + (dx >= 0f ? padX : -padX);
+            else local.z = center.z + (dz >= 0f ? padZ : -padZ);
+            if (liftIfInside) local.y = Mathf.Max(local.y, boat.DeckFloorY + 1.85f);
+            Vector3 pushed = boat.transform.TransformPoint(local);
+            worldPos.x = pushed.x;
+            worldPos.z = pushed.z;
+            if (liftIfInside) worldPos.y = Mathf.Max(worldPos.y, pushed.y);
+        }
+        return worldPos;
     }
 
     private void SetShot(Vector3 startPos, Vector3 endPos, Vector3 startLook, Vector3 endLook, float startFov, float endFov, float duration, bool snap)
@@ -561,6 +645,12 @@ public class CutsceneDialogueManager : MonoBehaviour
         }
         if (frontDoor != null)
         {
+            flashbackFrontDoor = frontDoor;
+            flashbackDoorWasOpen = frontDoor.IsOpen;
+            if (!frontDoor.IsOpen)
+            {
+                frontDoor.OpenByEnemy();
+            }
             Vector3 p = frontDoor.transform.position;
             cabinFrontAnchor = new Vector3(p.x, Mathf.Max(0.04f, p.y - 0.9f), p.z + 0.85f);
             Vector3 fwd = p - cabinCenter;
@@ -571,50 +661,78 @@ public class CutsceneDialogueManager : MonoBehaviour
 
         memoryStageRoot = new GameObject("Deadweight_BackstoryMemoryStage");
 
-        // Dramatic moonlight + warm porch memory backlight
+        // Balanced moonlight + warm porch memory backlight (no blown-out white faces!)
         GameObject lightObj = new GameObject("MemoryMoonlight");
         lightObj.transform.SetParent(memoryStageRoot.transform, false);
-        lightObj.transform.position = cabinFrontAnchor + cabinFrontForward * 3.5f + Vector3.up * 4.2f;
+        lightObj.transform.position = cabinFrontAnchor + cabinFrontForward * 4.2f + Vector3.up * 4.4f;
         memoryDramaticLight = lightObj.AddComponent<Light>();
         memoryDramaticLight.type = LightType.Point;
         memoryDramaticLight.color = new Color(0.68f, 0.82f, 1.0f);
-        memoryDramaticLight.intensity = 4.5f;
-        memoryDramaticLight.range = 18f;
+        memoryDramaticLight.intensity = 1.85f;
+        memoryDramaticLight.range = 16f;
 
         GameObject porchLightObj = new GameObject("MemoryPorchWarmLight");
         porchLightObj.transform.SetParent(memoryStageRoot.transform, false);
-        porchLightObj.transform.position = cabinFrontAnchor - cabinFrontForward * 0.6f + Vector3.up * 2.4f;
+        porchLightObj.transform.position = cabinFrontAnchor - cabinFrontForward * 0.6f + Vector3.up * 2.5f;
         Light porchLight = porchLightObj.AddComponent<Light>();
         porchLight.type = LightType.Point;
         porchLight.color = new Color(1.0f, 0.72f, 0.42f);
-        porchLight.intensity = 3.2f;
-        porchLight.range = 11f;
+        porchLight.intensity = 1.65f;
+        porchLight.range = 10f;
 
-        // 1. Two dark silhouetted intruders creeping up to the cabin
+        // 1. Two armed intruders using the real textured Robber.fbx character (stalking toward the doorway!)
         memoryRobbersGroup = new GameObject("MemoryIntruders");
         memoryRobbersGroup.transform.SetParent(memoryStageRoot.transform, false);
-        SpawnIntruderSilhouette(memoryRobbersGroup.transform, "Robber_A",
-            cabinFrontAnchor + cabinFrontForward * 3.3f - cabinFrontRight * 0.95f,
-            Quaternion.LookRotation(-cabinFrontForward + cabinFrontRight * 0.25f, Vector3.up));
-        SpawnIntruderSilhouette(memoryRobbersGroup.transform, "Robber_B",
-            cabinFrontAnchor + cabinFrontForward * 3.8f + cabinFrontRight * 0.85f,
-            Quaternion.LookRotation(-cabinFrontForward - cabinFrontRight * 0.22f, Vector3.up));
+        robberAStartPos = cabinFrontAnchor + cabinFrontForward * 4.9f - cabinFrontRight * 1.15f;
+        robberAEndPos   = cabinFrontAnchor + cabinFrontForward * 2.75f - cabinFrontRight * 0.85f;
+        robberBStartPos = cabinFrontAnchor + cabinFrontForward * 5.4f + cabinFrontRight * 1.05f;
+        robberBEndPos   = cabinFrontAnchor + cabinFrontForward * 3.05f + cabinFrontRight * 0.78f;
 
-        // 2. The Wife standing protectively in front of the two children (Child + Boy)
+        GameObject rA = SpawnIntruderSilhouette(memoryRobbersGroup.transform, "Robber_A",
+            robberAStartPos,
+            Quaternion.LookRotation(-cabinFrontForward + cabinFrontRight * 0.25f, Vector3.up));
+        GameObject rB = SpawnIntruderSilhouette(memoryRobbersGroup.transform, "Robber_B",
+            robberBStartPos,
+            Quaternion.LookRotation(-cabinFrontForward - cabinFrontRight * 0.22f, Vector3.up));
+        memoryRobberA = rA != null ? rA.transform : null;
+        memoryRobberB = rB != null ? rB.transform : null;
+
+        // Brief warm muzzle-flash point light for the Break-In gunshot beat
+        GameObject flashObj = new GameObject("MemoryGunshotFlash");
+        flashObj.transform.SetParent(memoryRobbersGroup.transform, false);
+        flashObj.transform.position = robberAEndPos + Vector3.up * 1.25f - cabinFrontForward * 0.6f;
+        memoryMuzzleFlashLight = flashObj.AddComponent<Light>();
+        memoryMuzzleFlashLight.type = LightType.Point;
+        memoryMuzzleFlashLight.color = new Color(1.0f, 0.68f, 0.28f);
+        memoryMuzzleFlashLight.intensity = 0f;
+        memoryMuzzleFlashLight.range = 12f;
+
+        // 2. The Wife standing protectively in front of their children
+        //    IMPORTANT: Uses Actor_Child ONLY (NEVER Actor_Boy — the Boy on the Pier is a completely different character!)
         memoryFamilyGroup = new GameObject("MemoryFamily");
         memoryFamilyGroup.transform.SetParent(memoryStageRoot.transform, false);
-        SpawnMemoryActor(memoryFamilyGroup.transform, "Deadweight/Characters/Actor_TheWife", "Memory_Wife",
-            cabinFrontAnchor + cabinFrontForward * 1.15f,
+        wifeBasePos = cabinFrontAnchor + cabinFrontForward * 1.25f;
+        GameObject wifeGo = SpawnMemoryActor(memoryFamilyGroup.transform, "Deadweight/Characters/Actor_TheWife", "Memory_Wife",
+            wifeBasePos,
             Quaternion.LookRotation(cabinFrontForward, Vector3.up),
-            spectralTint: new Color(0.95f, 0.92f, 0.96f), fallbackHeight: 1.78f);
-        SpawnMemoryActor(memoryFamilyGroup.transform, "Deadweight/Characters/Actor_Child", "Memory_Daughter",
-            cabinFrontAnchor + cabinFrontForward * 0.35f - cabinFrontRight * 0.55f,
+            spectralTint: Color.white, fallbackHeight: 1.76f);
+        memoryWifeActor = wifeGo != null ? wifeGo.transform : null;
+
+        GameObject c1 = SpawnMemoryActor(memoryFamilyGroup.transform, "Deadweight/Characters/Actor_Child", "Memory_Child_Older",
+            cabinFrontAnchor + cabinFrontForward * 0.42f - cabinFrontRight * 0.52f,
             Quaternion.LookRotation(cabinFrontForward, Vector3.up),
-            spectralTint: new Color(0.94f, 0.90f, 0.94f), fallbackHeight: 1.28f);
-        SpawnMemoryActor(memoryFamilyGroup.transform, "Deadweight/Characters/Actor_Boy", "Memory_Son",
-            cabinFrontAnchor + cabinFrontForward * 0.40f + cabinFrontRight * 0.58f,
+            spectralTint: Color.white, fallbackHeight: 1.28f);
+        memoryChildA = c1 != null ? c1.transform : null;
+
+        GameObject c2 = SpawnMemoryActor(memoryFamilyGroup.transform, "Deadweight/Characters/Actor_Child", "Memory_Child_Younger",
+            cabinFrontAnchor + cabinFrontForward * 0.34f + cabinFrontRight * 0.50f,
             Quaternion.LookRotation(cabinFrontForward, Vector3.up),
-            spectralTint: new Color(0.90f, 0.92f, 0.96f), fallbackHeight: 1.32f);
+            spectralTint: new Color(0.92f, 0.96f, 1.0f), fallbackHeight: 1.12f);
+        if (c2 != null)
+        {
+            c2.transform.localScale *= 0.86f; // Younger sibling silhouette, distinct from Boy on the Pier
+            memoryChildB = c2.transform;
+        }
 
         // 3. The Fisherman walking home toward the open cabin doorway
         memoryFishermanStartPos = cabinFrontAnchor + cabinFrontForward * 9.5f;
@@ -622,7 +740,7 @@ public class CutsceneDialogueManager : MonoBehaviour
         memoryFishermanActor = SpawnMemoryActor(memoryStageRoot.transform, "Deadweight/Characters/Actor_Fisherman", "Memory_Fisherman",
             memoryFishermanStartPos,
             Quaternion.LookRotation(-cabinFrontForward, Vector3.up),
-            spectralTint: new Color(0.88f, 0.90f, 0.94f), fallbackHeight: 1.74f);
+            spectralTint: Color.white, fallbackHeight: 1.74f);
         if (memoryFishermanActor != null) memoryFishermanActor.SetActive(false);
     }
 
@@ -634,12 +752,22 @@ public class CutsceneDialogueManager : MonoBehaviour
         {
             actor = Instantiate(prefab, worldPos, worldRot, parent);
             actor.name = objName;
-            foreach (Renderer r in actor.GetComponentsInChildren<Renderer>(true))
+            // Preserve the character's real painted texture instead of washing it out to flat grey!
+            if (spectralTint != Color.white)
             {
-                if (r == null) continue;
-                Material m = r.material;
-                if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", spectralTint);
-                if (m.HasProperty("_Color")) m.SetColor("_Color", spectralTint);
+                foreach (Renderer r in actor.GetComponentsInChildren<Renderer>(true))
+                {
+                    if (r == null) continue;
+                    Material m = r.material;
+                    if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", spectralTint);
+                    if (m.HasProperty("_Color")) m.SetColor("_Color", spectralTint);
+                }
+            }
+            Animator anim = actor.GetComponentInChildren<Animator>(true);
+            if (anim != null)
+            {
+                anim.applyRootMotion = false;
+                anim.cullingMode = AnimatorCullingMode.AlwaysAnimate;
             }
         }
         else
@@ -658,14 +786,55 @@ public class CutsceneDialogueManager : MonoBehaviour
         return actor;
     }
 
-    private static void SpawnIntruderSilhouette(Transform parent, string name, Vector3 pos, Quaternion rot)
+    private static GameObject SpawnIntruderSilhouette(Transform parent, string name, Vector3 pos, Quaternion rot)
     {
+        GameObject robberPrefab = Resources.Load<GameObject>("Deadweight/Characters/Actor_Robber");
+        if (robberPrefab != null)
+        {
+            GameObject actor = Instantiate(robberPrefab, pos, rot, parent);
+            actor.name = name;
+            // Keep the real textured Robber.png look with a moody night tint (not flat grey!)
+            foreach (Renderer r in actor.GetComponentsInChildren<Renderer>(true))
+            {
+                if (r == null) continue;
+                Material m = r.material;
+                Color moody = new Color(0.82f, 0.78f, 0.80f, 1f);
+                if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", moody);
+                if (m.HasProperty("_Color")) m.SetColor("_Color", moody);
+            }
+            Animator anim = actor.GetComponentInChildren<Animator>(true);
+            if (anim != null)
+            {
+                anim.applyRootMotion = false;
+                anim.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+            }
+            // Attach a dark weapon prop to the right hand so the break-in reads clearly
+            Transform rHand = anim != null && anim.isHuman ? anim.GetBoneTransform(HumanBodyBones.RightHand) : null;
+            GameObject gun = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            Destroy(gun.GetComponent<Collider>());
+            gun.name = "IntruderWeapon";
+            gun.transform.SetParent(rHand != null ? rHand : actor.transform, false);
+            gun.transform.localPosition = rHand != null ? new Vector3(0f, 0.04f, 0.16f) : new Vector3(0.24f, 1.18f, 0.42f);
+            gun.transform.localScale = new Vector3(0.05f, 0.06f, 0.44f);
+            Renderer gr = gun.GetComponent<Renderer>();
+            if (gr != null)
+            {
+                Shader lit = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+                Material gunMat = new Material(lit);
+                Color gunCol = new Color(0.08f, 0.08f, 0.10f, 1f);
+                if (gunMat.HasProperty("_BaseColor")) gunMat.SetColor("_BaseColor", gunCol);
+                if (gunMat.HasProperty("_Color")) gunMat.SetColor("_Color", gunCol);
+                gr.sharedMaterial = gunMat;
+            }
+            return actor;
+        }
+
         GameObject root = new GameObject(name);
         root.transform.SetParent(parent, false);
         root.transform.SetPositionAndRotation(pos, rot);
 
-        Shader lit = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
-        Material darkCoat = new Material(lit);
+        Shader litFallback = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+        Material darkCoat = new Material(litFallback);
         Color c = new Color(0.03f, 0.03f, 0.045f, 1f);
         if (darkCoat.HasProperty("_BaseColor")) darkCoat.SetColor("_BaseColor", c);
         if (darkCoat.HasProperty("_Color")) darkCoat.SetColor("_Color", c);
@@ -692,6 +861,7 @@ public class CutsceneDialogueManager : MonoBehaviour
         barrel.transform.localPosition = new Vector3(0.24f, 1.18f, 0.42f);
         barrel.transform.localScale = new Vector3(0.06f, 0.07f, 0.58f);
         barrel.GetComponent<Renderer>().sharedMaterial = darkCoat;
+        return root;
     }
 
     private void SpawnBasementMemoryGlow(Vector3 worldPos)
@@ -712,18 +882,193 @@ public class CutsceneDialogueManager : MonoBehaviour
 
     private void UpdateMemoryStageAnimation(float dt)
     {
-        // Slowly walk the Fisherman memory figure toward the open cabin doorway during Line 4
+        float u = Mathf.Clamp01(shotElapsed / Mathf.Max(1f, shotDuration));
+        float smoothU = Mathf.SmoothStep(0f, 1f, u);
+
+        // Beat 2 ("That Night"): Both armed robbers actively stalk forward toward Cabin_House!
+        if (lineIndex == 2 && memoryRobbersGroup != null && memoryRobbersGroup.activeSelf)
+        {
+            if (memoryRobberA != null)
+            {
+                Vector3 p = Vector3.Lerp(robberAStartPos, robberAEndPos, smoothU);
+                p.y += Mathf.Abs(Mathf.Sin(shotElapsed * 5.2f)) * 0.05f;
+                memoryRobberA.position = p;
+            }
+            if (memoryRobberB != null)
+            {
+                Vector3 p = Vector3.Lerp(robberBStartPos, robberBEndPos, Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(u * 0.92f)));
+                p.y += Mathf.Abs(Mathf.Sin(shotElapsed * 5.2f + 1.4f)) * 0.05f;
+                memoryRobberB.position = p;
+            }
+        }
+        // Beat 3 ("The Break-In"): Robbers lunge forward with muzzle flash while Wife steps ahead shielding the children!
+        else if (lineIndex == 3)
+        {
+            float lunge = Mathf.Sin(Mathf.Clamp01(shotElapsed / 1.4f) * Mathf.PI) * 0.55f;
+            if (memoryRobberA != null) memoryRobberA.position = robberAEndPos - cabinFrontForward * lunge;
+            if (memoryRobberB != null) memoryRobberB.position = robberBEndPos - cabinFrontForward * (lunge * 0.8f);
+
+            if (memoryWifeActor != null)
+            {
+                // Steps defiantly forward to shield the children, then staggers back slightly after the shot
+                float shieldStep = shotElapsed < 0.7f
+                    ? Mathf.SmoothStep(0f, 0.42f, shotElapsed / 0.7f)
+                    : Mathf.Lerp(0.42f, -0.25f, Mathf.Clamp01((shotElapsed - 0.7f) / 1.6f));
+                memoryWifeActor.position = wifeBasePos + cabinFrontForward * shieldStep;
+            }
+            if (memoryMuzzleFlashLight != null)
+            {
+                float flashPulse = (shotElapsed < 0.28f || (shotElapsed > 0.52f && shotElapsed < 0.72f)) ? 9.5f : 0f;
+                memoryMuzzleFlashLight.intensity = flashPulse;
+            }
+        }
+        else if (memoryMuzzleFlashLight != null)
+        {
+            memoryMuzzleFlashLight.intensity = 0f;
+        }
+
+        // Beat 4 ("Walking Home"): Fisherman walks steadily toward the open cabin doorway
         if (lineIndex == 4 && memoryFishermanActor != null && memoryFishermanActor.activeSelf)
         {
-            float u = Mathf.Clamp01(shotElapsed / Mathf.Max(1f, shotDuration));
-            Vector3 walked = Vector3.Lerp(memoryFishermanStartPos, memoryFishermanEndPos, Mathf.SmoothStep(0f, 1f, u));
-            walked.y += Mathf.Abs(Mathf.Sin(shotElapsed * 4.5f)) * 0.045f; // gentle footsteps bob
+            Vector3 walked = Vector3.Lerp(memoryFishermanStartPos, memoryFishermanEndPos, smoothU);
+            walked.y += Mathf.Abs(Mathf.Sin(shotElapsed * 5.0f)) * 0.055f;
             memoryFishermanActor.transform.position = walked;
         }
     }
 
+    void LateUpdate()
+    {
+        if (!isPlayingCutscene || memoryStageRoot == null) return;
+        ApplyProceduralFlashbackPoses();
+    }
+
+    /// <summary>
+    /// Drives real Humanoid bone poses on the flashback actors in LateUpdate so nobody ever stands
+    /// frozen like a statue during the break-in, protective shielding, or walking-home beats!
+    /// </summary>
+    private void ApplyProceduralFlashbackPoses()
+    {
+        float t = shotElapsed;
+        if (lineIndex == 2)
+        {
+            ApplyWalkAndAimPose(memoryRobberA, t * 5.2f, aimWeapon: true);
+            ApplyWalkAndAimPose(memoryRobberB, t * 5.2f + 1.4f, aimWeapon: true);
+        }
+        else if (lineIndex == 3)
+        {
+            ApplyWalkAndAimPose(memoryRobberA, 0.4f, aimWeapon: true, recoil: t < 0.85f ? Mathf.Sin(t * 14f) * 14f : 0f);
+            ApplyWalkAndAimPose(memoryRobberB, 1.2f, aimWeapon: true, recoil: t < 0.85f ? Mathf.Sin(t * 12f) * 10f : 0f);
+            ApplyProtectiveShieldPose(memoryWifeActor, t);
+            ApplyHuddledChildPose(memoryChildA, t, sideSign: -1f);
+            ApplyHuddledChildPose(memoryChildB, t, sideSign: 1f);
+        }
+        else if (lineIndex == 4 && memoryFishermanActor != null && memoryFishermanActor.activeSelf)
+        {
+            ApplyWalkAndAimPose(memoryFishermanActor.transform, t * 5.0f, aimWeapon: false);
+        }
+        else if (lineIndex == 5)
+        {
+            ApplyGriefFreezePose(memoryFishermanActor != null ? memoryFishermanActor.transform : null, t);
+            ApplyHuddledChildPose(memoryChildA, t, sideSign: -1f);
+            ApplyHuddledChildPose(memoryChildB, t, sideSign: 1f);
+        }
+    }
+
+    private static void ApplyWalkAndAimPose(Transform actor, float phase, bool aimWeapon, float recoil = 0f)
+    {
+        if (actor == null) return;
+        Animator anim = actor.GetComponentInChildren<Animator>(true);
+        if (anim == null || !anim.isHuman) return;
+
+        float stride = Mathf.Sin(phase);
+        Transform lLeg = anim.GetBoneTransform(HumanBodyBones.LeftUpperLeg);
+        Transform rLeg = anim.GetBoneTransform(HumanBodyBones.RightUpperLeg);
+        Transform lKnee = anim.GetBoneTransform(HumanBodyBones.LeftLowerLeg);
+        Transform rKnee = anim.GetBoneTransform(HumanBodyBones.RightLowerLeg);
+        Transform spine = anim.GetBoneTransform(HumanBodyBones.Spine);
+        Transform lArm = anim.GetBoneTransform(HumanBodyBones.LeftUpperArm);
+        Transform rArm = anim.GetBoneTransform(HumanBodyBones.RightUpperArm);
+        Transform rFore = anim.GetBoneTransform(HumanBodyBones.RightLowerArm);
+
+        if (lLeg != null) lLeg.localRotation *= Quaternion.Euler(stride * 24f, 0f, 0f);
+        if (rLeg != null) rLeg.localRotation *= Quaternion.Euler(-stride * 24f, 0f, 0f);
+        if (lKnee != null) lKnee.localRotation *= Quaternion.Euler(Mathf.Max(0f, -stride) * 28f, 0f, 0f);
+        if (rKnee != null) rKnee.localRotation *= Quaternion.Euler(Mathf.Max(0f, stride) * 28f, 0f, 0f);
+        if (spine != null) spine.localRotation *= Quaternion.Euler(aimWeapon ? 12f : 4f, stride * 5f, 0f);
+
+        if (aimWeapon)
+        {
+            if (rArm != null) rArm.localRotation *= Quaternion.Euler(-78f - recoil, -10f, 0f);
+            if (rFore != null) rFore.localRotation *= Quaternion.Euler(-16f, 0f, 0f);
+            if (lArm != null) lArm.localRotation *= Quaternion.Euler(-52f, 24f, 0f);
+        }
+        else
+        {
+            if (lArm != null) lArm.localRotation *= Quaternion.Euler(-stride * 18f, 0f, 0f);
+            if (rArm != null) rArm.localRotation *= Quaternion.Euler(stride * 18f, 0f, 0f);
+        }
+    }
+
+    private static void ApplyProtectiveShieldPose(Transform actor, float t)
+    {
+        if (actor == null) return;
+        Animator anim = actor.GetComponentInChildren<Animator>(true);
+        if (anim == null || !anim.isHuman) return;
+
+        float recoil = t > 0.7f ? Mathf.SmoothStep(0f, 24f, (t - 0.7f) / 0.8f) : 0f;
+        Transform spine = anim.GetBoneTransform(HumanBodyBones.Spine);
+        Transform lArm = anim.GetBoneTransform(HumanBodyBones.LeftUpperArm);
+        Transform rArm = anim.GetBoneTransform(HumanBodyBones.RightUpperArm);
+        Transform head = anim.GetBoneTransform(HumanBodyBones.Head);
+
+        if (spine != null) spine.localRotation *= Quaternion.Euler(-10f - recoil * 0.6f, 0f, 0f);
+        if (lArm != null) lArm.localRotation *= Quaternion.Euler(-48f, 0f, 44f);
+        if (rArm != null) rArm.localRotation *= Quaternion.Euler(-48f, 0f, -44f);
+        if (head != null) head.localRotation *= Quaternion.Euler(-8f + recoil * 0.5f, Mathf.Sin(t * 2.2f) * 6f, 0f);
+    }
+
+    private static void ApplyHuddledChildPose(Transform actor, float t, float sideSign)
+    {
+        if (actor == null) return;
+        Animator anim = actor.GetComponentInChildren<Animator>(true);
+        if (anim == null || !anim.isHuman) return;
+
+        float shiver = Mathf.Sin(t * 9f + sideSign) * 3.5f;
+        Transform spine = anim.GetBoneTransform(HumanBodyBones.Spine);
+        Transform head = anim.GetBoneTransform(HumanBodyBones.Head);
+        Transform lArm = anim.GetBoneTransform(HumanBodyBones.LeftUpperArm);
+        Transform rArm = anim.GetBoneTransform(HumanBodyBones.RightUpperArm);
+
+        if (spine != null) spine.localRotation *= Quaternion.Euler(18f, sideSign * 12f, shiver);
+        if (head != null) head.localRotation *= Quaternion.Euler(14f, -sideSign * 14f, 0f);
+        if (lArm != null) lArm.localRotation *= Quaternion.Euler(-42f, 22f, 0f);
+        if (rArm != null) rArm.localRotation *= Quaternion.Euler(-42f, -22f, 0f);
+    }
+
+    private static void ApplyGriefFreezePose(Transform actor, float t)
+    {
+        if (actor == null) return;
+        Animator anim = actor.GetComponentInChildren<Animator>(true);
+        if (anim == null || !anim.isHuman) return;
+
+        float droop = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t / 2.2f));
+        float breath = Mathf.Sin(t * 2.6f) * 2.5f;
+        Transform spine = anim.GetBoneTransform(HumanBodyBones.Spine);
+        Transform head = anim.GetBoneTransform(HumanBodyBones.Head);
+        if (spine != null) spine.localRotation *= Quaternion.Euler(12f * droop + breath, 0f, 0f);
+        if (head != null) head.localRotation *= Quaternion.Euler(18f * droop, 0f, 0f);
+    }
+
     private void DestroyMemoryStage()
     {
+        if (flashbackFrontDoor != null)
+        {
+            if (!flashbackDoorWasOpen && flashbackFrontDoor.IsOpen)
+            {
+                flashbackFrontDoor.ToggleDoor();
+            }
+            flashbackFrontDoor = null;
+        }
         if (memoryStageRoot != null)
         {
             Destroy(memoryStageRoot);
@@ -731,7 +1076,13 @@ public class CutsceneDialogueManager : MonoBehaviour
             memoryRobbersGroup = null;
             memoryFamilyGroup = null;
             memoryFishermanActor = null;
+            memoryRobberA = null;
+            memoryRobberB = null;
+            memoryWifeActor = null;
+            memoryChildA = null;
+            memoryChildB = null;
             memoryDramaticLight = null;
+            memoryMuzzleFlashLight = null;
         }
         if (memoryBasementGlowLight != null)
         {
@@ -920,17 +1271,17 @@ public class CutsceneDialogueManager : MonoBehaviour
         actHeaderText.color = new Color(0.86f, 0.88f, 0.92f, 0.88f);
         actHeaderText.raycastTarget = false;
 
-        // Bottom letterbox backing bar (sits behind the dialogue box)
+        // Bottom letterbox backing bar (holds sleek integrated cutscene subtitles directly inside the black strip)
         GameObject botBar = new GameObject("LetterboxBottom", typeof(RectTransform), typeof(Image));
         botBar.transform.SetParent(cinemaOverlayRoot.transform, false);
         bottomBarRt = botBar.GetComponent<RectTransform>();
         bottomBarRt.anchorMin = new Vector2(0f, 0f);
         bottomBarRt.anchorMax = new Vector2(1f, 0f);
         bottomBarRt.pivot = new Vector2(0.5f, 0f);
-        bottomBarRt.sizeDelta = new Vector2(0f, 118f);
-        bottomBarRt.anchoredPosition = new Vector2(0f, -118f);
+        bottomBarRt.sizeDelta = new Vector2(0f, 146f);
+        bottomBarRt.anchoredPosition = new Vector2(0f, -146f);
         Image botImg = botBar.GetComponent<Image>();
-        botImg.color = new Color(0.01f, 0.01f, 0.02f, 0.94f);
+        botImg.color = new Color(0.01f, 0.01f, 0.02f, 0.96f);
         botImg.raycastTarget = false;
 
         skipWidget = CutsceneSkipWidget.Create(botBar.transform, new Vector2(-34f, 0f));
@@ -974,7 +1325,7 @@ public class CutsceneDialogueManager : MonoBehaviour
         letterboxLerp = Mathf.MoveTowards(letterboxLerp, 1f, dt * 1.8f);
         float s = Mathf.SmoothStep(0f, 1f, letterboxLerp);
         if (topBarRt != null) topBarRt.anchoredPosition = new Vector2(0f, Mathf.Lerp(108f, 0f, s));
-        if (bottomBarRt != null) bottomBarRt.anchoredPosition = new Vector2(0f, Mathf.Lerp(-118f, 0f, s));
+        if (bottomBarRt != null) bottomBarRt.anchoredPosition = new Vector2(0f, Mathf.Lerp(-146f, 0f, s));
 
         if (memoryTintOverlay != null)
         {

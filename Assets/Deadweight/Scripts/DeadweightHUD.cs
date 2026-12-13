@@ -1165,6 +1165,19 @@ public class DeadweightHUD : MonoBehaviour
         }
     }
 
+    public void SetBossBarAccent(Color fillColor, string overrideName = null)
+    {
+        if (!string.IsNullOrEmpty(overrideName) && bossNameText != null)
+        {
+            bossNameText.text = overrideName;
+        }
+        if (bossHealthSlider != null && bossHealthSlider.fillRect != null)
+        {
+            Image fillImg = bossHealthSlider.fillRect.GetComponent<Image>();
+            if (fillImg != null) fillImg.color = fillColor;
+        }
+    }
+
     public void HideBossBar()
     {
         if (bossHealthRoot != null) bossHealthRoot.SetActive(false);
@@ -1176,31 +1189,68 @@ public class DeadweightHUD : MonoBehaviour
         if (dialogueRoot != null)
         {
             dialogueRoot.SetActive(true);
+
+            // Integrate cutscene dialogue seamlessly inside the bottom black letterbox bar (no giant floating blue box!)
+            RectTransform rt = dialogueRoot.GetComponent<RectTransform>();
+            if (rt != null)
+            {
+                rt.anchorMin = new Vector2(0f, 0f);
+                rt.anchorMax = new Vector2(1f, 0f);
+                rt.pivot = new Vector2(0.5f, 0f);
+                rt.anchoredPosition = Vector2.zero;
+                rt.sizeDelta = new Vector2(0f, 146f);
+            }
+
             Image bg = dialogueRoot.GetComponent<Image>();
             if (bg != null)
             {
                 bg.sprite = null;
                 bg.type = Image.Type.Simple;
-                bg.color = new Color(0.08f, 0.14f, 0.22f, 0.96f);
+                bg.color = new Color(0.01f, 0.01f, 0.02f, 0.94f);
             }
             UnityEngine.UI.Outline outline = dialogueRoot.GetComponent<UnityEngine.UI.Outline>();
-            if (outline != null) outline.effectColor = new Color(accent.r, accent.g, accent.b, 0.82f);
+            if (outline != null) outline.enabled = false;
+
             Transform accentBar = dialogueRoot.transform.Find("DialogueAccentBar");
             if (accentBar != null)
             {
-                Image barImg = accentBar.GetComponent<Image>();
-                if (barImg != null) barImg.color = accent;
+                accentBar.gameObject.SetActive(false);
             }
         }
         if (dialogueSpeakerText != null)
         {
-            dialogueSpeakerText.text = speaker;
+            RectTransform spkRt = dialogueSpeakerText.GetComponent<RectTransform>();
+            if (spkRt != null)
+            {
+                spkRt.anchorMin = new Vector2(0.5f, 1f);
+                spkRt.anchorMax = new Vector2(0.5f, 1f);
+                spkRt.pivot = new Vector2(0.5f, 1f);
+                spkRt.anchoredPosition = new Vector2(0f, -14f);
+                spkRt.sizeDelta = new Vector2(520f, 28f);
+            }
+            dialogueSpeakerText.alignment = TextAlignmentOptions.Center;
+            dialogueSpeakerText.fontSize = 19f;
+            dialogueSpeakerText.characterSpacing = 3.2f;
+            dialogueSpeakerText.text = string.IsNullOrEmpty(speaker) ? "" : speaker.ToUpperInvariant();
             dialogueSpeakerText.color = accent;
         }
         if (dialogueBodyText != null)
         {
+            RectTransform bodyRt = dialogueBodyText.GetComponent<RectTransform>();
+            if (bodyRt != null)
+            {
+                bodyRt.anchorMin = new Vector2(0.14f, 0.08f);
+                bodyRt.anchorMax = new Vector2(0.86f, 0.72f);
+                bodyRt.pivot = new Vector2(0.5f, 0.5f);
+                bodyRt.offsetMin = Vector2.zero;
+                bodyRt.offsetMax = Vector2.zero;
+            }
+            dialogueBodyText.alignment = TextAlignmentOptions.Center;
+            dialogueBodyText.enableAutoSizing = true;
+            dialogueBodyText.fontSizeMin = 15f;
+            dialogueBodyText.fontSizeMax = 21f;
             dialogueBodyText.text = body;
-            dialogueBodyText.color = new Color(0.97f, 0.95f, 0.90f, 1f);
+            dialogueBodyText.color = new Color(0.95f, 0.94f, 0.91f, 1f);
         }
         SetDialogueContinueReady(continueReady, index, total);
     }

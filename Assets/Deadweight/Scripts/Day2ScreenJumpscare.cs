@@ -3,45 +3,57 @@ using UnityEngine;
 using UnityEngine.UI;
 
 /// <summary>
-/// Sudden, fast on-screen horror jumpscare for Day 2 (zero HP damage, no swimming monster chase).
-/// Flashes a full-screen horror apparition overlay for 0.4–0.8 seconds with a rapid scale/zoom-in punch,
-/// strobe jitter, brief camera shake, and a loud audio stinger, then clears immediately.
-/// Optional custom Sprite and AudioClip can be assigned in the Inspector; procedural PSX-horror
-/// visuals and audio are auto-generated if left unassigned.
+/// Sudden, ultra-fast, terrifying full-screen horror jumpscare using the actual 3D ORIG CHAR
+/// enemy faces (Shadow, Boss, Robber) rendered with dramatic horror lighting, layered with
+/// RGB ghost-echo jitter, harsh white/crimson strobe bursts, intense camera shake, and a
+/// visceral sub-bass + shriek audio stinger.
 /// </summary>
 [DefaultExecutionOrder(300)]
 public class Day2ScreenJumpscare : MonoBehaviour
 {
+    public enum JumpscareFace
+    {
+        RandomEnemy = 0,
+        Shadow = 1,
+        Boss = 2,
+        Robber = 3
+    }
+
     public static Day2ScreenJumpscare Instance { get; private set; }
     public static bool IsPlaying => Instance != null && Instance.isPlaying;
 
     [Header("Optional Custom Overrides")]
-    [Tooltip("Optional full-screen horror sprite. If null, a procedural drowned-shadow apparition texture is generated.")]
     public Sprite customJumpscareSprite;
-    [Tooltip("Optional loud stinger AudioClip. If null, a layered horror shriek + sub-impact stinger is synthesized.")]
     public AudioClip customStingerClip;
 
-    [Header("Timing & Punch (0.4s - 0.8s)")]
-    [Range(0.4f, 0.8f)]
-    public float defaultDuration = 0.56f;
-    public float startScale = 0.72f;
-    public float punchScale = 1.44f;
-    public float endScale = 1.62f;
-    public float shakePositionAmplitude = 0.14f;
-    public float shakeRotationDegrees = 4.2f;
+    [Header("Timing & Ultra-Fast Pop-In")]
+    [Range(0.32f, 0.85f)]
+    public float defaultDuration = 0.52f;
+    public float startScale = 0.58f;
+    public float punchScale = 1.72f;
+    public float endScale = 1.96f;
+    public float shakePositionAmplitude = 0.22f;
+    public float shakeRotationDegrees = 6.5f;
     [Range(0.2f, 1.0f)]
-    public float stingerVolume = 0.95f;
+    public float stingerVolume = 1.0f;
 
     private Canvas overlayCanvas;
     private CanvasGroup overlayGroup;
     private GameObject overlayRoot;
     private Image backdropImage;
     private Image strobeImage;
-    private RawImage proceduralFaceImage;
+    private RawImage primaryFaceImage;
+    private RawImage ghostEchoRedImage;
+    private RawImage ghostEchoCyanImage;
     private Image customFaceImage;
     private RectTransform faceRect;
+    private RectTransform echoRedRect;
+    private RectTransform echoCyanRect;
     private AudioSource audioSource;
 
+    private Texture2D shadowFaceTex;
+    private Texture2D bossFaceTex;
+    private Texture2D robberFaceTex;
     private Texture2D proceduralTexture;
     private AudioClip proceduralStinger;
     private Coroutine activeRoutine;
@@ -59,9 +71,9 @@ public class Day2ScreenJumpscare : MonoBehaviour
 
     private static readonly string[] Day2Whispers =
     {
-        "Something flashed right in front of your eyes—then vanished into the black mist.",
-        "Hollow pale eyes stared straight through you... and then nothing was there.",
-        "A drowned silhouette lunged out of the dark—no wound, only cold terror."
+        "Something flashed inches from your face—then vanished into the black mist.",
+        "Hollow black eyes screamed right in front of you... and then nothing was there.",
+        "A drowned face lunged straight out of the dark—no wound, only freezing terror."
     };
 
     public static Day2ScreenJumpscare GetOrCreate()
@@ -81,15 +93,21 @@ public class Day2ScreenJumpscare : MonoBehaviour
         return Instance;
     }
 
-    /// <summary>
-    /// Instantly flashes the Day 2 on-screen jumpscare for 0.4–0.8 seconds with scale punch,
-    /// camera shake, and a loud audio stinger — never spawns a swimming enemy or starts combat.
-    /// </summary>
-    public static void Trigger(float duration = 0.56f, string customWhisper = null, float intensity = 1.0f)
+    public static void Trigger(float duration = 0.52f, string customWhisper = null, float intensity = 1.08f)
+    {
+        TriggerFace(JumpscareFace.RandomEnemy, duration, customWhisper, intensity, showWhisperNotification: true);
+    }
+
+    public static void TriggerFace(
+        JumpscareFace face,
+        float duration = 0.48f,
+        string customWhisper = null,
+        float intensity = 1.15f,
+        bool showWhisperNotification = false)
     {
         Day2ScreenJumpscare controller = GetOrCreate();
         if (controller == null) return;
-        controller.Play(duration, customWhisper, intensity);
+        controller.PlayFace(face, duration, customWhisper, intensity, showWhisperNotification);
     }
 
     void Awake()
@@ -100,6 +118,7 @@ public class Day2ScreenJumpscare : MonoBehaviour
             return;
         }
         Instance = this;
+        LoadEnemyFaceTextures();
         EnsureAudioSource();
         BuildOverlayUI();
     }
@@ -114,7 +133,6 @@ public class Day2ScreenJumpscare : MonoBehaviour
 
     void Update()
     {
-        // Undo last frame's additive shake before camera scripts compute this frame's transform
         RevertCameraShake();
     }
 
@@ -137,15 +155,15 @@ public class Day2ScreenJumpscare : MonoBehaviour
         float t = Time.unscaledTime;
 
         Vector3 localJolt = new Vector3(
-            Mathf.Sin(t * 97f) * 0.65f + (Random.value * 2f - 1f) * 0.35f,
-            Mathf.Cos(t * 113f) * 0.65f + (Random.value * 2f - 1f) * 0.35f,
+            Mathf.Sin(t * 118f) * 0.65f + (Random.value * 2f - 1f) * 0.35f,
+            Mathf.Cos(t * 137f) * 0.65f + (Random.value * 2f - 1f) * 0.35f,
             0f) * (shakePosAmp * decay);
 
         Vector3 worldOffset = cam.transform.TransformDirection(localJolt);
         Quaternion rotOffset = Quaternion.Euler(
             (Random.value * 2f - 1f) * shakeRotAmp * decay,
             (Random.value * 2f - 1f) * shakeRotAmp * decay,
-            Mathf.Sin(t * 89f) * (shakeRotAmp * 1.35f) * decay);
+            Mathf.Sin(t * 107f) * (shakeRotAmp * 1.45f) * decay);
 
         cam.transform.position += worldOffset;
         cam.transform.rotation *= rotOffset;
@@ -156,13 +174,24 @@ public class Day2ScreenJumpscare : MonoBehaviour
         hasAppliedShake = true;
     }
 
-    public void Play(float duration = -1f, string customWhisper = null, float intensity = 1.0f)
+    public void Play(float duration = -1f, string customWhisper = null, float intensity = 1.08f)
     {
+        PlayFace(JumpscareFace.RandomEnemy, duration, customWhisper, intensity, showWhisperNotification: true);
+    }
+
+    public void PlayFace(
+        JumpscareFace face,
+        float duration = -1f,
+        string customWhisper = null,
+        float intensity = 1.15f,
+        bool showWhisperNotification = false)
+    {
+        LoadEnemyFaceTextures();
         if (overlayRoot == null) BuildOverlayUI();
         EnsureAudioSource();
 
-        float clampedDuration = Mathf.Clamp(duration > 0f ? duration : defaultDuration, 0.40f, 0.80f);
-        float clampedIntensity = Mathf.Clamp(intensity, 0.5f, 1.35f);
+        float clampedDuration = Mathf.Clamp(duration > 0f ? duration : defaultDuration, 0.32f, 0.85f);
+        float clampedIntensity = Mathf.Clamp(intensity, 0.6f, 1.5f);
 
         if (activeRoutine != null)
         {
@@ -170,7 +199,7 @@ public class Day2ScreenJumpscare : MonoBehaviour
             ClearOverlayImmediately();
         }
 
-        activeRoutine = StartCoroutine(JumpscareRoutine(clampedDuration, customWhisper, clampedIntensity));
+        activeRoutine = StartCoroutine(JumpscareRoutine(face, clampedDuration, customWhisper, clampedIntensity, showWhisperNotification));
     }
 
     public void ClearOverlayImmediately()
@@ -189,102 +218,179 @@ public class Day2ScreenJumpscare : MonoBehaviour
         if (overlayRoot != null) overlayRoot.SetActive(false);
     }
 
-    private IEnumerator JumpscareRoutine(float duration, string customWhisper, float intensity)
+    private void LoadEnemyFaceTextures()
+    {
+        if (shadowFaceTex == null) shadowFaceTex = Resources.Load<Texture2D>("Deadweight/Jumpscares/Jumpscare_ShadowFace");
+        if (bossFaceTex == null) bossFaceTex = Resources.Load<Texture2D>("Deadweight/Jumpscares/Jumpscare_BossFace");
+        if (robberFaceTex == null) robberFaceTex = Resources.Load<Texture2D>("Deadweight/Jumpscares/Jumpscare_RobberFace");
+    }
+
+    private Texture2D ResolveFaceTexture(JumpscareFace face)
+    {
+        switch (face)
+        {
+            case JumpscareFace.Boss:
+                return bossFaceTex ?? shadowFaceTex ?? GetOrCreateProceduralHorrorTexture();
+            case JumpscareFace.Robber:
+                return robberFaceTex ?? shadowFaceTex ?? GetOrCreateProceduralHorrorTexture();
+            case JumpscareFace.Shadow:
+                return shadowFaceTex ?? bossFaceTex ?? GetOrCreateProceduralHorrorTexture();
+            default:
+                float roll = Random.value;
+                if (roll < 0.45f && shadowFaceTex != null) return shadowFaceTex;
+                if (roll < 0.80f && bossFaceTex != null) return bossFaceTex;
+                if (robberFaceTex != null) return robberFaceTex;
+                return shadowFaceTex ?? bossFaceTex ?? GetOrCreateProceduralHorrorTexture();
+        }
+    }
+
+    private IEnumerator JumpscareRoutine(
+        JumpscareFace face,
+        float duration,
+        string customWhisper,
+        float intensity,
+        bool showWhisperNotification)
     {
         isPlaying = true;
 
-        // Pick custom sprite if wired in Inspector; otherwise use procedural horror face texture
         bool useCustom = customJumpscareSprite != null && customFaceImage != null;
+        Texture2D chosenTex = ResolveFaceTexture(face);
+
         if (customFaceImage != null)
         {
             customFaceImage.sprite = customJumpscareSprite;
             customFaceImage.gameObject.SetActive(useCustom);
         }
-        if (proceduralFaceImage != null)
+        if (primaryFaceImage != null)
         {
-            proceduralFaceImage.gameObject.SetActive(!useCustom);
+            primaryFaceImage.texture = chosenTex;
+            primaryFaceImage.gameObject.SetActive(!useCustom);
+        }
+        if (ghostEchoRedImage != null)
+        {
+            ghostEchoRedImage.texture = chosenTex;
+            ghostEchoRedImage.gameObject.SetActive(!useCustom);
+        }
+        if (ghostEchoCyanImage != null)
+        {
+            ghostEchoCyanImage.texture = chosenTex;
+            ghostEchoCyanImage.gameObject.SetActive(!useCustom);
         }
 
-        // Play loud stinger immediately on frame 0
+        // Play deafening shriek + sub-impact immediately on frame 0
         PlayStinger(intensity);
 
-        // Kick off camera shake for the duration of the flash (+ a crisp 0.08s settle)
-        shakeTotalDuration = duration + 0.08f;
+        // Kick off intense camera shake
+        shakeTotalDuration = duration + 0.12f;
         shakeRemaining = shakeTotalDuration;
         shakePosAmp = shakePositionAmplitude * intensity;
         shakeRotAmp = shakeRotationDegrees * intensity;
 
-        // Also pulse HUD vignette slightly so there's a haunting residual rim after the overlay vanishes
-        DeadweightHUD.Instance?.TriggerJumpscareFlash(0.82f);
+        DeadweightHUD.Instance?.TriggerJumpscareFlash(0.95f);
 
         overlayRoot.SetActive(true);
         overlayGroup.alpha = 1f;
 
+        // Ultra-fast 45ms explosive slam into the screen!
         float elapsed = 0f;
-        float punchEnd = Mathf.Min(0.10f, duration * 0.20f);
-        float cutOutStart = duration - 0.06f;
+        float punchEnd = Mathf.Min(0.055f, duration * 0.12f);
+        float cutOutStart = duration - 0.045f;
 
         while (elapsed < duration)
         {
             elapsed += Time.unscaledDeltaTime;
             float u = Mathf.Clamp01(elapsed / duration);
 
-            // Rapid explosive zoom-in punch on entry, then aggressive creeping zoom + micro-jitter
             float scale;
             if (elapsed <= punchEnd)
             {
-                float p = Mathf.Clamp01(elapsed / Mathf.Max(0.01f, punchEnd));
-                // Snap ease-out cubic punch into the camera
-                float ease = 1f - (1f - p) * (1f - p) * (1f - p);
+                float p = Mathf.Clamp01(elapsed / Mathf.Max(0.008f, punchEnd));
+                // Snap quartic slam right into the camera!
+                float ease = 1f - Mathf.Pow(1f - p, 4f);
                 scale = Mathf.Lerp(startScale, punchScale, ease);
             }
             else
             {
                 float holdU = Mathf.Clamp01((elapsed - punchEnd) / Mathf.Max(0.01f, duration - punchEnd));
-                scale = Mathf.Lerp(punchScale, endScale, holdU) + Mathf.Sin(elapsed * 78f) * 0.045f;
+                scale = Mathf.Lerp(punchScale, endScale, holdU) + Mathf.Sin(elapsed * 110f) * 0.075f;
             }
 
             if (faceRect != null)
             {
                 faceRect.localScale = new Vector3(scale, scale, 1f);
 
-                float jitterAmp = Mathf.Lerp(32f, 16f, u) * intensity;
+                float jitterAmp = Mathf.Lerp(54f, 24f, u) * intensity;
                 faceRect.anchoredPosition = new Vector2(
                     (Random.value * 2f - 1f) * jitterAmp,
-                    (Random.value * 2f - 1f) * jitterAmp * 0.75f);
+                    (Random.value * 2f - 1f) * jitterAmp * 0.85f);
 
-                float tiltDeg = (Random.value * 2f - 1f) * 5.2f * intensity;
+                float tiltDeg = (Random.value * 2f - 1f) * 9.5f * intensity;
                 faceRect.localRotation = Quaternion.Euler(0f, 0f, tiltDeg);
             }
 
-            // Sharp crimson/white strobe bursts on the very first frames & mid-scream
+            // Violent RGB ghost-echo split for terrifying analog horror distortion
+            if (echoRedRect != null && ghostEchoRedImage != null)
+            {
+                float split = Mathf.Lerp(34f, 14f, u) * intensity;
+                echoRedRect.anchoredPosition = new Vector2(
+                    Mathf.Sin(elapsed * 145f) * split,
+                    Mathf.Cos(elapsed * 120f) * split * 0.5f);
+                echoRedRect.localScale = Vector3.one * (1.05f + Mathf.Abs(Mathf.Sin(elapsed * 90f)) * 0.08f);
+                ghostEchoRedImage.color = new Color(1.0f, 0.08f, 0.06f, 0.55f);
+            }
+            if (echoCyanRect != null && ghostEchoCyanImage != null)
+            {
+                float split = Mathf.Lerp(28f, 10f, u) * intensity;
+                echoCyanRect.anchoredPosition = new Vector2(
+                    -Mathf.Sin(elapsed * 132f) * split,
+                    -Mathf.Cos(elapsed * 115f) * split * 0.5f);
+                echoCyanRect.localScale = Vector3.one * (1.03f + Mathf.Abs(Mathf.Cos(elapsed * 85f)) * 0.06f);
+                ghostEchoCyanImage.color = new Color(0.62f, 0.90f, 1.0f, 0.36f);
+            }
+
+            // Blinding initial flash + rapid crimson/negative strobe bursts
             if (strobeImage != null)
             {
-                bool initialWhiteFlash = elapsed < 0.045f;
-                bool midCrimsonStrobe = (elapsed > 0.14f && elapsed < 0.185f) || (elapsed > 0.30f && elapsed < 0.335f);
-                if (initialWhiteFlash)
+                bool initialShockFlash = elapsed < 0.042f;
+                bool crimsonStrobe = (elapsed > 0.095f && elapsed < 0.135f)
+                                  || (elapsed > 0.21f && elapsed < 0.245f)
+                                  || (elapsed > 0.33f && elapsed < 0.36f);
+                bool blackBlink = (elapsed > 0.165f && elapsed < 0.185f);
+                if (initialShockFlash)
                 {
-                    strobeImage.color = new Color(0.92f, 0.94f, 0.98f, 0.38f);
+                    strobeImage.color = new Color(1.0f, 0.96f, 0.94f, 0.52f);
                 }
-                else if (midCrimsonStrobe)
+                else if (crimsonStrobe)
                 {
-                    strobeImage.color = new Color(0.55f, 0.02f, 0.03f, 0.34f);
+                    strobeImage.color = new Color(0.68f, 0.02f, 0.03f, 0.44f);
+                }
+                else if (blackBlink)
+                {
+                    strobeImage.color = new Color(0f, 0f, 0f, 0.65f);
                 }
                 else
                 {
-                    strobeImage.color = new Color(0f, 0f, 0f, 0f);
+                    strobeImage.color = Color.clear;
                 }
+            }
+
+            if (primaryFaceImage != null)
+            {
+                // Occasional stark high-contrast brightness surge for horror punch
+                bool flashFace = (elapsed < 0.05f) || (elapsed > 0.19f && elapsed < 0.23f);
+                primaryFaceImage.color = flashFace
+                    ? new Color(1.0f, 0.86f, 0.84f, 1f)
+                    : Color.white;
             }
 
             if (backdropImage != null)
             {
-                backdropImage.color = new Color(0.01f, 0.01f, 0.02f, Mathf.Lerp(0.92f, 0.78f, u));
+                backdropImage.color = new Color(0.01f, 0.005f, 0.012f, Mathf.Lerp(0.96f, 0.84f, u));
             }
 
-            // Crisp fast cut-out on the last 60ms so it vanishes like a sudden hallucination
             if (elapsed >= cutOutStart)
             {
-                float fadeOut = 1f - Mathf.Clamp01((elapsed - cutOutStart) / Mathf.Max(0.01f, duration - cutOutStart));
+                float fadeOut = 1f - Mathf.Clamp01((elapsed - cutOutStart) / Mathf.Max(0.008f, duration - cutOutStart));
                 overlayGroup.alpha = fadeOut;
             }
             else
@@ -295,14 +401,16 @@ public class Day2ScreenJumpscare : MonoBehaviour
             yield return null;
         }
 
-        // Immediately clear overlay — no lingering image, no swimming monster, no combat
         ClearOverlayImmediately();
         activeRoutine = null;
 
-        string whisper = !string.IsNullOrEmpty(customWhisper)
-            ? customWhisper
-            : Day2Whispers[Random.Range(0, Day2Whispers.Length)];
-        DeadweightHUD.Instance?.ShowNotification(whisper, 2.8f);
+        if (showWhisperNotification)
+        {
+            string whisper = !string.IsNullOrEmpty(customWhisper)
+                ? customWhisper
+                : Day2Whispers[Random.Range(0, Day2Whispers.Length)];
+            DeadweightHUD.Instance?.ShowNotification(whisper, 2.8f);
+        }
     }
 
     private void RevertCameraShake()
@@ -325,7 +433,7 @@ public class Day2ScreenJumpscare : MonoBehaviour
         if (audioSource == null) audioSource = gameObject.AddComponent<AudioSource>();
         audioSource.playOnAwake = false;
         audioSource.loop = false;
-        audioSource.spatialBlend = 0f; // Pure 2D full-volume stinger
+        audioSource.spatialBlend = 0f;
         audioSource.ignoreListenerPause = true;
     }
 
@@ -335,7 +443,7 @@ public class Day2ScreenJumpscare : MonoBehaviour
         AudioClip clip = customStingerClip != null ? customStingerClip : GetOrCreateProceduralStinger();
         if (clip == null || audioSource == null) return;
 
-        audioSource.pitch = Random.Range(0.94f, 1.06f);
+        audioSource.pitch = Random.Range(0.93f, 1.08f);
         audioSource.PlayOneShot(clip, Mathf.Clamp01(stingerVolume * intensity));
     }
 
@@ -348,7 +456,7 @@ public class Day2ScreenJumpscare : MonoBehaviour
 
         overlayCanvas = canvasObj.AddComponent<Canvas>();
         overlayCanvas.renderMode = RenderMode.ScreenSpaceOverlay;
-        overlayCanvas.sortingOrder = 950;
+        overlayCanvas.sortingOrder = 980;
 
         CanvasScaler scaler = canvasObj.AddComponent<CanvasScaler>();
         scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
@@ -365,34 +473,51 @@ public class Day2ScreenJumpscare : MonoBehaviour
         overlayGroup.blocksRaycasts = false;
         overlayGroup.interactable = false;
 
-        // 1. Pitch-black full-screen backdrop
+        // 1. Pitch-black full-screen abyss backdrop
         GameObject bgObj = new GameObject("Backdrop");
         bgObj.transform.SetParent(overlayRoot.transform, false);
         backdropImage = bgObj.AddComponent<Image>();
-        backdropImage.color = new Color(0.01f, 0.01f, 0.02f, 0.90f);
+        backdropImage.color = new Color(0.01f, 0.005f, 0.012f, 0.95f);
         backdropImage.raycastTarget = false;
         StretchFull(bgObj.GetComponent<RectTransform>());
 
-        // 2. Centered horror apparition container (animated with scale punch + jitter)
+        // 2. Centered horror face container (fills the screen dramatically!)
         GameObject faceHolder = new GameObject("HorrorFaceHolder");
         faceHolder.transform.SetParent(overlayRoot.transform, false);
         faceRect = faceHolder.AddComponent<RectTransform>();
         faceRect.anchorMin = new Vector2(0.5f, 0.5f);
         faceRect.anchorMax = new Vector2(0.5f, 0.5f);
         faceRect.pivot = new Vector2(0.5f, 0.5f);
-        faceRect.sizeDelta = new Vector2(1180f, 1180f);
+        faceRect.sizeDelta = new Vector2(1240f, 1240f);
         faceRect.anchoredPosition = Vector2.zero;
 
-        // Procedural drowned shadow face
-        GameObject procObj = new GameObject("ProceduralHorrorFace");
-        procObj.transform.SetParent(faceHolder.transform, false);
-        proceduralFaceImage = procObj.AddComponent<RawImage>();
-        proceduralFaceImage.texture = GetOrCreateProceduralHorrorTexture();
-        proceduralFaceImage.color = Color.white;
-        proceduralFaceImage.raycastTarget = false;
-        StretchFull(procObj.GetComponent<RectTransform>());
+        // Chromatic ghost echo layers behind the real enemy face
+        GameObject echoRedObj = new GameObject("GhostEchoRed");
+        echoRedObj.transform.SetParent(faceHolder.transform, false);
+        ghostEchoRedImage = echoRedObj.AddComponent<RawImage>();
+        ghostEchoRedImage.color = new Color(1.0f, 0.08f, 0.06f, 0.52f);
+        ghostEchoRedImage.raycastTarget = false;
+        echoRedRect = echoRedObj.GetComponent<RectTransform>();
+        StretchFull(echoRedRect);
 
-        // Optional custom Inspector sprite slot
+        GameObject echoCyanObj = new GameObject("GhostEchoCyan");
+        echoCyanObj.transform.SetParent(faceHolder.transform, false);
+        ghostEchoCyanImage = echoCyanObj.AddComponent<RawImage>();
+        ghostEchoCyanImage.color = new Color(0.62f, 0.90f, 1.0f, 0.34f);
+        ghostEchoCyanImage.raycastTarget = false;
+        echoCyanRect = echoCyanObj.GetComponent<RectTransform>();
+        StretchFull(echoCyanRect);
+
+        // Primary 3D enemy face portrait
+        GameObject mainFaceObj = new GameObject("PrimaryEnemyFace");
+        mainFaceObj.transform.SetParent(faceHolder.transform, false);
+        primaryFaceImage = mainFaceObj.AddComponent<RawImage>();
+        primaryFaceImage.texture = ResolveFaceTexture(JumpscareFace.Shadow);
+        primaryFaceImage.color = Color.white;
+        primaryFaceImage.raycastTarget = false;
+        StretchFull(mainFaceObj.GetComponent<RectTransform>());
+
+        // Optional Inspector sprite override
         GameObject customObj = new GameObject("CustomHorrorFace");
         customObj.transform.SetParent(faceHolder.transform, false);
         customFaceImage = customObj.AddComponent<Image>();
@@ -421,115 +546,33 @@ public class Day2ScreenJumpscare : MonoBehaviour
         rt.offsetMax = Vector2.zero;
     }
 
-    /// <summary>
-    /// Generates a high-contrast 512x512 PSX/analog-horror drowned apparition face:
-    /// hollow pitch-black sockets with piercing blood-pale pupils, gaunt sunken skull contours,
-    /// gaping jagged maw, dripping abyssal veins, and CRT static scanlines.
-    /// </summary>
     private Texture2D GetOrCreateProceduralHorrorTexture()
     {
         if (proceduralTexture != null) return proceduralTexture;
 
-        const int size = 512;
-        Texture2D tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
-        tex.filterMode = FilterMode.Bilinear;
-        tex.wrapMode = TextureWrapMode.Clamp;
+        const int size = 256;
+        Texture2D tex = new Texture2D(size, size, TextureFormat.RGBA32, false)
+        {
+            filterMode = FilterMode.Bilinear,
+            wrapMode = TextureWrapMode.Clamp
+        };
 
         Color32[] pixels = new Color32[size * size];
-
         for (int y = 0; y < size; y++)
         {
-            float ny = (y / (float)(size - 1)) * 2f - 1f; // -1 (bottom) .. +1 (top)
-            float scanline = (y % 4 == 0) ? 0.86f : 1.0f;
-
+            float ny = (y / (float)(size - 1)) * 2f - 1f;
             for (int x = 0; x < size; x++)
             {
                 float nx = (x / (float)(size - 1)) * 2f - 1f;
-
-                // Deterministic high-frequency analog film grain
-                float grain = Mathf.Sin(nx * 193.7f + ny * 317.3f) * Mathf.Cos(nx * 421.1f - ny * 149.9f);
-                float drip = Mathf.Sin(nx * 14.0f) * 0.045f + Mathf.Cos(nx * 29.0f + ny * 3.0f) * 0.02f;
-
-                // Gaunt elongated drowned head silhouette
-                float headX = nx / (0.48f - Mathf.Clamp01(-ny) * 0.14f);
-                float headY = (ny - 0.04f) / 0.72f;
-                float headDist = Mathf.Sqrt(headX * headX + headY * headY);
-                float headMask = 1f - SmoothStep(0.76f + drip, 1.06f + drip, headDist);
-
-                // Cheekbone & brow pale skeletal highlights
-                float browHighlight = Mathf.Exp(-((ny - 0.34f) * (ny - 0.34f)) * 28f) * Mathf.Exp(-(nx * nx) * 4.5f);
-                float leftCheek = Mathf.Exp(-((nx + 0.25f) * (nx + 0.25f) * 26f + (ny + 0.03f) * (ny + 0.03f) * 28f));
-                float rightCheek = Mathf.Exp(-((nx - 0.25f) * (nx - 0.25f) * 26f + (ny + 0.03f) * (ny + 0.03f) * 28f));
-                float noseBridge = Mathf.Exp(-((nx * nx) * 180f + (ny - 0.02f) * (ny - 0.02f) * 14f));
-                float chinHighlight = Mathf.Exp(-((nx * nx) * 22f + (ny + 0.62f) * (ny + 0.62f) * 45f));
-
-                float fleshShade = headMask * (0.14f + browHighlight * 0.38f + (leftCheek + rightCheek) * 0.44f + noseBridge * 0.32f + chinHighlight * 0.26f);
-
-                // Hollow sunken eye sockets
-                float leftEyeDist = EllipseDist(nx, ny, -0.21f, 0.16f, 0.135f, 0.115f);
-                float rightEyeDist = EllipseDist(nx, ny, 0.21f, 0.16f, 0.135f, 0.115f);
-                float socketMask = Mathf.Max(
-                    1f - SmoothStep(0.72f, 1.12f, leftEyeDist),
-                    1f - SmoothStep(0.72f, 1.12f, rightEyeDist));
-
-                // Piercing dilated pale/blood-red pinhole irises inside black sockets
-                float leftIris = EllipseDist(nx, ny, -0.205f, 0.165f, 0.038f, 0.038f);
-                float rightIris = EllipseDist(nx, ny, 0.205f, 0.165f, 0.038f, 0.038f);
-                float irisGlow = Mathf.Max(
-                    1f - SmoothStep(0.45f, 1.15f, leftIris),
-                    1f - SmoothStep(0.45f, 1.15f, rightIris));
-                float pinhole = Mathf.Max(
-                    1f - SmoothStep(0.18f, 0.36f, leftIris),
-                    1f - SmoothStep(0.18f, 0.36f, rightIris));
-
-                // Hollow nasal cavity
-                float noseHole = 1f - SmoothStep(0.65f, 1.05f, EllipseDist(nx, ny, 0f, -0.05f, 0.055f, 0.075f));
-
-                // Unnaturally wide screaming gaping maw
-                float mouthDist = EllipseDist(nx, ny, 0f, -0.34f, 0.25f, 0.24f);
-                float mouthCavity = 1f - SmoothStep(0.76f, 1.06f, mouthDist);
-                float mouthRim = SmoothStep(0.78f, 0.96f, mouthDist) * (1f - SmoothStep(0.96f, 1.18f, mouthDist));
-
-                // Jagged teeth along upper & lower jaw edges
-                float teethWave = Mathf.Abs(Mathf.Sin(nx * 46f));
-                float upperTooth = (ny > -0.17f - teethWave * 0.065f && ny < -0.10f && Mathf.Abs(nx) < 0.21f) ? 1f : 0f;
-                float lowerTooth = (ny < -0.49f + teethWave * 0.055f && ny > -0.56f && Mathf.Abs(nx) < 0.19f) ? 1f : 0f;
-                float teethMask = Mathf.Max(upperTooth, lowerTooth) * mouthCavity * (0.65f + 0.35f * teethWave);
-
-                // Combine pale drowned-corpse tones with deep sockets & gaping dark mouth
-                float baseVal = fleshShade * (1f - socketMask * 0.96f) * (1f - mouthCavity * 0.97f) * (1f - noseHole * 0.85f);
-                baseVal += mouthRim * 0.16f * headMask;
-                baseVal += teethMask * 0.72f;
-
-                // Sickly cold dead-flesh tint + blood-crimson ring around eyes/mouth
-                float r = baseVal * 0.92f + mouthRim * 0.18f + irisGlow * 1.15f;
-                float g = baseVal * 0.96f + irisGlow * 0.32f;
-                float b = baseVal * 1.04f + irisGlow * 0.28f;
-
-                // Pure white-hot terrifying pinhole center in each eye
-                r = Mathf.Lerp(r, 1.0f, pinhole * 0.92f);
-                g = Mathf.Lerp(g, 0.92f, pinhole * 0.85f);
-                b = Mathf.Lerp(b, 0.88f, pinhole * 0.82f);
-
-                // Apply CRT scanlines, analog grain, and radial darkness vignette
-                float radial = Mathf.Sqrt(nx * nx + ny * ny);
-                float vignette = 1f - SmoothStep(0.42f, 1.25f, radial);
-                float noiseTerm = grain * 0.07f;
-
-                r = Mathf.Clamp01((r + noiseTerm) * scanline * (0.35f + 0.65f * vignette));
-                g = Mathf.Clamp01((g + noiseTerm * 0.85f) * scanline * (0.32f + 0.68f * vignette));
-                b = Mathf.Clamp01((b + noiseTerm * 0.95f) * scanline * (0.36f + 0.64f * vignette));
-
-                float alpha = Mathf.Clamp01(headMask * 0.96f + irisGlow + (1f - vignette) * 0.75f);
-
-                pixels[y * size + x] = new Color32(
-                    (byte)(r * 255f),
-                    (byte)(g * 255f),
-                    (byte)(b * 255f),
-                    (byte)(alpha * 255f));
+                float headDist = Mathf.Sqrt((nx / 0.48f) * (nx / 0.48f) + (ny / 0.72f) * (ny / 0.72f));
+                float headMask = 1f - SmoothStep(0.75f, 1.05f, headDist);
+                float leftEye = 1f - SmoothStep(0.65f, 1.05f, EllipseDist(nx, ny, -0.21f, 0.16f, 0.13f, 0.11f));
+                float rightEye = 1f - SmoothStep(0.65f, 1.05f, EllipseDist(nx, ny, 0.21f, 0.16f, 0.13f, 0.11f));
+                float mouth = 1f - SmoothStep(0.72f, 1.04f, EllipseDist(nx, ny, 0f, -0.34f, 0.24f, 0.24f));
+                float val = headMask * 0.72f * (1f - Mathf.Max(leftEye, rightEye) * 0.98f) * (1f - mouth * 0.98f);
+                pixels[y * size + x] = new Color32((byte)(val * 245), (byte)(val * 235), (byte)(val * 238), (byte)(headMask * 255));
             }
         }
-
         tex.SetPixels32(pixels);
         tex.Apply(false, false);
         proceduralTexture = tex;
@@ -537,52 +580,51 @@ public class Day2ScreenJumpscare : MonoBehaviour
     }
 
     /// <summary>
-    /// Synthesizes a loud, punchy 0.65s horror jumpscare stinger:
-    /// sub-bass slam + dissonant metallic shriek + distorted static burst.
+    /// Synthesizes a visceral, loud 0.72s jumpscare stinger: chest-rattling sub-bass slam +
+    /// metallic screeching tritone shriek + screaming harmonic sweep + distorted static tear.
     /// </summary>
     private AudioClip GetOrCreateProceduralStinger()
     {
         if (proceduralStinger != null) return proceduralStinger;
 
         const int sampleRate = 22050;
-        const float duration = 0.65f;
+        const float duration = 0.72f;
         int sampleCount = Mathf.RoundToInt(sampleRate * duration);
         float[] samples = new float[sampleCount];
 
-        // Deterministic PRNG so the stinger sounds consistently terrifying
         uint rng = 0x5EED1337u;
-
         for (int i = 0; i < sampleCount; i++)
         {
             float t = i / (float)sampleRate;
-            float attack = Mathf.Clamp01(t / 0.008f);
-            float decay = Mathf.Exp(-t * 3.8f);
+            float attack = Mathf.Clamp01(t / 0.004f); // Instantaneous shock attack!
+            float decay = Mathf.Exp(-t * 3.1f);
             float env = attack * decay;
 
-            // 1. Heavy sub-bass chest impact dropping from 115Hz to 34Hz
-            float subFreq = 34f + 81f * Mathf.Exp(-t * 14f);
-            float sub = Mathf.Sin(2f * Mathf.PI * subFreq * t) * 0.95f;
+            // 1. Massive sub-bass impact dropping from 140Hz to 30Hz
+            float subFreq = 30f + 110f * Mathf.Exp(-t * 16f);
+            float sub = Mathf.Sin(2f * Mathf.PI * subFreq * t) * 1.15f;
 
-            // 2. Piercing dissonant tritone / minor-2nd horror brass-shriek cluster
-            float tremolo = 0.75f + 0.25f * Mathf.Sin(2f * Mathf.PI * 36f * t);
+            // 2. Piercing horror screech cluster with upward terror bend
+            float bend = 1f + 0.18f * Mathf.Exp(-t * 9f);
+            float tremolo = 0.70f + 0.30f * Mathf.Sin(2f * Mathf.PI * 44f * t);
             float shriek = (
-                Mathf.Sin(2f * Mathf.PI * 587f * t) * 0.36f +
-                Mathf.Sin(2f * Mathf.PI * 622f * t) * 0.36f +
-                Mathf.Sin(2f * Mathf.PI * 831f * t) * 0.28f +
-                Mathf.Sin(2f * Mathf.PI * 1245f * t) * 0.22f
+                Mathf.Sin(2f * Mathf.PI * 622f * bend * t) * 0.42f +
+                Mathf.Sin(2f * Mathf.PI * 660f * bend * t) * 0.42f +
+                Mathf.Sin(2f * Mathf.PI * 932f * bend * t) * 0.34f +
+                Mathf.Sin(2f * Mathf.PI * 1480f * bend * t) * 0.26f +
+                Mathf.Sin(2f * Mathf.PI * 2110f * t) * 0.16f
             ) * tremolo;
 
-            // 3. Harsh static burst crackle
+            // 3. Harsh analog static rip
             rng = rng * 1664525u + 1013904223u;
             float white = ((rng >> 9) / 4194303.5f) - 1f;
-            float noiseBurst = white * 0.42f * Mathf.Exp(-t * 6.2f);
+            float noiseBurst = white * 0.52f * Mathf.Exp(-t * 5.2f);
 
-            // Soft-clip saturation (tanh) for loud, punchy horror presence without wrap artifacts
-            float mixed = (sub + shriek + noiseBurst) * env * 1.65f;
+            float mixed = (sub + shriek + noiseBurst) * env * 2.15f;
             samples[i] = (float)System.Math.Tanh(mixed);
         }
 
-        proceduralStinger = AudioClip.Create("Day2OnScreenJumpscareStinger", sampleCount, 1, sampleRate, false);
+        proceduralStinger = AudioClip.Create("EnemyFaceJumpscareStinger", sampleCount, 1, sampleRate, false);
         proceduralStinger.SetData(samples, 0);
         return proceduralStinger;
     }

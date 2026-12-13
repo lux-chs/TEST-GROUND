@@ -459,10 +459,18 @@ public class BasementDoor : MonoBehaviour
         endingTriggered = true;
         DeadweightHUD.Instance?.HidePrompt();
         DeadweightHUD.Instance?.HidePickupPrompt();
+        // Set down Fish Cooler cleanly so the player enters the basement empty-handed (never blocking camera!)
+        (FishBoxChest.Instance ?? FindAnyObjectByType<FishBoxChest>())?.PlaceOnDefaultTable();
+        BasicBehaviour coolerCarrier = FindAnyObjectByType<BasicBehaviour>();
+        if (coolerCarrier != null) PlayerCarryPickupAnimator.GetOrAdd(coolerCarrier.transform)?.SetCarrying(false);
         DeadweightHUD.Instance?.HideBossBar();
 
         if (padlockVisual != null) padlockVisual.SetActive(false);
-        if (keepsakeDisplayRoot != null) keepsakeDisplayRoot.SetActive(true);
+        if (keepsakeDisplayRoot != null)
+        {
+            keepsakeDisplayRoot.SetActive(true);
+            PolishBasementStairAndKeepsakesVisuals();
+        }
         if (basementRevealLight != null)
         {
             basementRevealLight.color = new Color(1f, 0.84f, 0.54f);
@@ -1213,5 +1221,169 @@ public class BasementDoor : MonoBehaviour
     {
         if (other == null || other.isTrigger) return false;
         return other.CompareTag("Player") || other.GetComponentInParent<BasicBehaviour>() != null;
+    }
+
+    private bool basementVisualsPolished;
+
+    /// <summary>
+    /// Runtime polish for existing baked scenes:
+    /// 1. Eliminates Z-fighting on the basement lower-stairwell ceiling cap.
+    /// 2. Upgrades the blank basement keepsake photo frames with painted sepia family portraits
+    ///    and refines the wool coat & teddy bear so the keepsake reveal feels warm and authentic.
+    /// </summary>
+    private void PolishBasementStairAndKeepsakesVisuals()
+    {
+        if (basementVisualsPolished) return;
+        basementVisualsPolished = true;
+
+        // 1. Hide/lift coplanar Shed_LowerStairCeilingCap that Z-fights with the pink brick ceiling slab
+        Transform annexRoot = transform.parent;
+        if (annexRoot != null)
+        {
+            Transform cap = annexRoot.Find("Shed_LowerStairCeilingCap");
+            if (cap != null)
+            {
+                cap.gameObject.SetActive(false);
+            }
+        }
+
+        if (keepsakeDisplayRoot == null) return;
+
+        // 2. Paint warm sepia family portraits onto Keepsake_PhotoArt1 & Keepsake_PhotoArt2
+        Texture2D familyPortraitTex = GenerateSepiaFamilyPortraitTexture(128, 128, harborScene: false);
+        Texture2D harborPortraitTex = GenerateSepiaFamilyPortraitTexture(128, 128, harborScene: true);
+        Texture2D woolFabricTex = GenerateWoolCoatTexture(64, 64);
+
+        foreach (Transform child in keepsakeDisplayRoot.GetComponentsInChildren<Transform>(true))
+        {
+            if (child == null) continue;
+            Renderer r = child.GetComponent<Renderer>();
+            if (r == null) continue;
+
+            if (child.name == "Keepsake_PhotoArt1" || child.name == "Keepsake_PhotoArt2")
+            {
+                Material m = r.material;
+                Texture2D tex = child.name == "Keepsake_PhotoArt1" ? familyPortraitTex : harborPortraitTex;
+                if (m.HasProperty("_BaseMap")) m.SetTexture("_BaseMap", tex);
+                if (m.HasProperty("_MainTex")) m.SetTexture("_MainTex", tex);
+                if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", Color.white);
+                if (m.HasProperty("_Color")) m.SetColor("_Color", Color.white);
+                if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", 0.35f);
+            }
+            else if (child.name.StartsWith("Keepsake_WifeCoat"))
+            {
+                Material m = r.material;
+                if (m.HasProperty("_BaseMap")) m.SetTexture("_BaseMap", woolFabricTex);
+                if (m.HasProperty("_MainTex")) m.SetTexture("_MainTex", woolFabricTex);
+                if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", new Color(0.52f, 0.14f, 0.17f, 1f));
+                if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", 0.12f);
+            }
+            else if (child.name == "Keepsake_TeddyHead")
+            {
+                // Add tiny button eyes & ears to the teddy bear so it clearly reads as a child's plush toy
+                if (child.Find("TeddyEarL") == null)
+                {
+                    AddTeddyDetail(child, "TeddyEarL", new Vector3(-0.36f, 0.44f, 0f), new Vector3(0.32f, 0.32f, 0.25f), new Color(0.48f, 0.30f, 0.18f));
+                    AddTeddyDetail(child, "TeddyEarR", new Vector3( 0.36f, 0.44f, 0f), new Vector3(0.32f, 0.32f, 0.25f), new Color(0.48f, 0.30f, 0.18f));
+                    AddTeddyDetail(child, "TeddyEyeL", new Vector3(-0.22f, 0.12f, 0.48f), new Vector3(0.14f, 0.14f, 0.10f), new Color(0.06f, 0.05f, 0.05f));
+                    AddTeddyDetail(child, "TeddyEyeR", new Vector3( 0.22f, 0.12f, 0.48f), new Vector3(0.14f, 0.14f, 0.10f), new Color(0.06f, 0.05f, 0.05f));
+                    AddTeddyDetail(child, "TeddySnout", new Vector3(0f, -0.08f, 0.50f), new Vector3(0.36f, 0.26f, 0.22f), new Color(0.68f, 0.52f, 0.36f));
+                }
+            }
+        }
+    }
+
+    private static void AddTeddyDetail(Transform parent, string name, Vector3 localPos, Vector3 localScale, Color col)
+    {
+        GameObject part = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+        part.name = name;
+        Destroy(part.GetComponent<Collider>());
+        part.transform.SetParent(parent, false);
+        part.transform.localPosition = localPos;
+        part.transform.localScale = localScale;
+        Renderer pr = part.GetComponent<Renderer>();
+        if (pr != null)
+        {
+            Material m = pr.material;
+            if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", col);
+            if (m.HasProperty("_Color")) m.SetColor("_Color", col);
+        }
+    }
+
+    private static Texture2D GenerateSepiaFamilyPortraitTexture(int w, int h, bool harborScene)
+    {
+        Texture2D tex = new Texture2D(w, h, TextureFormat.RGBA32, false);
+        Color paper = new Color(0.84f, 0.75f, 0.60f, 1f);
+        Color darkInk = new Color(0.24f, 0.17f, 0.12f, 1f);
+        Color midInk = new Color(0.48f, 0.36f, 0.25f, 1f);
+        Color skySepia = new Color(0.76f, 0.67f, 0.52f, 1f);
+
+        for (int y = 0; y < h; y++)
+        {
+            float ny = (float)y / (h - 1);
+            for (int x = 0; x < w; x++)
+            {
+                float nx = (float)x / (w - 1);
+                // Warm sepia vignette + mat border
+                bool border = nx < 0.07f || nx > 0.93f || ny < 0.07f || ny > 0.93f;
+                if (border)
+                {
+                    tex.SetPixel(x, y, new Color(0.92f, 0.88f, 0.80f, 1f));
+                    continue;
+                }
+
+                float vig = 1f - Mathf.Clamp01(Vector2.Distance(new Vector2(nx, ny), new Vector2(0.5f, 0.5f)) * 0.85f);
+                Color c = Color.Lerp(midInk, ny > 0.45f ? skySepia : paper, 0.55f + vig * 0.45f);
+
+                if (harborScene)
+                {
+                    // Calm horizon + sunlit harbor water + family walking together
+                    if (ny < 0.42f) c = Color.Lerp(c, midInk, 0.32f);
+                    if (Vector2.Distance(new Vector2(nx, ny), new Vector2(0.72f, 0.72f)) < 0.08f) c = new Color(0.96f, 0.88f, 0.70f, 1f);
+                }
+
+                // Warm family silhouettes (Father, Mother, & Two Children standing side by side)
+                bool inFigure =
+                    InPersonSilhouette(nx, ny, 0.32f, 0.18f, 0.11f, 0.50f) ||
+                    InPersonSilhouette(nx, ny, 0.50f, 0.18f, 0.10f, 0.46f) ||
+                    InPersonSilhouette(nx, ny, 0.65f, 0.18f, 0.08f, 0.32f) ||
+                    InPersonSilhouette(nx, ny, 0.76f, 0.18f, 0.07f, 0.26f);
+
+                if (inFigure) c = Color.Lerp(darkInk, c, 0.18f);
+                tex.SetPixel(x, y, c);
+            }
+        }
+        tex.Apply(false, false);
+        return tex;
+    }
+
+    private static bool InPersonSilhouette(float nx, float ny, float cx, float baseY, float halfW, float height)
+    {
+        float headY = baseY + height * 0.84f;
+        float headR = halfW * 0.56f;
+        if (Vector2.Distance(new Vector2(nx, ny), new Vector2(cx, headY)) <= headR) return true;
+        if (ny >= baseY && ny <= baseY + height * 0.74f && Mathf.Abs(nx - cx) <= halfW * (0.72f + (1f - (ny - baseY) / height) * 0.28f)) return true;
+        return false;
+    }
+
+    private static Texture2D GenerateWoolCoatTexture(int w, int h)
+    {
+        Texture2D tex = new Texture2D(w, h, TextureFormat.RGBA32, false);
+        for (int y = 0; y < h; y++)
+        {
+            for (int x = 0; x < w; x++)
+            {
+                float weave = ((x + y) % 4 == 0 ? 0.08f : 0f) + (Mathf.PerlinNoise(x * 0.25f, y * 0.25f) - 0.5f) * 0.12f;
+                Color c = new Color(
+                    Mathf.Clamp01(0.86f + weave),
+                    Mathf.Clamp01(0.82f + weave),
+                    Mathf.Clamp01(0.82f + weave),
+                    1f);
+                tex.SetPixel(x, y, c);
+            }
+        }
+        tex.wrapMode = TextureWrapMode.Repeat;
+        tex.Apply(false, false);
+        return tex;
     }
 }

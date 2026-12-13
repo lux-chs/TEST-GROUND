@@ -289,7 +289,7 @@ public static class PSXGraveyardBuilder
         // Candle clusters + warm grave lantern lighting the family shrine (1 shared warm light for FPS)
         GameObject candleN = PlaceByHeight(candles, heroGroup.transform, "FamilyGrave_CandlesN", new Vector3(4.15f, 0f, 0.72f), 25f, 0.36f, addCollider: false);
         PlaceByHeight(candles, heroGroup.transform, "FamilyGrave_CandlesS", new Vector3(4.25f, 0f, -0.68f), -35f, 0.32f, addCollider: false);
-        AddWarmPointLight(candleN, new Vector3(0f, 0.65f, -0.5f), 2.0f, 9.0f);
+        AddWarmPointLight(candleN, new Vector3(0f, 0.65f, -0.5f), 0.85f, 7.5f);
 
         PlaceByHeight(lantern, heroGroup.transform, "FamilyGrave_Lantern", new Vector3(4.45f, 0f, -1.05f), -65f, 0.88f, addCollider: false);
 

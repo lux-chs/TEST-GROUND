@@ -712,7 +712,7 @@ public class DeadweightMenuLobby : MonoBehaviour
             DifficultyTier.Story,
             "STORY",
             "#9AE6B4",
-            "Lighter shadows (max 1 active), forgiving sanity pace & easier boss encounter.",
+            "Lighter shadows (max 1 active), forgiving sanity pace & 2-act boss encounter.",
             new Color(0.62f, 0.80f, 0.70f, 1f),
             new Color(0.56f, 0.58f, 0.62f, 0.92f));
 
@@ -721,7 +721,7 @@ public class DeadweightMenuLobby : MonoBehaviour
             DifficultyTier.Standard,
             "STANDARD  (Recommended)",
             "#A8D4FF",
-            "Balanced horror, standard shadow encounters (up to 2 active) & full 5-day tension.",
+            "Thrilling shadow chases, full 5-day tension & intense 3-act boss fight.",
             new Color(0.62f, 0.74f, 0.88f, 1f),
             new Color(0.56f, 0.58f, 0.62f, 0.92f));
 
@@ -730,7 +730,7 @@ public class DeadweightMenuLobby : MonoBehaviour
             DifficultyTier.Nightmare,
             "NIGHTMARE",
             "#FF9A92",
-            "Relentless shadows (up to 3–4 at peak), faster dread & tougher boss fight.",
+            "Relentless shadows (up to 3–4 at peak), faster dread & brutal 3-act boss.",
             new Color(0.90f, 0.56f, 0.58f, 1f),
             new Color(0.56f, 0.58f, 0.62f, 0.92f));
 
