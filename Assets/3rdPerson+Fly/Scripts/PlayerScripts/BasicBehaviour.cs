@@ -19,6 +19,10 @@ public class BasicBehaviour : MonoBehaviour
 	private Animator anim;                                // Reference to the Animator component.
 	private ThirdPersonOrbitCamBasic camScript;           // Reference to the third person camera script.
 	private bool sprint;                                  // Boolean to determine whether or not the player activated the sprint mode.
+	private bool botInputActive;                          // Optional developer auto-play bot input override.
+	private float botH;
+	private float botV;
+	private bool botSprint;
 	private bool changedFOV;                              // Boolean to store when the sprint action has changed de camera FOV.
 	private int hFloat;                                   // Animator variable related to Horizontal Axis.
 	private int vFloat;                                   // Animator variable related to Vertical Axis.
@@ -31,6 +35,22 @@ public class BasicBehaviour : MonoBehaviour
 	// Get current horizontal and vertical axes.
 	public float GetH => h;
 	public float GetV => v;
+
+	public void SetBotInput(float horizontal, float vertical, bool wantsSprint)
+	{
+		botInputActive = true;
+		botH = Mathf.Clamp(horizontal, -1f, 1f);
+		botV = Mathf.Clamp(vertical, -1f, 1f);
+		botSprint = wantsSprint;
+	}
+
+	public void ClearBotInput()
+	{
+		botInputActive = false;
+		botH = 0f;
+		botV = 0f;
+		botSprint = false;
+	}
 
 	// Get the player camera script.
 	public ThirdPersonOrbitCamBasic GetCamScript => camScript;
@@ -67,16 +87,23 @@ public class BasicBehaviour : MonoBehaviour
 
 	void Update()
 	{
-		// Store the input axes.
-		h = Input.GetAxis("Horizontal");
-		v = Input.GetAxis("Vertical");
+		// Store the input axes (allow developer Auto-Play bot override when active).
+		if (botInputActive)
+		{
+			h = botH;
+			v = botV;
+			sprint = botSprint;
+		}
+		else
+		{
+			h = Input.GetAxis("Horizontal");
+			v = Input.GetAxis("Vertical");
+			sprint = Input.GetButton (sprintButton);
+		}
 
 		// Set the input axes on the Animator Controller.
 		anim.SetFloat(hFloat, h, 0.1f, Time.deltaTime);
 		anim.SetFloat(vFloat, v, 0.1f, Time.deltaTime);
-
-		// Toggle sprint by input.
-		sprint = Input.GetButton (sprintButton);
 
 		// Set the correct camera FOV for sprint mode.
 		if(IsSprinting())

@@ -23,6 +23,8 @@ public class GrotesqueBodyPartAnimator : MonoBehaviour
     private Vector3 baseLocalPos;
     private Quaternion baseLocalRot;
     private Vector3 baseLocalScale = Vector3.one;
+    private bool hasCapturedBase;
+    private bool hasInitializedClock;
     private float seed;
 
     // Eyeball saccade state
@@ -38,9 +40,7 @@ public class GrotesqueBodyPartAnimator : MonoBehaviour
     void Awake()
     {
         CaptureBaseTransform();
-        seed = Random.Range(0f, 100f);
-        nextEyeDartTime = Time.time + Random.Range(0.25f, 0.7f);
-        nextTwitchTime = Time.time + Random.Range(0.25f, 0.75f);
+        EnsureClockInitialized(Time.time);
     }
 
     public void CaptureBaseTransform()
@@ -48,11 +48,48 @@ public class GrotesqueBodyPartAnimator : MonoBehaviour
         baseLocalPos = transform.localPosition;
         baseLocalRot = transform.localRotation;
         baseLocalScale = transform.localScale;
+        hasCapturedBase = true;
+    }
+
+    private void EnsureClockInitialized(float clockTime)
+    {
+        if (!hasCapturedBase)
+        {
+            CaptureBaseTransform();
+        }
+        if (!hasInitializedClock)
+        {
+            seed = Random.Range(0f, 100f);
+            nextEyeDartTime = clockTime + Random.Range(0.25f, 0.7f);
+            nextTwitchTime = clockTime + Random.Range(0.25f, 0.75f);
+            twitchEndTime = clockTime;
+            hasInitializedClock = true;
+        }
     }
 
     void LateUpdate()
     {
-        float t = Time.time + seed;
+        Transform cam = Camera.main != null ? Camera.main.transform : null;
+        TickAnimation(Time.time, Time.deltaTime, cam);
+    }
+
+    /// <summary>
+    /// Advances the procedural body-part animation at an explicit clock time and delta.
+    /// Used both at runtime (LateUpdate) and by the Unity Editor Edit Mode preview driver.
+    /// </summary>
+    public void TickAnimation(float clockTime, float deltaTime, Transform lookCamera = null)
+    {
+        EnsureClockInitialized(clockTime);
+
+        // Guard against clock domain switches (e.g. editor clock vs Play Mode Time.time)
+        if (nextEyeDartTime - clockTime > 5f) nextEyeDartTime = clockTime + Random.Range(0.25f, 0.7f);
+        if (nextTwitchTime - clockTime > 5f)
+        {
+            nextTwitchTime = clockTime + Random.Range(0.25f, 0.75f);
+            twitchEndTime = clockTime;
+        }
+
+        float t = clockTime + seed;
 
         switch (kind)
         {
@@ -61,7 +98,7 @@ public class GrotesqueBodyPartAnimator : MonoBehaviour
                 break;
 
             case BodyPartKind.Eyeball:
-                AnimateEyeball(t);
+                AnimateEyeball(t, clockTime, Mathf.Max(0.0001f, deltaTime), lookCamera);
                 break;
 
             case BodyPartKind.Brain:
@@ -70,7 +107,7 @@ public class GrotesqueBodyPartAnimator : MonoBehaviour
 
             case BodyPartKind.SeveredHand:
             default:
-                AnimateSeveredHand(t);
+                AnimateSeveredHand(t, clockTime);
                 break;
         }
     }
@@ -95,17 +132,17 @@ public class GrotesqueBodyPartAnimator : MonoBehaviour
             Mathf.Sin(t * 3.1f) * 3.5f);
     }
 
-    private void AnimateEyeball(float t)
+    private void AnimateEyeball(float t, float clockTime, float deltaTime, Transform lookCamera)
     {
-        if (Time.time >= nextEyeDartTime)
+        if (clockTime >= nextEyeDartTime)
         {
-            nextEyeDartTime = Time.time + Random.Range(0.45f, 1.35f);
+            nextEyeDartTime = clockTime + Random.Range(0.45f, 1.35f);
 
             // Occasionally snap to stare directly toward camera, otherwise dart erratically
-            if (Random.value < 0.55f && Camera.main != null && transform.parent != null)
+            if (Random.value < 0.55f && lookCamera != null && transform.parent != null)
             {
                 Vector3 toCamLocal = transform.parent.InverseTransformDirection(
-                    (Camera.main.transform.position - transform.position).normalized);
+                    (lookCamera.position - transform.position).normalized);
                 if (toCamLocal.sqrMagnitude > 0.001f)
                 {
                     eyeTargetOffset = Quaternion.Euler(
@@ -124,7 +161,7 @@ public class GrotesqueBodyPartAnimator : MonoBehaviour
         }
 
         // Fast snappy saccade rotation + subtle micro-tremor
-        eyeCurrentOffset = Quaternion.Slerp(eyeCurrentOffset, eyeTargetOffset, 1f - Mathf.Exp(-18f * Time.deltaTime));
+        eyeCurrentOffset = Quaternion.Slerp(eyeCurrentOffset, eyeTargetOffset, 1f - Mathf.Exp(-18f * deltaTime));
         float tremor = Mathf.Sin(t * 28f) * 1.4f;
         transform.localRotation = baseLocalRot * eyeCurrentOffset * Quaternion.Euler(tremor, -tremor * 0.7f, 0f);
         transform.localPosition = baseLocalPos + Vector3.up * (Mathf.Sin(t * 2.6f) * 0.012f);
@@ -133,16 +170,16 @@ public class GrotesqueBodyPartAnimator : MonoBehaviour
         transform.localScale = baseLocalScale * pulse;
     }
 
-    private void AnimateSeveredHand(float t)
+    private void AnimateSeveredHand(float t, float clockTime)
     {
-        if (Time.time >= nextTwitchTime)
+        if (clockTime >= nextTwitchTime)
         {
-            twitchEndTime = Time.time + Random.Range(0.18f, 0.36f);
+            twitchEndTime = clockTime + Random.Range(0.18f, 0.36f);
             nextTwitchTime = twitchEndTime + Random.Range(0.40f, 1.10f);
             twitchAxis = new Vector3(Random.Range(-1f, 1f), Random.Range(-0.5f, 0.5f), Random.Range(-1f, 1f)).normalized;
         }
 
-        bool twitching = Time.time < twitchEndTime;
+        bool twitching = clockTime < twitchEndTime;
         float swayX = Mathf.Sin(t * 2.1f) * 5.5f;
         float swayZ = Mathf.Cos(t * 1.7f) * 7.0f;
 

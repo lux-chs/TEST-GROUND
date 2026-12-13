@@ -5,6 +5,7 @@ public class PlayerHealth : MonoBehaviour
     [Header("Health Settings")]
     public float maxHealth = 100f;
     public float invulnerabilityWindow = 0.4f;
+    public bool botInvincible = false;
 
     [Header("Audio (Optional)")]
     public AudioSource audioSource;
@@ -30,7 +31,7 @@ public class PlayerHealth : MonoBehaviour
 
     public void TakeDamage(float amount)
     {
-        if (isDead || amount <= 0f) return;
+        if (isDead || botInvincible || amount <= 0f) return;
         if (Time.time - lastHitTime < invulnerabilityWindow) return;
 
         lastHitTime = Time.time;

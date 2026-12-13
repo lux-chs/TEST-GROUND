@@ -35,11 +35,13 @@ public static class LeviathanVisualBuilder
         private Quaternion[] baseSpineRots;
         private Quaternion[] baseFinRots;
         private float seed;
+        private bool initialized;
 
         private void Awake()
         {
             seed = Random.Range(0f, 40f);
             CacheBaseRotations();
+            initialized = true;
         }
 
         public void CacheBaseRotations()
@@ -64,7 +66,20 @@ public static class LeviathanVisualBuilder
 
         private void Update()
         {
-            float dtClock = Time.unscaledTime + seed;
+            TickAnimation(Time.unscaledTime);
+        }
+
+        /// <summary>Evaluates serpentine torso & fin undulation at an explicit clock time (runtime + Edit Mode preview).</summary>
+        public void TickAnimation(float clockTime)
+        {
+            if (!initialized || (spineSegments != null && baseSpineRots == null) || (pectoralFins != null && baseFinRots == null))
+            {
+                if (!initialized) seed = Random.Range(0f, 40f);
+                CacheBaseRotations();
+                initialized = true;
+            }
+
+            float dtClock = clockTime + seed;
             float speed = aggressiveThrash ? swimSpeed * 1.95f : swimSpeed;
             float ampMult = aggressiveThrash ? 1.55f : 1.0f;
 

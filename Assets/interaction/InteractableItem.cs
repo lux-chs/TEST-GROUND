@@ -3,7 +3,7 @@ using UnityEngine;
 public class InteractableItem : MonoBehaviour
 {
     public ItemData itemData;
-    public Color outlineColor = Color.yellow;
+    public Color outlineColor = new Color(0.55f, 0.98f, 0.95f, 1.0f);
 
     private Outline outline;
 

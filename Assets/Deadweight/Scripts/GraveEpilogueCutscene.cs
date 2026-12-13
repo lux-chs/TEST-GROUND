@@ -214,7 +214,11 @@ public class GraveEpilogueCutscene : MonoBehaviour
 
             if (endingTextRevealComplete && Time.unscaledTime - endingCardVisibleTime > 0.35f && Input.GetKeyDown(KeyCode.Return))
             {
-                if (activeCanLoadCheckpoint)
+                if (GameFlowManager.IsDevPanelOpen)
+                {
+                    GameFlowManager.Instance?.ReturnToDay5ForDevTesting();
+                }
+                else if (activeCanLoadCheckpoint)
                 {
                     GameFlowManager.Instance?.LoadDay3Checkpoint();
                 }
@@ -1308,10 +1312,16 @@ public class GraveEpilogueCutscene : MonoBehaviour
                         endingCardVisibleTime = Time.unscaledTime;
                         if (returnMenuButton != null)
                         {
+                            bool devOpen = GameFlowManager.IsDevPanelOpen;
+                            TextMeshProUGUI btnLbl = returnMenuButton.GetComponentInChildren<TextMeshProUGUI>();
+                            if (btnLbl != null)
+                            {
+                                btnLbl.text = devOpen ? "CONTINUE ON DAY 5 (DEV)" : "RETURN TO MAIN MENU";
+                            }
                             returnMenuButton.gameObject.SetActive(true);
                             returnMenuButton.interactable = true;
                         }
-                        if (checkpointButton != null && activeCanLoadCheckpoint)
+                        if (checkpointButton != null && activeCanLoadCheckpoint && !GameFlowManager.IsDevPanelOpen)
                         {
                             checkpointButton.gameObject.SetActive(true);
                             checkpointButton.interactable = true;
@@ -2525,7 +2535,17 @@ public class GraveEpilogueCutscene : MonoBehaviour
                 if (btnImg != null) fx.baseColor = btnImg.color;
             }
             returnMenuButton.onClick.RemoveAllListeners();
-            returnMenuButton.onClick.AddListener(() => GameFlowManager.Instance?.RestartCurrentScene());
+            returnMenuButton.onClick.AddListener(() =>
+            {
+                if (GameFlowManager.IsDevPanelOpen)
+                {
+                    GameFlowManager.Instance?.ReturnToDay5ForDevTesting();
+                }
+                else
+                {
+                    GameFlowManager.Instance?.RestartCurrentScene();
+                }
+            });
         }
 
         GameObject fadeObj = new GameObject("FadeVeil");

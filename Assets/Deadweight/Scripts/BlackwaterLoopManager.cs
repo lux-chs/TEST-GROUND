@@ -101,6 +101,7 @@ public class BlackwaterLoopManager : MonoBehaviour
         HotbarManager hotbar = FindAnyObjectByType<HotbarManager>();
         hotbar?.UnlockRifleInHotbar(autoEquip: true);
         OnStateChanged?.Invoke();
+        DeadweightAutoSave.SaveCurrentRunIfSafe();
 
         if (firstTime && playCutscene)
         {
@@ -135,6 +136,7 @@ public class BlackwaterLoopManager : MonoBehaviour
         DeadweightHUD.Instance?.UpdateHpPills(hpPills);
         DeadweightHUD.Instance?.RefreshControlsQuickStrip();
         OnStateChanged?.Invoke();
+        DeadweightAutoSave.SaveCurrentRunIfSafe();
 
         if (firstTime && playCutscene)
         {
@@ -164,6 +166,7 @@ public class BlackwaterLoopManager : MonoBehaviour
         }
 
         OnStateChanged?.Invoke();
+        DeadweightAutoSave.SaveCurrentRunIfSafe();
 
         if (firstTime && playCutscene)
         {
@@ -207,6 +210,7 @@ public class BlackwaterLoopManager : MonoBehaviour
         DeadweightHUD.Instance?.UpdateHpPills(hpPills);
         DeadweightHUD.Instance?.RefreshControlsQuickStrip();
         OnStateChanged?.Invoke();
+        DeadweightAutoSave.SaveCurrentRunIfSafe();
     }
 
     void Update()

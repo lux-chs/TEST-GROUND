@@ -97,16 +97,37 @@ public static class DeepLureFishCatalog
         public float rollAmplitude = 7f;
         private Quaternion baseLocalRot;
         private float seed;
+        private bool initialized;
 
         private void OnEnable()
         {
+            CaptureBaseTransform();
+        }
+
+        public void CaptureBaseTransform()
+        {
             baseLocalRot = transform.localRotation;
-            seed = UnityEngine.Random.Range(0f, 50f);
+            if (!initialized)
+            {
+                seed = UnityEngine.Random.Range(0f, 50f);
+                initialized = true;
+            }
         }
 
         private void Update()
         {
-            float t = (Time.time + seed) * wiggleSpeed;
+            TickAnimation(Time.time);
+        }
+
+        /// <summary>Evaluates the catch-flop wiggle at an explicit clock time (used at runtime and in Edit Mode preview).</summary>
+        public void TickAnimation(float clockTime)
+        {
+            if (!initialized)
+            {
+                CaptureBaseTransform();
+            }
+
+            float t = (clockTime + seed) * wiggleSpeed;
             float yaw = Mathf.Sin(t) * yawAmplitude;
             float roll = Mathf.Cos(t * 0.7f) * rollAmplitude;
             transform.localRotation = baseLocalRot * Quaternion.Euler(0f, yaw, roll);

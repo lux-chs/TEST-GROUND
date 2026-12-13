@@ -44,12 +44,25 @@ public class HotbarManager : MonoBehaviour
     private static Material cachedFishingRodMaterial;
     private BasicBehaviour playerBehaviour;
     private Animator playerAnimator;
+    private AimBehaviourBasic cachedAimBehaviour;
     private FishingArmIK fishingArmIK;
     private FishingController cachedFishingController;
+    private Transform rightForeArmBone;
     private Transform rightHandBone;
+    private Transform rightIndexBone;
     private Transform rightMiddleBone;
     private Transform leftHandBone;
+    private Transform leftIndexBone;
     private Transform leftMiddleBone;
+    private bool handBonesSearched;
+
+    private bool hasEquippedRifleGeometry;
+    private Vector3 currentRifleGripLocal;
+    private Vector3 currentRifleCarryGripLocal;
+    private Vector3 currentRifleForegripLocal;
+    private Vector3 currentRifleMuzzleLocal;
+    private Quaternion currentRifleGripToForegripCanonical = Quaternion.identity;
+    private Quaternion currentRifleBarrelCanonical = Quaternion.identity;
 
     public bool TryGetEquippedReelLocalOffsetFromGrip(out float forwardFromGrip, out float dropFromShaft)
     {
@@ -165,6 +178,12 @@ public class HotbarManager : MonoBehaviour
             if (playerBehaviour != null) cachedFishingController = playerBehaviour.GetComponent<FishingController>();
             if (cachedFishingController == null) cachedFishingController = FindAnyObjectByType<FishingController>();
         }
+
+        if (cachedAimBehaviour == null)
+        {
+            if (playerBehaviour != null) cachedAimBehaviour = playerBehaviour.GetComponent<AimBehaviourBasic>();
+            if (cachedAimBehaviour == null) cachedAimBehaviour = FindAnyObjectByType<AimBehaviourBasic>();
+        }
     }
 
     void Start()
@@ -217,10 +236,18 @@ public class HotbarManager : MonoBehaviour
     /// </summary>
     public void RefreshEquippedPoseForPreview()
     {
-        if (currentEquippedInstance != null && ActiveItem != null && ActiveItem.itemType == ItemType.FishingRod)
+        if (currentEquippedInstance != null && ActiveItem != null)
         {
-            if (!currentEquippedInstance.activeSelf) currentEquippedInstance.SetActive(true);
-            AlignRodToForward();
+            if (ActiveItem.itemType == ItemType.FishingRod)
+            {
+                if (!currentEquippedInstance.activeSelf) currentEquippedInstance.SetActive(true);
+                AlignRodToForward();
+            }
+            else if (ActiveItem.itemType == ItemType.Rifle)
+            {
+                if (!currentEquippedInstance.activeSelf) currentEquippedInstance.SetActive(true);
+                AlignRifleToHands();
+            }
         }
     }
 
@@ -537,6 +564,11 @@ public class HotbarManager : MonoBehaviour
                 {
                     currentEquippedInstance.SetActive(shouldShow);
                 }
+
+                if (shouldShow && ActiveItem.itemType == ItemType.Rifle)
+                {
+                    AlignRifleToHands();
+                }
             }
         }
     }
@@ -753,11 +785,14 @@ public class HotbarManager : MonoBehaviour
                     currentRodLocalAxis = Vector3.forward;
                     currentRodLength = 1.2f;
                     currentRodToCanonicalRotation = Quaternion.identity;
+                    hasEquippedRifleGeometry = false;
                     currentEquippedInstance.transform.localPosition = Vector3.zero;
                     currentEquippedInstance.transform.localRotation = Quaternion.identity;
                     if (item.itemType == ItemType.Rifle)
                     {
                         NormalizeRifleWorldScale(currentEquippedInstance.transform);
+                        InitializeEquippedRifleGeometry(currentEquippedInstance.transform);
+                        AlignRifleToHands();
                     }
                 }
 
@@ -848,6 +883,233 @@ public class HotbarManager : MonoBehaviour
         {
             cachedFishingController.RefreshFishingLineFromRodTip();
         }
+    }
+
+    private void EnsureHandBonesCached()
+    {
+        if (playerAnimator == null || cachedAimBehaviour == null)
+        {
+            ResolvePlayerReferences();
+        }
+
+        if (handBonesSearched && rightHandBone != null)
+        {
+            return;
+        }
+        handBonesSearched = true;
+
+        if (playerAnimator != null && playerAnimator.isHuman)
+        {
+            if (rightForeArmBone == null) rightForeArmBone = playerAnimator.GetBoneTransform(HumanBodyBones.RightLowerArm);
+            if (rightHandBone == null) rightHandBone = playerAnimator.GetBoneTransform(HumanBodyBones.RightHand);
+            if (rightIndexBone == null) rightIndexBone = playerAnimator.GetBoneTransform(HumanBodyBones.RightIndexProximal);
+            if (rightMiddleBone == null) rightMiddleBone = playerAnimator.GetBoneTransform(HumanBodyBones.RightMiddleProximal);
+            if (leftHandBone == null) leftHandBone = playerAnimator.GetBoneTransform(HumanBodyBones.LeftHand);
+            if (leftIndexBone == null) leftIndexBone = playerAnimator.GetBoneTransform(HumanBodyBones.LeftIndexProximal);
+            if (leftMiddleBone == null) leftMiddleBone = playerAnimator.GetBoneTransform(HumanBodyBones.LeftMiddleProximal);
+        }
+
+        Transform hierarchyRoot = playerAnimator != null
+            ? playerAnimator.transform
+            : handTransform != null ? handTransform.root
+            : playerBehaviour != null ? playerBehaviour.transform : transform;
+
+        if ((rightHandBone == null || leftHandBone == null || rightIndexBone == null || leftIndexBone == null || rightForeArmBone == null) && hierarchyRoot != null)
+        {
+            foreach (Transform candidate in hierarchyRoot.GetComponentsInChildren<Transform>(true))
+            {
+                if (candidate.name == "mixamorig:RightForeArm" && rightForeArmBone == null) rightForeArmBone = candidate;
+                else if (candidate.name == "mixamorig:RightHand" && rightHandBone == null) rightHandBone = candidate;
+                else if (candidate.name == "mixamorig:RightHandIndex1" && rightIndexBone == null) rightIndexBone = candidate;
+                else if (candidate.name == "mixamorig:RightHandMiddle1" && rightMiddleBone == null) rightMiddleBone = candidate;
+                else if (candidate.name == "mixamorig:LeftHand" && leftHandBone == null) leftHandBone = candidate;
+                else if (candidate.name == "mixamorig:LeftHandIndex1" && leftIndexBone == null) leftIndexBone = candidate;
+                else if (candidate.name == "mixamorig:LeftHandMiddle1" && leftMiddleBone == null) leftMiddleBone = candidate;
+            }
+        }
+
+        if (rightIndexBone == null && rightHandBone != null && rightHandBone.childCount > 0)
+        {
+            for (int i = 0; i < rightHandBone.childCount; i++)
+            {
+                Transform c = rightHandBone.GetChild(i);
+                if (c.name.IndexOf("Socket", System.StringComparison.OrdinalIgnoreCase) < 0)
+                {
+                    rightIndexBone = c;
+                    break;
+                }
+            }
+        }
+
+        if (leftIndexBone == null && leftHandBone != null && leftHandBone.childCount > 0)
+        {
+            leftIndexBone = leftHandBone.GetChild(0);
+        }
+    }
+
+    private void InitializeEquippedRifleGeometry(Transform rifleRoot)
+    {
+        hasEquippedRifleGeometry = false;
+        if (rifleRoot == null) return;
+
+        Bounds localBounds = ComputeLocalBounds(rifleRoot);
+        Vector3 size = localBounds.size;
+        if (size.sqrMagnitude < 0.0001f)
+        {
+            currentRifleGripLocal = Vector3.zero;
+            currentRifleCarryGripLocal = Vector3.forward * 0.12f;
+            currentRifleForegripLocal = Vector3.forward * 0.28f;
+            currentRifleMuzzleLocal = Vector3.forward * 0.65f;
+            currentRifleGripToForegripCanonical = Quaternion.identity;
+            currentRifleBarrelCanonical = Quaternion.identity;
+            hasEquippedRifleGeometry = true;
+            return;
+        }
+
+        Vector3 longAxis;
+        if (size.x >= size.y && size.x >= size.z) longAxis = Vector3.right;
+        else if (size.y >= size.z) longAxis = Vector3.up;
+        else longAxis = Vector3.forward;
+
+        float minAlong = Vector3.Dot(localBounds.min, longAxis);
+        float maxAlong = Vector3.Dot(localBounds.max, longAxis);
+        // The barrel extends significantly farther from the grip/origin than the buttstock
+        // (e.g. Weapon_02 in Unity spans X=[-0.662, +0.322], so barrel is along -X; placeholder spans Z=[-0.045, +0.87], so +Z).
+        Vector3 barrelAxis = (-minAlong > maxAlong * 1.05f) ? -longAxis : longAxis;
+
+        Vector3 upRef = Mathf.Abs(Vector3.Dot(barrelAxis, Vector3.up)) < 0.9f ? Vector3.up : Vector3.forward;
+        Vector3 upAxis = Vector3.ProjectOnPlane(upRef, barrelAxis).normalized;
+        Vector3 rightAxis = Vector3.Cross(upAxis, barrelAxis).normalized;
+
+        float minFwd = float.PositiveInfinity, maxFwd = float.NegativeInfinity;
+        float minUp = float.PositiveInfinity, maxUp = float.NegativeInfinity;
+        float minRight = float.PositiveInfinity, maxRight = float.NegativeInfinity;
+
+        Vector3 bMin = localBounds.min;
+        Vector3 bMax = localBounds.max;
+        for (int x = 0; x <= 1; x++)
+        for (int y = 0; y <= 1; y++)
+        for (int z = 0; z <= 1; z++)
+        {
+            Vector3 c = new Vector3(x == 0 ? bMin.x : bMax.x, y == 0 ? bMin.y : bMax.y, z == 0 ? bMin.z : bMax.z);
+            float f = Vector3.Dot(c, barrelAxis);
+            float u = Vector3.Dot(c, upAxis);
+            float r = Vector3.Dot(c, rightAxis);
+            if (f < minFwd) minFwd = f;
+            if (f > maxFwd) maxFwd = f;
+            if (u < minUp) minUp = u;
+            if (u > maxUp) maxUp = u;
+            if (r < minRight) minRight = r;
+            if (r > maxRight) maxRight = r;
+        }
+
+        float length = Mathf.Max(0.15f, maxFwd - minFwd);
+        float height = Mathf.Max(0.05f, maxUp - minUp);
+        float midRight = 0.5f * (minRight + maxRight);
+
+        // Pistol grip (~31% from buttstock, lower grip region) and foregrip (~60% from buttstock, handguard underside).
+        // Aligning grip->foregrip along RightPalm->LeftPalm cancels the natural +11° grip-to-handguard rise so the barrel sits dead level!
+        currentRifleGripLocal = rightAxis * midRight + barrelAxis * (minFwd + length * 0.31f) + upAxis * (minUp + height * 0.35f);
+        currentRifleForegripLocal = rightAxis * midRight + barrelAxis * (minFwd + length * 0.60f) + upAxis * (minUp + height * 0.56f);
+        currentRifleCarryGripLocal = Vector3.Lerp(currentRifleGripLocal, currentRifleForegripLocal, 0.25f);
+        currentRifleMuzzleLocal = rightAxis * midRight + barrelAxis * maxFwd + upAxis * (minUp + height * 0.77f);
+
+        Vector3 spanLocal = (currentRifleForegripLocal - currentRifleGripLocal).normalized;
+        Vector3 spanUpLocal = Vector3.ProjectOnPlane(upAxis, spanLocal).normalized;
+        if (spanUpLocal.sqrMagnitude < 0.001f) spanUpLocal = upAxis;
+
+        currentRifleGripToForegripCanonical = Quaternion.Inverse(Quaternion.LookRotation(spanLocal, spanUpLocal));
+        currentRifleBarrelCanonical = Quaternion.Inverse(Quaternion.LookRotation(barrelAxis, upAxis));
+
+        Transform muzzle = rifleRoot.Find("Muzzle");
+        if (muzzle == null)
+        {
+            muzzle = new GameObject("Muzzle").transform;
+            muzzle.SetParent(rifleRoot, false);
+        }
+        muzzle.localPosition = currentRifleMuzzleLocal;
+        muzzle.localRotation = Quaternion.LookRotation(barrelAxis, upAxis);
+
+        hasEquippedRifleGeometry = true;
+    }
+
+    private void AlignRifleToHands()
+    {
+        if (currentEquippedInstance == null) return;
+
+        EnsureHandBonesCached();
+        if (!hasEquippedRifleGeometry)
+        {
+            InitializeEquippedRifleGeometry(currentEquippedInstance.transform);
+        }
+
+        Transform rightAnchor = rightHandBone != null ? rightHandBone : handTransform;
+        if (rightAnchor == null) return;
+
+        Vector3 rightPalmWorld = rightHandBone != null && rightIndexBone != null
+            ? Vector3.Lerp(rightHandBone.position, rightIndexBone.position, 0.45f)
+            : rightAnchor.position;
+
+        Transform facingTransform = GetFacingTransform();
+        Vector3 facingFwd = facingTransform.forward;
+        facingFwd.y = 0f;
+        if (facingFwd.sqrMagnitude < 0.0001f) facingFwd = Vector3.forward;
+        facingFwd.Normalize();
+        Vector3 facingRight = Vector3.Cross(Vector3.up, facingFwd).normalized;
+
+        // 1. Hip-carry pose (not aiming): natural one-handed right-side hold angled forward-and-down,
+        //    gently following the right forearm swing during walk/run so it never clips through the torso or head.
+        Vector3 swingDelta = Vector3.zero;
+        if (rightForeArmBone != null && rightHandBone != null)
+        {
+            Vector3 forearmDir = rightHandBone.position - rightForeArmBone.position;
+            if (forearmDir.sqrMagnitude > 0.0001f)
+            {
+                swingDelta = (forearmDir.normalized - Vector3.down) * 0.42f;
+            }
+        }
+
+        Vector3 hipBarrelDir = facingFwd * 0.78f + Vector3.down * 0.56f + facingRight * 0.14f + swingDelta;
+        if (hipBarrelDir.sqrMagnitude < 0.0001f) hipBarrelDir = facingFwd;
+        hipBarrelDir.Normalize();
+
+        Vector3 hipUpRef = Vector3.ProjectOnPlane(Vector3.up, hipBarrelDir);
+        if (hipUpRef.sqrMagnitude < 0.001f) hipUpRef = facingFwd;
+        Quaternion hipRot = Quaternion.LookRotation(hipBarrelDir, hipUpRef.normalized) * currentRifleBarrelCanonical;
+
+        // 2. Two-handed ADS pose: lock pistol grip to right palm and foregrip cleanly through the left palm.
+        float aimBlend = cachedAimBehaviour != null ? Mathf.Clamp01(cachedAimBehaviour.UpperBodyAimWeight) : 0f;
+        if (cachedAimBehaviour != null && cachedAimBehaviour.IsAiming && aimBlend < 0.02f)
+        {
+            aimBlend = 0.02f;
+        }
+
+        Quaternion finalRot = hipRot;
+        Vector3 localGripPoint = currentRifleCarryGripLocal;
+
+        if (aimBlend > 0.001f)
+        {
+            Vector3 leftPalmWorld = leftHandBone != null
+                ? (leftIndexBone != null ? Vector3.Lerp(leftHandBone.position, leftIndexBone.position, 0.45f) : leftHandBone.position)
+                : rightPalmWorld + facingFwd * 0.29f + Vector3.up * 0.055f;
+
+            Vector3 handSpan = leftPalmWorld - rightPalmWorld;
+            if (handSpan.sqrMagnitude > 0.01f)
+            {
+                Vector3 spanDir = handSpan.normalized;
+                Vector3 adsUpRef = Vector3.ProjectOnPlane(Vector3.up, spanDir);
+                if (adsUpRef.sqrMagnitude < 0.001f) adsUpRef = facingTransform.up;
+                Quaternion adsRot = Quaternion.LookRotation(spanDir, adsUpRef.normalized) * currentRifleGripToForegripCanonical;
+
+                float smoothBlend = Mathf.SmoothStep(0f, 1f, aimBlend);
+                finalRot = Quaternion.Slerp(hipRot, adsRot, smoothBlend);
+                localGripPoint = Vector3.Lerp(currentRifleCarryGripLocal, currentRifleGripLocal, smoothBlend);
+            }
+        }
+
+        currentEquippedInstance.transform.rotation = finalRot;
+        Vector3 currentGripWorld = currentEquippedInstance.transform.TransformPoint(localGripPoint);
+        currentEquippedInstance.transform.position += rightPalmWorld - currentGripWorld;
     }
 
     private Transform EnsureRodGripSocket()

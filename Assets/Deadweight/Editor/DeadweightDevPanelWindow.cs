@@ -37,8 +37,46 @@ public class DeadweightDevPanelWindow : EditorWindow
 
         if (!Application.isPlaying)
         {
-            EditorGUILayout.Space(10);
-            EditorGUILayout.HelpBox("Enter Play Mode to jump between scenes, preview animations, and fly the Free Cam.", MessageType.Warning);
+            EditorGUILayout.Space(8);
+            EditorGUILayout.LabelField("Edit Mode Fish & Body Parts Animation Preview", EditorStyles.boldLabel);
+            EditorGUILayout.HelpBox(
+                "Preview all 30 animated fish (wiggle + Leviathan swim/jaws) and all 4 animated grotesque body parts directly in Scene View without entering Play Mode.",
+                MessageType.None);
+
+            if (GUILayout.Button("Preview All 30 Fish + 4 Body Parts (Edit Mode)", GUILayout.Height(30)))
+            {
+                DeepLureFishAssetImporter.SpawnAllFishShowcaseInEditMode();
+            }
+            if (GUILayout.Button("Preview 4 Body Parts Close-Up (Edit Mode)", GUILayout.Height(28)))
+            {
+                DeepLureFishAssetImporter.SpawnBodyPartsShowcaseInEditMode();
+            }
+
+            if (DeepLureFishAssetImporter.HasActiveEditModeShowcase)
+            {
+                EditorGUILayout.Space(4);
+                EditorGUILayout.BeginHorizontal();
+                string playLabel = DeepLureFishAssetImporter.IsEditModeAnimationPlaying ? "Pause Preview" : "Resume Preview";
+                if (GUILayout.Button(playLabel, GUILayout.Height(24)))
+                {
+                    DeepLureFishAssetImporter.ToggleEditModePreviewAnimation();
+                }
+                if (GUILayout.Button("Clear Preview", GUILayout.Height(24)))
+                {
+                    DeepLureFishAssetImporter.ClearFishShowcaseInEditMode();
+                }
+                EditorGUILayout.EndHorizontal();
+
+                DeepLureFishAssetImporter.EditModeAnimationSpeed = EditorGUILayout.Slider(
+                    "Preview Speed",
+                    DeepLureFishAssetImporter.EditModeAnimationSpeed,
+                    0f,
+                    2f);
+            }
+
+            EditorGUILayout.Space(12);
+            EditorGUILayout.LabelField("Play Mode Cutscenes & Free Cam", EditorStyles.boldLabel);
+            EditorGUILayout.HelpBox("Enter Play Mode to jump between cutscenes, preview character animations, and fly the Free Cam.", MessageType.Warning);
             if (GUILayout.Button("Enter Play Mode", GUILayout.Height(34)))
             {
                 EditorApplication.isPlaying = true;

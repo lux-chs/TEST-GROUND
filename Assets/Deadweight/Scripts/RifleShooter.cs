@@ -18,6 +18,7 @@ public class RifleShooter : MonoBehaviour
 
     [Header("Ammo")]
     public bool useMagazine = true;
+    public bool infiniteAmmoOverride = false;
     public int magazineSize = 12;
     public float reloadDuration = 1.4f;
 
@@ -89,7 +90,7 @@ public class RifleShooter : MonoBehaviour
 
     private void TryFire()
     {
-        if (useMagazine && currentAmmo <= 0)
+        if (useMagazine && !infiniteAmmoOverride && currentAmmo <= 0)
         {
             if (audioSource != null && emptyClickClip != null) audioSource.PlayOneShot(emptyClickClip);
             StartCoroutine(ReloadRoutine());
@@ -97,7 +98,7 @@ public class RifleShooter : MonoBehaviour
         }
 
         nextFireTime = Time.time + fireRate;
-        if (useMagazine)
+        if (useMagazine && !infiniteAmmoOverride)
         {
             currentAmmo--;
             UpdateAmmoHUD();
@@ -222,6 +223,105 @@ public class RifleShooter : MonoBehaviour
         currentAmmo = magazineSize;
         isReloading = false;
         UpdateAmmoHUD();
+    }
+
+    /// <summary>
+    /// Developer Auto-Play bot fire hook: shoots the real rifle directly toward worldTargetPoint
+    /// with full audio, bullet tracer, hitmarker, headshot multiplier, and IDamageable damage.
+    /// </summary>
+    public bool BotTryFireAt(Vector3 worldTargetPoint)
+    {
+        if (Time.time < nextFireTime || isReloading) return false;
+
+        if (useMagazine && !infiniteAmmoOverride && currentAmmo <= 0)
+        {
+            if (audioSource != null && emptyClickClip != null) audioSource.PlayOneShot(emptyClickClip);
+            StartCoroutine(ReloadRoutine());
+            return false;
+        }
+
+        nextFireTime = Time.time + fireRate;
+        if (useMagazine && !infiniteAmmoOverride)
+        {
+            currentAmmo--;
+            UpdateAmmoHUD();
+        }
+
+        if (audioSource != null && fireClip != null)
+        {
+            audioSource.PlayOneShot(fireClip);
+        }
+
+        Vector3 muzzlePos = GetMuzzlePosition();
+        Camera cam = aimCamera != null ? aimCamera : Camera.main;
+        Vector3 rayOrigin = cam != null ? cam.transform.position : muzzlePos;
+        Vector3 dir = (worldTargetPoint - rayOrigin);
+        if (dir.sqrMagnitude < 0.0001f) dir = transform.forward;
+        dir.Normalize();
+
+        Ray ray = new Ray(rayOrigin, dir);
+        Vector3 endPoint = rayOrigin + dir * range;
+
+        RaycastHit[] hits = Physics.RaycastAll(ray, range, hitMask, QueryTriggerInteraction.Ignore);
+        System.Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
+
+        bool hitDamageable = false;
+        foreach (RaycastHit hit in hits)
+        {
+            if (hit.collider == null || hit.collider.transform.IsChildOf(transform)) continue;
+            if (BoatController.ActiveBoat != null
+                && BoatController.ActiveBoat.IsPlayerAboard
+                && hit.collider.GetComponentInParent<IDamageable>() == null
+                && hit.collider.transform.IsChildOf(BoatController.ActiveBoat.transform))
+            {
+                continue;
+            }
+
+            endPoint = hit.point;
+            IDamageable target = hit.collider.GetComponentInParent<IDamageable>();
+            if (target != null)
+            {
+                bool isHeadshot = hit.collider.tag == "Head"
+                                  || hit.collider.name.IndexOf("head", System.StringComparison.OrdinalIgnoreCase) >= 0;
+                float effectiveDamage = damage * Mathf.Max(1f, perkDamageMultiplier);
+                float finalDamage = isHeadshot ? effectiveDamage * headshotMultiplier : effectiveDamage;
+                target.TakeDamage(finalDamage, hit.point, dir);
+                DeadweightHUD.Instance?.ShowHitmarker(isHeadshot);
+                hitDamageable = true;
+            }
+            break;
+        }
+
+        // If a thin obstacle/rail clipped the camera ray while aiming cleanly from muzzle, retry from muzzle directly
+        if (!hitDamageable)
+        {
+            Vector3 muzzleDir = (worldTargetPoint - muzzlePos);
+            if (muzzleDir.sqrMagnitude > 0.0001f)
+            {
+                muzzleDir.Normalize();
+                RaycastHit[] muzzleHits = Physics.RaycastAll(new Ray(muzzlePos, muzzleDir), range, hitMask, QueryTriggerInteraction.Ignore);
+                System.Array.Sort(muzzleHits, (a, b) => a.distance.CompareTo(b.distance));
+                foreach (RaycastHit mh in muzzleHits)
+                {
+                    if (mh.collider == null || mh.collider.transform.IsChildOf(transform)) continue;
+                    IDamageable target = mh.collider.GetComponentInParent<IDamageable>();
+                    if (target != null)
+                    {
+                        endPoint = mh.point;
+                        bool isHeadshot = mh.collider.tag == "Head"
+                                          || mh.collider.name.IndexOf("head", System.StringComparison.OrdinalIgnoreCase) >= 0;
+                        float effectiveDamage = damage * Mathf.Max(1f, perkDamageMultiplier);
+                        float finalDamage = isHeadshot ? effectiveDamage * headshotMultiplier : effectiveDamage;
+                        target.TakeDamage(finalDamage, mh.point, muzzleDir);
+                        DeadweightHUD.Instance?.ShowHitmarker(isHeadshot);
+                        break;
+                    }
+                }
+            }
+        }
+
+        StartCoroutine(ShowTracer(muzzlePos, endPoint));
+        return true;
     }
 
     private void UpdateAmmoHUD()

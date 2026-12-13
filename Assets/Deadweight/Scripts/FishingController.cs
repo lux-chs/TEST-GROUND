@@ -141,16 +141,50 @@ public class FishingController : MonoBehaviour
     private readonly RaycastHit[] landingPreviewHits = new RaycastHit[16];
     private readonly List<Vector3> arcPoints = new List<Vector3>(48);
 
+    // Auto-Play Bot real fishing input bridge (drives the exact same cast/bite/reel state machine)
+    private bool botFishingActive;
+    private bool botHoldReel;
+    private bool botPrevHoldReel;
+    private bool botTapQueued;
+
+    private bool IsPrimaryPressedDown => Input.GetMouseButtonDown(0) || (botFishingActive && ((botHoldReel && !botPrevHoldReel) || botTapQueued));
+    private bool IsPrimaryHeld => Input.GetMouseButton(0) || (botFishingActive && botHoldReel);
+    private bool IsPrimaryReleased => Input.GetMouseButtonUp(0) || (botFishingActive && !botHoldReel && botPrevHoldReel);
+
     public FishingState CurrentState => currentState;
     public float ChargeProgress => chargeProgress;
     public float NormalizedTension => maxTension > 0f ? Mathf.Clamp01(currentTension / maxTension) : 0f;
     public bool HasActiveBobber => activeBobber != null;
     public Vector3 ActiveBobberPosition => activeBobber != null ? activeBobber.Position : transform.position + transform.forward * 4f;
-    public bool IsActivelyReeling => currentState == FishingState.Reeling && Input.GetMouseButton(0) && !catchInProgress;
+    public bool IsActivelyReeling => currentState == FishingState.Reeling && IsPrimaryHeld && !catchInProgress;
     public bool IsFishThrashing => currentState == FishingState.Reeling && isFishThrashing;
     public bool IsReelingBoss => isBossHooked && (currentState == FishingState.Hooked || currentState == FishingState.Reeling);
     public bool IsNibbling => currentState == FishingState.Waiting && nibbleVisualTimer > 0f;
     public bool IsCatchPullUp => catchInProgress;
+
+    public void SetBotFishingInput(bool holdReel, bool tapPulse = false)
+    {
+        botFishingActive = true;
+        botHoldReel = holdReel;
+        if (tapPulse) botTapQueued = true;
+    }
+
+    public void ClearBotFishingInput()
+    {
+        botFishingActive = false;
+        botHoldReel = false;
+        botPrevHoldReel = false;
+        botTapQueued = false;
+    }
+
+    public void CancelFishingForBot()
+    {
+        ClearBotFishingInput();
+        if (currentState != FishingState.Idle)
+        {
+            ResetFishing();
+        }
+    }
 
     private void Awake()
     {
@@ -301,6 +335,12 @@ public class FishingController : MonoBehaviour
                 HandleReelingState();
                 break;
         }
+
+        if (botFishingActive)
+        {
+            botPrevHoldReel = botHoldReel;
+            botTapQueued = false;
+        }
     }
 
     private void LateUpdate()
@@ -395,7 +435,7 @@ public class FishingController : MonoBehaviour
             showingIdlePrompt = false;
         }
 
-        if (Input.GetMouseButtonDown(0))
+        if (IsPrimaryPressedDown)
         {
             if (shiftLocked)
             {
@@ -433,7 +473,7 @@ public class FishingController : MonoBehaviour
         lockedCastHorizontalDir = GetAimHorizontalDirection();
         SmoothFaceDirection(lockedCastHorizontalDir);
 
-        if (Input.GetMouseButton(0))
+        if (IsPrimaryHeld)
         {
             chargeProgress = Mathf.Clamp01(chargeProgress + chargeRate * Time.deltaTime);
             DeadweightHUD.Instance?.HidePrompt();
@@ -441,7 +481,7 @@ public class FishingController : MonoBehaviour
             indicatorUI?.ShowCharging(chargeProgress, lastPreviewDistance, lastPreviewHitWater);
         }
 
-        if (Input.GetMouseButtonUp(0))
+        if (IsPrimaryReleased)
         {
             BeginCast();
         }
@@ -558,7 +598,7 @@ public class FishingController : MonoBehaviour
             indicatorUI?.ShowBiteAlert(remaining01, hookedRarity, isLev);
         }
 
-        if (Input.GetMouseButtonDown(0) || Input.GetMouseButton(0))
+        if (IsPrimaryPressedDown || IsPrimaryHeld)
         {
             // HOOK SET! Begin the fish fight (or heavy Boss / Mythic struggle) along the water surface
             currentState = FishingState.Reeling;
@@ -640,7 +680,7 @@ public class FishingController : MonoBehaviour
                 : (isRare ? Random.Range(1.30f, 2.15f) : Random.Range(1.65f, 2.60f));
         }
 
-        bool holdingReel = Input.GetMouseButton(0);
+        bool holdingReel = IsPrimaryHeld;
         Vector3 toBobberXZ = activeBobber.Position - transform.position;
         toBobberXZ.y = 0f;
         Vector3 awayDir = toBobberXZ.sqrMagnitude > 0.001f ? toBobberXZ.normalized : transform.forward;
@@ -760,8 +800,8 @@ public class FishingController : MonoBehaviour
                 : Random.Range(1.10f, 1.75f) * (isLev ? 0.88f : 1.0f);
         }
 
-        bool holdingReel = Input.GetMouseButton(0);
-        bool tappedReel = Input.GetMouseButtonDown(0);
+        bool holdingReel = IsPrimaryHeld;
+        bool tappedReel = IsPrimaryPressedDown;
 
         Vector3 toBobberXZ = activeBobber.Position - transform.position;
         toBobberXZ.y = 0f;
@@ -931,8 +971,8 @@ public class FishingController : MonoBehaviour
                 : Random.Range(1.55f, 2.35f);
         }
 
-        bool holdingReel = Input.GetMouseButton(0);
-        bool tappedReel = Input.GetMouseButtonDown(0);
+        bool holdingReel = IsPrimaryHeld;
+        bool tappedReel = IsPrimaryPressedDown;
 
         Vector3 toBobberXZ = activeBobber.Position - transform.position;
         toBobberXZ.y = 0f;
@@ -1528,7 +1568,10 @@ public class FishingController : MonoBehaviour
         if (!isHighInsanity && rarity == FishRarity.Mythic && spec != null)
         {
             catchCoroutine = null;
-            if (spec.IsLeviathan && Random.value < leviathanAmbushChance)
+            bool suppressBotEasterEggDeath = DeadweightAutoPlayBot.Instance != null
+                && DeadweightAutoPlayBot.Instance.AutoFinishGameEnabled
+                && DeadweightAutoPlayBot.Instance.BotGodModeAndInfAmmo;
+            if (spec.IsLeviathan && !suppressBotEasterEggDeath && Random.value < leviathanAmbushChance)
             {
                 ResetFishing();
                 LeviathanAmbushCutscene.PlayAmbush(transform, catchPosition, weight);

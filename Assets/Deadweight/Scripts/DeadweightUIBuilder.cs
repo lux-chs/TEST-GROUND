@@ -405,44 +405,45 @@ public static class DeadweightUIBuilder
         hud.notificationRoot = notifObj;
         hud.notificationText = CreateLabel(notifObj.transform, "NotificationText", "", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, 23, TextAlignmentOptions.Center, 960f, new Color(0.98f, 0.95f, 0.86f), 88f);
 
-        // 6. BOTTOM-CENTER (clean gap directly above centered Hotbar at y=18..90): Active Item Strip
-        GameObject activeItemObj = CreatePanel(canvasObj.transform, "ActiveItemBanner", new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Color(0.05f, 0.08f, 0.11f, 0.88f));
+        // 6. BOTTOM-LEFT: Stacked Active Item Controls (frameless clean multi-line indicator)
+        GameObject activeItemObj = CreatePanel(canvasObj.transform, "ActiveItemBanner", new Vector2(0f, 0f), new Vector2(0f, 0f), Color.clear);
         RectTransform activeItemRt = activeItemObj.GetComponent<RectTransform>();
-        activeItemRt.pivot = new Vector2(0.5f, 0f);
-        activeItemRt.anchoredPosition = new Vector2(0f, 98f);
-        activeItemRt.sizeDelta = new Vector2(460f, 28f);
+        activeItemRt.pivot = new Vector2(0f, 0f);
+        activeItemRt.anchoredPosition = new Vector2(28f, 26f);
+        activeItemRt.sizeDelta = new Vector2(440f, 96f);
         Image activeItemBg = activeItemObj.GetComponent<Image>();
-        BlackwaterUITheme.ApplySlicedSprite(activeItemBg, BlackwaterUITheme.Tooltip ?? BlackwaterUITheme.Panel, new Color(0.52f, 0.58f, 0.64f, 0.90f));
+        activeItemBg.enabled = false;
         activeItemBg.raycastTarget = false;
         hud.activeItemRoot = activeItemObj;
-        hud.activeItemText = CreateLabel(activeItemObj.transform, "ActiveItemText", "", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, 14f, TextAlignmentOptions.Center, 442f, new Color(0.94f, 0.95f, 0.96f), 24f);
+        hud.activeItemText = CreateLabel(activeItemObj.transform, "ActiveItemText", "", new Vector2(0f, 0f), new Vector2(1f, 1f), Vector2.zero, 21f, TextAlignmentOptions.BottomLeft, 0f, new Color(0.95f, 0.96f, 0.97f, 0.96f), 0f);
+        hud.activeItemText.fontStyle = FontStyles.Bold;
         activeItemObj.SetActive(false);
 
-        // 7. BOTTOM-LEFT: Contextual Interaction Prompt (restored to bottom-left corner)
-        GameObject promptObj = CreatePanel(canvasObj.transform, "InteractionPrompt", new Vector2(0f, 0f), new Vector2(0f, 0f), new Color(0.06f, 0.09f, 0.13f, 0.94f));
+        // 7. BOTTOM-LEFT: Stacked Contextual Interaction Prompt (frameless multi-line text list)
+        GameObject promptObj = CreatePanel(canvasObj.transform, "InteractionPrompt", new Vector2(0f, 0f), new Vector2(0f, 0f), Color.clear);
         RectTransform promptRt = promptObj.GetComponent<RectTransform>();
         promptRt.pivot = new Vector2(0f, 0f);
-        promptRt.anchoredPosition = new Vector2(20f, 22f);
-        promptRt.sizeDelta = new Vector2(560f, 40f);
+        promptRt.anchoredPosition = new Vector2(28f, 26f);
+        promptRt.sizeDelta = new Vector2(440f, 64f);
         Image promptBg = promptObj.GetComponent<Image>();
-        BlackwaterUITheme.ApplySlicedSprite(promptBg, BlackwaterUITheme.Tooltip ?? BlackwaterUITheme.Panel, new Color(0.60f, 0.66f, 0.72f, 0.95f));
+        promptBg.enabled = false;
         promptBg.raycastTarget = false;
         hud.promptRoot = promptObj;
-        hud.promptText = CreateLabel(promptObj.transform, "PromptText", "", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, 16, TextAlignmentOptions.Left, 520f, new Color(0.98f, 0.95f, 0.84f), 34f);
+        hud.promptText = CreateLabel(promptObj.transform, "PromptText", "", new Vector2(0f, 0f), new Vector2(1f, 1f), Vector2.zero, 23f, TextAlignmentOptions.BottomLeft, 0f, new Color(0.98f, 0.98f, 0.97f, 1f), 0f);
         hud.promptText.fontStyle = FontStyles.Bold;
         promptObj.SetActive(false);
 
-        // 8. BOTTOM-LEFT (stacked above Interaction Prompt): Dedicated Pickup Indicator [F]
-        GameObject pickupObj = CreatePanel(canvasObj.transform, "PickupPromptPanel", new Vector2(0f, 0f), new Vector2(0f, 0f), new Color(0.06f, 0.12f, 0.10f, 0.94f));
+        // 8. BOTTOM-LEFT (stacked above Interaction Prompt): Dedicated Pickup Indicator [ F ]
+        GameObject pickupObj = CreatePanel(canvasObj.transform, "PickupPromptPanel", new Vector2(0f, 0f), new Vector2(0f, 0f), Color.clear);
         RectTransform pickupRt = pickupObj.GetComponent<RectTransform>();
         pickupRt.pivot = new Vector2(0f, 0f);
-        pickupRt.anchoredPosition = new Vector2(20f, 70f);
-        pickupRt.sizeDelta = new Vector2(360f, 36f);
+        pickupRt.anchoredPosition = new Vector2(28f, 70f);
+        pickupRt.sizeDelta = new Vector2(440f, 36f);
         Image pickupBg = pickupObj.GetComponent<Image>();
-        BlackwaterUITheme.ApplySlicedSprite(pickupBg, BlackwaterUITheme.Tooltip ?? BlackwaterUITheme.Panel, new Color(0.55f, 0.76f, 0.66f, 0.95f));
+        pickupBg.enabled = false;
         pickupBg.raycastTarget = false;
         hud.pickupPromptRoot = pickupObj;
-        hud.pickupPromptText = CreateLabel(pickupObj.transform, "PickupPromptText", "[F] Pick up Item", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, 15, TextAlignmentOptions.Left, 320f, new Color(0.86f, 1f, 0.90f), 30f);
+        hud.pickupPromptText = CreateLabel(pickupObj.transform, "PickupPromptText", "Press [ F ] to pick up item", new Vector2(0f, 0f), new Vector2(1f, 1f), Vector2.zero, 23f, TextAlignmentOptions.BottomLeft, 0f, new Color(0.92f, 1f, 0.94f, 1f), 0f);
         hud.pickupPromptText.fontStyle = FontStyles.Bold;
         pickupObj.SetActive(false);
 
@@ -565,11 +566,12 @@ public static class DeadweightUIBuilder
         if (flowMgr != null)
         {
             flowMgr.pausePanel = pausePanel;
-            flowMgr.resumeButton = CreateButton(pausePanel.transform, "ResumeBtn", "RESUME GAME [Esc / P]", new Vector2(0.5f, 0.75f), new Vector2(420f, 50f), new Color(0.20f, 0.45f, 0.30f, 1f), 21);
-            flowMgr.pauseAchievementsButton = CreateButton(pausePanel.transform, "PauseAchievementsBtn", "ACHIEVEMENTS", new Vector2(0.5f, 0.60f), new Vector2(420f, 50f), new Color(0.32f, 0.25f, 0.14f, 1f), 20);
-            flowMgr.pauseSettingsButton = CreateButton(pausePanel.transform, "PauseSettingsBtn", "SETTINGS & CONTROLS", new Vector2(0.5f, 0.45f), new Vector2(420f, 50f), new Color(0.18f, 0.25f, 0.34f, 1f), 20);
-            flowMgr.pauseLobbyButton = CreateButton(pausePanel.transform, "PauseLobbyBtn", "RETURN TO MAIN MENU", new Vector2(0.5f, 0.30f), new Vector2(420f, 50f), new Color(0.45f, 0.25f, 0.16f, 1f), 20);
-            flowMgr.pauseQuitButton = CreateButton(pausePanel.transform, "PauseQuitBtn", "QUIT GAME", new Vector2(0.5f, 0.15f), new Vector2(420f, 50f), new Color(0.22f, 0.14f, 0.16f, 1f), 20);
+            flowMgr.resumeButton = CreateButton(pausePanel.transform, "ResumeBtn", "RESUME GAME [Esc / P]", new Vector2(0.5f, 0.78f), new Vector2(420f, 44f), new Color(0.20f, 0.45f, 0.30f, 1f), 20);
+            flowMgr.pauseRespawnButton = CreateButton(pausePanel.transform, "PauseRespawnBtn", "RESPAWN AT CABIN FRONT", new Vector2(0.5f, 0.655f), new Vector2(420f, 44f), new Color(0.16f, 0.36f, 0.42f, 1f), 19);
+            flowMgr.pauseAchievementsButton = CreateButton(pausePanel.transform, "PauseAchievementsBtn", "ACHIEVEMENTS", new Vector2(0.5f, 0.53f), new Vector2(420f, 44f), new Color(0.32f, 0.25f, 0.14f, 1f), 19);
+            flowMgr.pauseSettingsButton = CreateButton(pausePanel.transform, "PauseSettingsBtn", "SETTINGS & CONTROLS", new Vector2(0.5f, 0.405f), new Vector2(420f, 44f), new Color(0.18f, 0.25f, 0.34f, 1f), 19);
+            flowMgr.pauseLobbyButton = CreateButton(pausePanel.transform, "PauseLobbyBtn", "RETURN TO MAIN MENU", new Vector2(0.5f, 0.28f), new Vector2(420f, 44f), new Color(0.45f, 0.25f, 0.16f, 1f), 19);
+            flowMgr.pauseQuitButton = CreateButton(pausePanel.transform, "PauseQuitBtn", "QUIT GAME", new Vector2(0.5f, 0.155f), new Vector2(420f, 44f), new Color(0.22f, 0.14f, 0.16f, 1f), 19);
             flowMgr.WirePauseButtons();
         }
         pausePanel.SetActive(false);

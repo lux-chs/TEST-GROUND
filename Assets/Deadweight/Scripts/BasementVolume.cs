@@ -136,6 +136,16 @@ public class BasementVolume : MonoBehaviour
         UpdateBasementVisibility(force: true, forceVisible: true);
     }
 
+    public void ClearGroundIgnoreForPlayer()
+    {
+        forceIgnoreActive = false;
+        insideCount = 0;
+        if (playerCollider != null)
+        {
+            SetGroundCollisionIgnored(false);
+        }
+    }
+
     void FixedUpdate()
     {
         if (trackedPlayer == null)

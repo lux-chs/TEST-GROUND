@@ -18,6 +18,7 @@ public class GameFlowManager : MonoBehaviour
     [Header("Pause UI References")]
     public GameObject pausePanel;
     public Button resumeButton;
+    public Button pauseRespawnButton;
     public Button pauseAchievementsButton;
     public Button pauseSettingsButton;
     public Button pauseLobbyButton;
@@ -31,6 +32,7 @@ public class GameFlowManager : MonoBehaviour
     private bool canLoadCheckpointOnEnd;
     public GameState CurrentState => currentState;
     public bool IsGameplayActive => currentState == GameState.Playing;
+    public static bool IsDevPanelOpen => DeadweightDevPreviewPanel.Instance != null && DeadweightDevPreviewPanel.Instance.IsPanelOpen;
 
     void Awake()
     {
@@ -61,14 +63,20 @@ public class GameFlowManager : MonoBehaviour
     public void WirePauseButtons()
     {
         ResolvePausePanelAndButtons();
+        EnsurePauseRespawnButton();
         EnsurePauseAchievementsButton();
         LayoutPauseButtonsEvenly();
         EnsurePauseCanvasAndRaycaster();
 
         BindPauseBtn(resumeButton, ResumeFromPause);
+        BindPauseBtn(pauseRespawnButton, RespawnPlayerAtCabinFront);
         BindPauseBtn(pauseAchievementsButton, () => DeadweightAchievementUI.GetOrCreate()?.OpenFromMenuPanel(pausePanel));
         BindPauseBtn(pauseSettingsButton, () => DeadweightMenuLobby.Instance?.OpenSettingsFromPause());
-        BindPauseBtn(pauseLobbyButton, RestartCurrentScene);
+        BindPauseBtn(pauseLobbyButton, () =>
+        {
+            DeadweightAutoSave.SaveCurrentRunIfSafe(forceImmediate: true);
+            RestartCurrentScene();
+        });
         BindPauseBtn(pauseQuitButton, () => DeadweightMenuLobby.Instance?.QuitGame());
     }
 
@@ -87,6 +95,7 @@ public class GameFlowManager : MonoBehaviour
 
         Transform p = pausePanel.transform;
         if (resumeButton == null) resumeButton = FindChildButton(p, "ResumeBtn");
+        if (pauseRespawnButton == null) pauseRespawnButton = FindChildButton(p, "PauseRespawnBtn");
         if (pauseAchievementsButton == null) pauseAchievementsButton = FindChildButton(p, "PauseAchievementsBtn");
         if (pauseSettingsButton == null) pauseSettingsButton = FindChildButton(p, "PauseSettingsBtn");
         if (pauseLobbyButton == null) pauseLobbyButton = FindChildButton(p, "PauseLobbyBtn");
@@ -100,21 +109,30 @@ public class GameFlowManager : MonoBehaviour
         return t != null ? t.GetComponent<Button>() : null;
     }
 
+    private void EnsurePauseRespawnButton()
+    {
+        if (pausePanel == null || pauseRespawnButton != null) return;
+        pauseRespawnButton = DeadweightUIBuilder.CreateButton(
+            pausePanel.transform, "PauseRespawnBtn", "RESPAWN AT CABIN FRONT",
+            new Vector2(0.5f, 0.655f), new Vector2(420f, 44f), new Color(0.16f, 0.36f, 0.42f, 1f), 19);
+    }
+
     private void EnsurePauseAchievementsButton()
     {
         if (pausePanel == null || pauseAchievementsButton != null) return;
         pauseAchievementsButton = DeadweightUIBuilder.CreateButton(
             pausePanel.transform, "PauseAchievementsBtn", "ACHIEVEMENTS",
-            new Vector2(0.5f, 0.60f), new Vector2(420f, 50f), new Color(0.32f, 0.25f, 0.14f, 1f), 20);
+            new Vector2(0.5f, 0.53f), new Vector2(420f, 44f), new Color(0.32f, 0.25f, 0.14f, 1f), 19);
     }
 
     private void LayoutPauseButtonsEvenly()
     {
-        SetButtonLayout(resumeButton, 0.75f, 50f);
-        SetButtonLayout(pauseAchievementsButton, 0.60f, 50f);
-        SetButtonLayout(pauseSettingsButton, 0.45f, 50f);
-        SetButtonLayout(pauseLobbyButton, 0.30f, 50f);
-        SetButtonLayout(pauseQuitButton, 0.15f, 50f);
+        SetButtonLayout(resumeButton, 0.78f, 44f);
+        SetButtonLayout(pauseRespawnButton, 0.655f, 44f);
+        SetButtonLayout(pauseAchievementsButton, 0.53f, 44f);
+        SetButtonLayout(pauseSettingsButton, 0.405f, 44f);
+        SetButtonLayout(pauseLobbyButton, 0.28f, 44f);
+        SetButtonLayout(pauseQuitButton, 0.155f, 44f);
     }
 
     private static void SetButtonLayout(Button btn, float anchorY, float height)
@@ -248,7 +266,11 @@ public class GameFlowManager : MonoBehaviour
             UnlockCursor();
             if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.Space))
             {
-                if (canLoadCheckpointOnEnd)
+                if (IsDevPanelOpen)
+                {
+                    ReturnToDay5ForDevTesting();
+                }
+                else if (canLoadCheckpointOnEnd)
                 {
                     LoadDay3Checkpoint();
                 }
@@ -280,6 +302,8 @@ public class GameFlowManager : MonoBehaviour
     public void BeginGameplayFromLobby()
     {
         DeadweightCheckpoint.ClearCheckpoint();
+        DeadweightAutoSave.ClearSavedRun();
+        DeadweightAutoSave.GetOrCreate();
         canLoadCheckpointOnEnd = false;
         currentState = GameState.Playing;
         Time.timeScale = 1f;
@@ -299,6 +323,26 @@ public class GameFlowManager : MonoBehaviour
         else if (mgr != null)
         {
             mgr.TriggerWakeUpForDay(mgr.currentDay);
+        }
+    }
+
+    public void BeginFromAutoSave()
+    {
+        canLoadCheckpointOnEnd = false;
+        currentState = GameState.Playing;
+        Time.timeScale = 1f;
+        if (pausePanel != null) pausePanel.SetActive(false);
+        LockCursor();
+
+        if (DeadweightAutoSave.ApplySavedRunToScene())
+        {
+            int day = InsanityManager.Instance != null ? InsanityManager.Instance.currentDay : 1;
+            DeadweightHUD.Instance?.ShowDayBanner(day, 1.8f);
+            DeadweightHUD.Instance?.ShowNotification($"Resumed Day {day} right where you left off.", 3.6f);
+        }
+        else
+        {
+            BeginGameplayFromLobby();
         }
     }
 
@@ -352,6 +396,7 @@ public class GameFlowManager : MonoBehaviour
 
         if (currentState == GameState.Playing)
         {
+            DeadweightAutoSave.SaveCurrentRunIfSafe(forceImmediate: true);
             DeadweightUIBuilder.EnsureEventSystemReady();
             currentState = GameState.Paused;
             Time.timeScale = 0f;
@@ -367,6 +412,198 @@ public class GameFlowManager : MonoBehaviour
         {
             ResumeFromPause();
         }
+    }
+
+    /// <summary>
+    /// Unsticks and safely respawns the player directly outside the front door of the Cabin,
+    /// cleanly resetting boat/swimming/fishing/basement states and physics.
+    /// </summary>
+    public void RespawnPlayerAtCabinFront()
+    {
+        if (currentState == GameState.Paused)
+        {
+            ResumeFromPause();
+        }
+        else
+        {
+            if (pausePanel != null) pausePanel.SetActive(false);
+            Time.timeScale = 1f;
+        }
+
+        // 1. Cleanly exit boat if aboard
+        BoatController boat = BoatController.ActiveBoat != null ? BoatController.ActiveBoat : FindAnyObjectByType<BoatController>();
+        if (boat != null && boat.IsPlayerAboard)
+        {
+            boat.DisembarkBoat();
+        }
+
+        // 2. Locate player & clear swimming, fishing, and basement ground-ignore overrides
+        BasicBehaviour bb = FindAnyObjectByType<BasicBehaviour>(FindObjectsInactive.Include);
+        Transform playerTf = bb != null ? bb.transform : null;
+        if (playerTf == null)
+        {
+            FishingController fc = FindAnyObjectByType<FishingController>(FindObjectsInactive.Include);
+            if (fc != null) playerTf = fc.transform;
+        }
+        if (playerTf == null) return;
+
+        PlayerWaterSwimming swim = playerTf.GetComponent<PlayerWaterSwimming>();
+        if (swim != null) swim.ForceExitSwimmingForRespawn();
+
+        FishingController fishing = playerTf.GetComponent<FishingController>();
+        if (fishing != null) fishing.SetActiveZone(null);
+
+        BasementVolume baseVol = FindAnyObjectByType<BasementVolume>();
+        if (baseVol != null) baseVol.ClearGroundIgnoreForPlayer();
+
+        // 3. Compute exact safe front-of-house respawn point & outward facing
+        Vector3 spawnPos;
+        Vector3 faceDir = Vector3.forward;
+        if (CabinNavigationGrid.HasValidGrid && CabinNavigationGrid.HasMainDoor)
+        {
+            spawnPos = CabinNavigationGrid.MainDoorOutsideApproachWorld;
+            faceDir = CabinNavigationGrid.MainDoorOutwardWorld;
+        }
+        else
+        {
+            GameObject house = GameObject.Find("Cabin_House");
+            if (house != null)
+            {
+                spawnPos = house.transform.position + Vector3.forward * 7.5f;
+            }
+            else
+            {
+                spawnPos = new Vector3(-14f, 0.2f, -6.5f);
+            }
+        }
+
+        if (Physics.Raycast(spawnPos + Vector3.up * 3.0f, Vector3.down, out RaycastHit hit, 8.0f, ~0, QueryTriggerInteraction.Ignore))
+        {
+            spawnPos.y = hit.point.y + 0.08f;
+        }
+        else
+        {
+            spawnPos.y = Mathf.Max(0.08f, CabinNavigationGrid.HasValidGrid ? CabinNavigationGrid.CabinFloorY + 0.08f : 0.08f);
+        }
+
+        // 4. Restore full on-foot physics & locomotion
+        Rigidbody rb = playerTf.GetComponent<Rigidbody>();
+        if (rb != null)
+        {
+            rb.isKinematic = false;
+            rb.useGravity = true;
+            rb.linearVelocity = Vector3.zero;
+            rb.angularVelocity = Vector3.zero;
+            rb.position = spawnPos;
+        }
+
+        Quaternion rot = faceDir.sqrMagnitude > 0.001f
+            ? Quaternion.LookRotation(new Vector3(faceDir.x, 0f, faceDir.z).normalized, Vector3.up)
+            : Quaternion.identity;
+        playerTf.SetPositionAndRotation(spawnPos, rot);
+
+        if (bb != null)
+        {
+            bb.enabled = true;
+            bb.SetLastDirection(rot * Vector3.forward);
+        }
+        MoveBehaviour mb = playerTf.GetComponent<MoveBehaviour>();
+        if (mb != null) mb.enabled = true;
+        AimBehaviourBasic ab = playerTf.GetComponent<AimBehaviourBasic>();
+        if (ab != null) ab.enabled = true;
+
+        Physics.SyncTransforms();
+
+        if (Camera.main != null)
+        {
+            ThirdPersonOrbitCamBasic orbit = Camera.main.GetComponent<ThirdPersonOrbitCamBasic>();
+            if (orbit != null && (DeadweightDevPreviewPanel.Instance == null || !DeadweightDevPreviewPanel.Instance.IsFreeCamActive))
+            {
+                orbit.enabled = true;
+                orbit.SetAngles(rot.eulerAngles.y, -8f);
+            }
+        }
+
+        if (!IsDevPanelOpen)
+        {
+            LockCursor();
+        }
+        DeadweightHUD.Instance?.ShowNotification("Respawned at the front of the Cabin.", 2.6f);
+        DeadweightAutoSave.SaveCurrentRunIfSafe(forceImmediate: true);
+    }
+
+    /// <summary>
+    /// When an ending completes while the Developer Panel is still open, keeps the session cleanly
+    /// on Day 5 (instead of reloading to Main Menu) so the remaining endings can be tested back-to-back.
+    /// </summary>
+    public void ReturnToDay5ForDevTesting()
+    {
+        canLoadCheckpointOnEnd = false;
+        currentState = GameState.Playing;
+        Time.timeScale = 1f;
+
+        if (pausePanel != null) pausePanel.SetActive(false);
+        if (DeadweightHUD.Instance != null && DeadweightHUD.Instance.endScreenRoot != null)
+        {
+            DeadweightHUD.Instance.endScreenRoot.SetActive(false);
+        }
+        if (GraveEpilogueCutscene.Instance != null)
+        {
+            GraveEpilogueCutscene.Instance.ForceStopForDevPreview();
+        }
+        if (CutsceneDialogueManager.Instance != null)
+        {
+            CutsceneDialogueManager.Instance.ForceStopForDevPreview();
+        }
+        if (LeviathanAmbushCutscene.Instance != null)
+        {
+            LeviathanAmbushCutscene.Instance.ForceStopForDevPreview();
+        }
+        if (graveEpilogueRoot != null && graveEpilogueRoot.transform.Find(PSXGraveyardBuilder.VersionMarkerName) == null)
+        {
+            graveEpilogueRoot.SetActive(false);
+        }
+
+        // Stop active auto-play loop so the developer can choose the next ending cleanly
+        if (DeadweightAutoPlayBot.Instance != null && DeadweightAutoPlayBot.Instance.IsAnyBotModeActive)
+        {
+            DeadweightAutoPlayBot.Instance.SetAutoFinishGame(false);
+        }
+
+        // Dock boat back cleanly at Blackwater Pier
+        BoatController boat = BoatController.ActiveBoat != null ? BoatController.ActiveBoat : FindAnyObjectByType<BoatController>();
+        if (boat != null)
+        {
+            if (boat.IsPlayerAboard) boat.DisembarkBoat();
+            boat.TeleportBoat(new Vector3(4.4f, -0.10f, 12.8f), 90f);
+        }
+
+        // Reset Day 5 state cleanly while preserving gear & unlocks
+        InsanityManager.Instance?.PrepareDay5MorningForDevTesting();
+
+        BasementDoor basementDoor = FindAnyObjectByType<BasementDoor>();
+        if (basementDoor != null)
+        {
+            basementDoor.ResetForDevPreview(unlocked: false);
+        }
+
+        PlayerHealth hp = FindAnyObjectByType<PlayerHealth>();
+        if (hp != null) hp.ReviveForDevPreview();
+
+        (FishBoxChest.Instance ?? FindAnyObjectByType<FishBoxChest>())?.PlaceOnDefaultTable();
+
+        // Respawn cleanly outside the Cabin Front Door so Day 5 is immediately playable
+        RespawnPlayerAtCabinFront();
+
+        if (DeadweightDevPreviewPanel.Instance != null && DeadweightDevPreviewPanel.Instance.IsPanelOpen)
+        {
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
+        }
+
+        DeadweightHUD.Instance?.ShowNotification(
+            "[DEV] Stayed on Day 5 — choose another ending in the Developer Panel to continue!",
+            4.2f);
     }
 
     public void ResumeFromPause()
@@ -385,6 +622,7 @@ public class GameFlowManager : MonoBehaviour
         currentState = GameState.Ended;
         Time.timeScale = 1f;
         DeadweightAchievementManager.GetOrCreate()?.RecordEndingCompleted("clear_waters");
+        if (!IsDevPanelOpen) DeadweightAutoSave.ClearSavedRun();
 
         if (graveEpilogueRoot == null)
         {
@@ -412,6 +650,7 @@ public class GameFlowManager : MonoBehaviour
         currentState = GameState.Ended;
         Time.timeScale = 1f;
         DeadweightAchievementManager.GetOrCreate()?.RecordEndingCompleted("pills_lie");
+        if (!IsDevPanelOpen) DeadweightAutoSave.ClearSavedRun();
 
         GraveEpilogueCutscene.GetOrCreate().PlayEnding(
             GraveEpilogueCutscene.EndingCutsceneKind.ThePillsLie,
@@ -426,6 +665,7 @@ public class GameFlowManager : MonoBehaviour
         currentState = GameState.Ended;
         Time.timeScale = 1f;
         DeadweightAchievementManager.GetOrCreate()?.RecordEndingCompleted("consumed_deep");
+        if (!IsDevPanelOpen) DeadweightAutoSave.ClearSavedRun();
 
         int day = InsanityManager.Instance != null ? InsanityManager.Instance.currentDay : 1;
         bool eligibleForDay3Checkpoint = day >= 3;

@@ -139,6 +139,7 @@ public class DeadweightInventory : MonoBehaviour
         OnInventoryChanged?.Invoke();
         DeadweightHUD.Instance?.UpdateBagSummary(caughtItems.Count, money);
         DeadweightAchievementManager.GetOrCreate()?.RecordFishCatch(itemName, weightKg, resolvedRarity, isHallucination);
+        DeadweightAutoSave.SaveCurrentRunIfSafe();
     }
 
     public bool SellItem(int index)
@@ -197,6 +198,32 @@ public class DeadweightInventory : MonoBehaviour
         DeadweightHUD.Instance?.UpdateBagSummary(0, money);
         DeadweightHUD.Instance?.ShowNotification($"Sold {count} catches for ${totalEarned}!", 2.5f);
         DeadweightAchievementManager.GetOrCreate()?.RecordMoneyEarnedFromSales(totalEarned);
+        DeadweightAutoSave.SaveCurrentRunIfSafe();
+        return totalEarned;
+    }
+
+    /// <summary>
+    /// Auto-Play Bot helper: sells all caught fish when physically standing near Barnaby with the Fish Cooler.
+    /// </summary>
+    public int BotSellAllCaughtFish()
+    {
+        if (caughtItems.Count == 0) return 0;
+        if (!HasCoolerForSellingNow()) return 0;
+        int totalEarned = 0;
+        int count = caughtItems.Count;
+        HotbarManager hotbar = FindAnyObjectByType<HotbarManager>();
+        foreach (CaughtItem item in caughtItems)
+        {
+            totalEarned += item.sellValue;
+            if (item.hotbarItem != null && hotbar != null) hotbar.RemoveItem(item.hotbarItem);
+        }
+        money += totalEarned;
+        caughtItems.Clear();
+        OnInventoryChanged?.Invoke();
+        DeadweightHUD.Instance?.UpdateBagSummary(0, money);
+        DeadweightHUD.Instance?.ShowNotification($"Sold {count} catches to Barnaby for <color=#8BE0A2>${totalEarned}</color>!", 2.6f);
+        DeadweightAchievementManager.GetOrCreate()?.RecordMoneyEarnedFromSales(totalEarned);
+        DeadweightAutoSave.SaveCurrentRunIfSafe();
         return totalEarned;
     }
 
@@ -230,6 +257,7 @@ public class DeadweightInventory : MonoBehaviour
         DeadweightAchievementManager.GetOrCreate()?.RecordRodUpgraded(tierIndex);
         OnInventoryChanged?.Invoke();
         DeadweightHUD.Instance?.UpdateBagSummary(caughtItems.Count, money);
+        DeadweightAutoSave.SaveCurrentRunIfSafe();
         ItemUnlockCutscene.PlayGearUpgradeUnlock(
             tier.gearName,
             tier.description,
@@ -267,6 +295,7 @@ public class DeadweightInventory : MonoBehaviour
         DeadweightAchievementManager.GetOrCreate()?.RecordGunUpgraded(tierIndex);
         OnInventoryChanged?.Invoke();
         DeadweightHUD.Instance?.UpdateBagSummary(caughtItems.Count, money);
+        DeadweightAutoSave.SaveCurrentRunIfSafe();
         ItemUnlockCutscene.PlayGearUpgradeUnlock(
             tier.gearName,
             tier.description,
@@ -365,6 +394,30 @@ public class DeadweightInventory : MonoBehaviour
         DeadweightHUD.Instance?.UpdateBagSummary(caughtItems.Count, money);
         DeadweightHUD.Instance?.ShowNotification($"Retrieved {count} fish from the Port Fish Box.", 2.4f);
         return count;
+    }
+
+    public void RestoreCaughtItemsSnapshot(List<CaughtItem> snapshot)
+    {
+        caughtItems.Clear();
+        if (snapshot != null)
+        {
+            foreach (CaughtItem src in snapshot)
+            {
+                if (src == null) continue;
+                caughtItems.Add(new CaughtItem
+                {
+                    itemName = src.itemName,
+                    flavorText = src.flavorText,
+                    weightKg = src.weightKg,
+                    rarity = src.rarity,
+                    isHallucination = src.isHallucination,
+                    sellValue = src.sellValue,
+                    caughtOnDay = src.caughtOnDay
+                });
+            }
+        }
+        OnInventoryChanged?.Invoke();
+        DeadweightHUD.Instance?.UpdateBagSummary(caughtItems.Count, money);
     }
 
     public void RestoreStoredFishSnapshot(List<CaughtItem> snapshot)

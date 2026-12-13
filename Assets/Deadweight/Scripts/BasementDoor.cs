@@ -192,6 +192,16 @@ public class BasementDoor : MonoBehaviour
     }
 
     /// <summary>
+    /// Developer Auto-Play bot hook: opens the unlocked basement door and plays the Ending 1 descent & grave cutscene.
+    /// </summary>
+    public bool TriggerOpenBasementForBot()
+    {
+        if (!isUnlocked || isOpen || endingTriggered || activeCutsceneRoutine != null) return false;
+        activeCutsceneRoutine = StartCoroutine(OpenBasementCutsceneRoutine());
+        return true;
+    }
+
+    /// <summary>
     /// Stops any active basement cutscene and resets the door state for developer preview replay.
     /// </summary>
     public void ResetForDevPreview(bool unlocked)

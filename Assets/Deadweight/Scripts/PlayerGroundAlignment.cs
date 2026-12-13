@@ -91,19 +91,24 @@ public class PlayerGroundAlignment : MonoBehaviour
 
         if (cachedHotbar == null) cachedHotbar = FindAnyObjectByType<HotbarManager>();
         bool holdingRod = cachedHotbar != null && cachedHotbar.HasItemTypeEquipped(ItemType.FishingRod) && !cachedHotbar.IsPlayerSprinting;
-        bool holdingOtherItem = cachedHotbar != null && (cachedHotbar.HasItemTypeEquipped(ItemType.Rifle)
-                            || cachedHotbar.IsCarryingCooler);
+        bool holdingRifle = cachedHotbar != null && cachedHotbar.HasItemTypeEquipped(ItemType.Rifle);
+        bool carryingCooler = cachedHotbar != null && cachedHotbar.IsCarryingCooler;
 
-        // Wrap fingers snugly around the fishing rod shaft when holding a rod, moderate grip for rifle/cooler,
-        // and relaxed slight curve when empty-handed.
+        // Wrap fingers snugly around the fishing rod shaft when holding a rod, crisp pistol/foregrip curl for rifle,
+        // moderate grip for cooler, and relaxed slight curve when empty-handed.
         if (holdingRod)
         {
             ApplyRodGripFingerPose(leftFingerChain);
             ApplyRodGripFingerPose(rightFingerChain);
         }
+        else if (holdingRifle)
+        {
+            ApplyCustomFingerPose(leftFingerChain, 20f, 30f, 26f, 14f);
+            ApplyCustomFingerPose(rightFingerChain, 26f, 38f, 34f, 16f);
+        }
         else
         {
-            float curlDeg = holdingOtherItem ? 22f : 4f;
+            float curlDeg = carryingCooler ? 22f : 4f;
             ApplyCleanFingerChainPose(leftFingerChain, curlDeg);
             ApplyCleanFingerChainPose(rightFingerChain, curlDeg);
         }
@@ -111,14 +116,18 @@ public class PlayerGroundAlignment : MonoBehaviour
 
     private static void ApplyRodGripFingerPose(Transform[] chain)
     {
+        ApplyCustomFingerPose(chain, 30f, 44f, 38f, 18f);
+    }
+
+    private static void ApplyCustomFingerPose(Transform[] chain, float j0, float j1, float j2, float j3)
+    {
         if (chain == null) return;
-        // Progressive natural fist/grip curl (~110 deg total across the 3 active finger segments)
-        float[] jointAngles = { 30f, 44f, 38f, 18f };
+        float[] jointAngles = { j0, j1, j2, j3 };
         for (int i = 0; i < chain.Length; i++)
         {
             Transform bone = chain[i];
             if (bone == null) continue;
-            float angle = i < jointAngles.Length ? jointAngles[i] : 34f;
+            float angle = i < jointAngles.Length ? jointAngles[i] : j2;
             bone.localRotation = Quaternion.Euler(angle, 0f, 0f);
         }
     }

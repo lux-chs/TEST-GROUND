@@ -57,6 +57,17 @@ public class PlayerWaterSwimming : MonoBehaviour
     public bool IsSwimming => isSwimming;
     public bool IsDrowning => isDrowning;
 
+    public void ForceExitSwimmingForRespawn()
+    {
+        if (isSwimming)
+        {
+            ExitSwimming(restoreGroundControls: true);
+        }
+        isDrowning = false;
+        HideDrownUI();
+        swimReentryCooldown = 1.0f;
+    }
+
     private void Awake()
     {
         basicBehaviour = GetComponent<BasicBehaviour>();

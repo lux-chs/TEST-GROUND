@@ -49,6 +49,7 @@ public class DeadweightMenuLobby : MonoBehaviour
     public GameObject settingsPanel;
 
     [Header("Main Menu Buttons")]
+    public Button continueRunButton;
     public Button enterLobbyButton;
     public Button menuAchievementsButton;
     public Button menuSettingsButton;
@@ -165,6 +166,16 @@ public class DeadweightMenuLobby : MonoBehaviour
             ActiveDifficulty = selectedDifficulty;
             ResumeFromCheckpointImmediate();
         }
+        else if (DeadweightAutoSave.PendingAutoSaveRestore && DeadweightAutoSave.HasSavedRun)
+        {
+            DeadweightAutoSave.AutoSaveData peek = DeadweightAutoSave.PeekSavedData();
+            if (peek != null)
+            {
+                selectedDifficulty = (DifficultyTier)Mathf.Clamp(peek.difficulty, 0, 2);
+                ActiveDifficulty = selectedDifficulty;
+            }
+            ResumeFromAutoSaveImmediate();
+        }
         else if (showMenuOnStart)
         {
             OpenMainMenu();
@@ -259,7 +270,8 @@ public class DeadweightMenuLobby : MonoBehaviour
 
     public void WireButtons()
     {
-        EnsureMainMenuAchievementsButton();
+        EnsureMainMenuContinueAndAchievementsButtons();
+        BindButton(continueRunButton, ContinueFromAutoSave);
         BindButton(enterLobbyButton, OpenLobby);
         BindButton(menuAchievementsButton, OpenAchievementsFromMenu);
         BindButton(menuSettingsButton, () => OpenSettings(ScreenMode.SettingsFromMenu));
@@ -334,14 +346,31 @@ public class DeadweightMenuLobby : MonoBehaviour
         if (webQuitOverlay != null) webQuitOverlay.SetActive(false);
         AudioListener.pause = false;
 
+        RefreshContinueButtonState();
         RefreshAchievementsButtonLabel();
         SetGameplayWorldState(activeGameplay: false);
         GameFlowManager.Instance?.SetMenuOrLobbyState(inLobby: false);
     }
 
-    private void EnsureMainMenuAchievementsButton()
+    private void EnsureMainMenuContinueAndAchievementsButtons()
     {
         if (mainMenuPanel == null) return;
+
+        if (continueRunButton == null)
+        {
+            Transform existingCont = mainMenuPanel.transform.Find("MenuContinueBtn");
+            if (existingCont != null)
+            {
+                continueRunButton = existingCont.GetComponent<Button>();
+            }
+            else
+            {
+                continueRunButton = DeadweightUIBuilder.CreateButton(
+                    mainMenuPanel.transform, "MenuContinueBtn", "CONTINUE GAME",
+                    new Vector2(0.5f, 0.65f), new Vector2(460f, 60f), new Color(0.18f, 0.44f, 0.32f, 1f), 22);
+            }
+        }
+
         if (menuAchievementsButton == null)
         {
             Transform existing = mainMenuPanel.transform.Find("MenuAchievementsBtn");
@@ -351,15 +380,87 @@ public class DeadweightMenuLobby : MonoBehaviour
             }
             else
             {
-                SetMenuButtonAnchorY(enterLobbyButton, 0.58f);
                 menuAchievementsButton = DeadweightUIBuilder.CreateButton(
                     mainMenuPanel.transform, "MenuAchievementsBtn", "ACHIEVEMENTS",
                     new Vector2(0.5f, 0.45f), new Vector2(460f, 56f), new Color(0.32f, 0.25f, 0.14f, 1f), 21);
-                SetMenuButtonAnchorY(menuSettingsButton, 0.33f);
-                SetMenuButtonAnchorY(menuQuitButton, 0.21f);
             }
         }
+
+        RefreshContinueButtonState();
         RefreshAchievementsButtonLabel();
+    }
+
+    private void RefreshContinueButtonState()
+    {
+        bool hasSave = DeadweightAutoSave.HasSavedRun;
+        if (continueRunButton != null)
+        {
+            continueRunButton.gameObject.SetActive(hasSave);
+            if (hasSave)
+            {
+                DeadweightAutoSave.AutoSaveData peek = DeadweightAutoSave.PeekSavedData();
+                TextMeshProUGUI lbl = continueRunButton.GetComponentInChildren<TextMeshProUGUI>();
+                if (lbl != null)
+                {
+                    int day = peek != null ? Mathf.Clamp(peek.currentDay, 1, 5) : 1;
+                    lbl.text = $"CONTINUE  (DAY {day})";
+                }
+            }
+        }
+
+        TextMeshProUGUI playLbl = enterLobbyButton != null ? enterLobbyButton.GetComponentInChildren<TextMeshProUGUI>() : null;
+        if (playLbl != null)
+        {
+            playLbl.text = hasSave ? "NEW GAME — ENTER LOBBY" : "PLAY — ENTER LOBBY";
+        }
+
+        if (hasSave)
+        {
+            SetMenuButtonAnchorY(continueRunButton, 0.65f);
+            SetMenuButtonAnchorY(enterLobbyButton, 0.53f);
+            SetMenuButtonAnchorY(menuAchievementsButton, 0.415f);
+            SetMenuButtonAnchorY(menuSettingsButton, 0.305f);
+            SetMenuButtonAnchorY(menuQuitButton, 0.195f);
+        }
+        else
+        {
+            SetMenuButtonAnchorY(enterLobbyButton, 0.58f);
+            SetMenuButtonAnchorY(menuAchievementsButton, 0.45f);
+            SetMenuButtonAnchorY(menuSettingsButton, 0.33f);
+            SetMenuButtonAnchorY(menuQuitButton, 0.21f);
+        }
+    }
+
+    public void ContinueFromAutoSave()
+    {
+        if (!DeadweightAutoSave.HasSavedRun)
+        {
+            OpenLobby();
+            return;
+        }
+        DeadweightAutoSave.AutoSaveData peek = DeadweightAutoSave.PeekSavedData();
+        if (peek != null)
+        {
+            selectedDifficulty = (DifficultyTier)Mathf.Clamp(peek.difficulty, 0, 2);
+            ActiveDifficulty = selectedDifficulty;
+        }
+        ResumeFromAutoSaveImmediate();
+    }
+
+    private void ResumeFromAutoSaveImmediate()
+    {
+        ApplyLobbyModifiers();
+
+        currentMode = ScreenMode.Hidden;
+        if (settingsPanel != null) settingsPanel.SetActive(false);
+        if (lobbyPanel != null) lobbyPanel.SetActive(false);
+        if (mainMenuPanel != null) mainMenuPanel.SetActive(false);
+        if (menuCanvasRoot != null) menuCanvasRoot.SetActive(false);
+
+        if (hotbar != null) hotbar.SelectSlot(0);
+
+        SetGameplayWorldState(activeGameplay: true);
+        GameFlowManager.Instance?.BeginFromAutoSave();
     }
 
     private static void SetMenuButtonAnchorY(Button btn, float anchorY)
@@ -962,6 +1063,7 @@ public class DeadweightMenuLobby : MonoBehaviour
 
     public void QuitGame()
     {
+        DeadweightAutoSave.SaveCurrentRunIfSafe(forceImmediate: true);
 #if UNITY_EDITOR
         UnityEditor.EditorApplication.isPlaying = false;
 #elif UNITY_WEBGL

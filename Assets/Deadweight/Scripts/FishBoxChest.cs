@@ -124,6 +124,36 @@ public class FishBoxChest : MonoBehaviour
         }
     }
 
+    public void RestorePlacedPositionForSave(Vector3 worldPos)
+    {
+        if (carrierPlayer != null)
+        {
+            PlayerCarryPickupAnimator.GetOrAdd(carrierPlayer)?.SetCarrying(false);
+        }
+        FindAnyObjectByType<HotbarManager>()?.SetCoolerCarriedInHotbar(false);
+
+        carrierPlayer = null;
+        leftHandBone = null;
+        rightHandBone = null;
+        isPickingUpPending = false;
+        playerColliders.Clear();
+
+        transform.SetParent(null, true);
+        transform.localScale = originalScale;
+        state = BoxState.PlacedOnGround;
+        SetSolidCollidersEnabled(true);
+        SetTriggerCollidersEnabled(true);
+        if (nameplateTransform != null) nameplateTransform.gameObject.SetActive(false);
+        if (interactOutline != null) interactOutline.ShowOutline(false);
+
+        if (worldPos.y < -1.5f || worldPos.sqrMagnitude < 0.001f)
+        {
+            PlaceOnDefaultTable();
+            return;
+        }
+        transform.position = worldPos;
+    }
+
     private static bool TryFindCabinTableTop(out Vector3 topPos, out float yaw)
     {
         topPos = Vector3.zero;

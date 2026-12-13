@@ -48,9 +48,25 @@ public static class CabinNavigationGrid
 
     // Tight metric bounds of the house structure in (U, V) coordinates relative to basisOrigin
     private static float houseMinU, houseMaxU, houseMinV, houseMaxV;
+    // Enclosed interior bounds (excludes open front porch/patio extending beyond the Main Front Door wall)
+    private static float interiorMinU, interiorMaxU, interiorMinV, interiorMaxV;
     // Expanded grid metric bounds in (U, V)
     private static float gridMinU, gridMinV;
     private static int gridWidth, gridHeight;
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetStaticState()
+    {
+        cachedCabinRoot = null;
+        isBuilt = false;
+        rebuiltAfterStartupSettle = false;
+        hasMainDoor = false;
+        mainFrontDoor = null;
+        cabinDoors.Clear();
+        swingDoors.Clear();
+        doorLeafColliders.Clear();
+        furnitureBoxes.Clear();
+    }
 
     private static bool[] walkable;
     private static byte[] edgeMask;
@@ -127,6 +143,83 @@ public static class CabinNavigationGrid
         }
     }
 
+    public static Vector3 MainDoorOutwardWorld
+    {
+        get
+        {
+            EnsureFresh();
+            return mainDoorOutwardWorld;
+        }
+    }
+
+    /// <summary>
+    /// Returns true if worldPos is strictly on the exterior side of the Main Front Door plane
+    /// (at least minOutwardDist meters past the doorway threshold along MainDoorOutwardWorld).
+    /// </summary>
+    public static bool IsPositionOnOutsideOfMainDoor(Vector3 worldPos, float minOutwardDist = 0.45f)
+    {
+        EnsureFresh();
+        if (!isBuilt || !hasMainDoor) return false;
+        Vector3 delta = worldPos - mainDoorCenterWorld;
+        delta.y = 0f;
+        return Vector3.Dot(delta, mainDoorOutwardWorld) >= minOutwardDist;
+    }
+
+    /// <summary>
+    /// Checks whether a horizontal segment in XZ crosses the enclosed cabin interior footprint
+    /// (useful for outdoor trail routing around the cabin walls instead of cutting through them).
+    /// </summary>
+    public static bool DoesSegmentIntersectCabinInterior(Vector3 fromWorld, Vector3 toWorld, float padding = 0.35f)
+    {
+        EnsureFresh();
+        if (!isBuilt || cachedCabinRoot == null) return false;
+
+        WorldToUV(fromWorld, out float u0, out float v0);
+        WorldToUV(toWorld, out float u1, out float v1);
+
+        float minU = interiorMinU - padding;
+        float maxU = interiorMaxU + padding;
+        float minV = interiorMinV - padding;
+        float maxV = interiorMaxV + padding;
+
+        float tMin = 0f;
+        float tMax = 1f;
+        float du = u1 - u0;
+        float dv = v1 - v0;
+
+        if (Mathf.Abs(du) < 1e-5f)
+        {
+            if (u0 < minU || u0 > maxU) return false;
+        }
+        else
+        {
+            float inv = 1f / du;
+            float t1 = (minU - u0) * inv;
+            float t2 = (maxU - u0) * inv;
+            if (t1 > t2) { float tmp = t1; t1 = t2; t2 = tmp; }
+            tMin = Mathf.Max(tMin, t1);
+            tMax = Mathf.Min(tMax, t2);
+            if (tMin > tMax) return false;
+        }
+
+        if (Mathf.Abs(dv) < 1e-5f)
+        {
+            if (v0 < minV || v0 > maxV) return false;
+        }
+        else
+        {
+            float inv = 1f / dv;
+            float t1 = (minV - v0) * inv;
+            float t2 = (maxV - v0) * inv;
+            if (t1 > t2) { float tmp = t1; t1 = t2; t2 = tmp; }
+            tMin = Mathf.Max(tMin, t1);
+            tMax = Mathf.Min(tMax, t2);
+            if (tMin > tMax) return false;
+        }
+
+        return tMax >= 0f && tMin <= 1f;
+    }
+
     public static float CabinFloorY
     {
         get
@@ -173,8 +266,8 @@ public static class CabinNavigationGrid
     }
 
     /// <summary>
-    /// Exact oriented bounding box check for whether a world position lies inside the Cabin_House
-    /// footprint (with optional extra horizontal margin in meters).
+    /// Exact oriented bounding box check for whether a world position lies inside the enclosed
+    /// Cabin_House interior (excludes the open exterior front porch beyond the main door wall).
     /// </summary>
     public static bool IsPositionInsideCabinFootprint(Vector3 worldPos, float extraPadding = 0f)
     {
@@ -183,8 +276,8 @@ public static class CabinNavigationGrid
         if (worldPos.y < cabinFloorY - 1.2f || worldPos.y > cabinFloorY + 6.0f) return false;
 
         WorldToUV(worldPos, out float u, out float v);
-        return u >= houseMinU - extraPadding && u <= houseMaxU + extraPadding
-            && v >= houseMinV - extraPadding && v <= houseMaxV + extraPadding;
+        return u >= interiorMinU - extraPadding && u <= interiorMaxU + extraPadding
+            && v >= interiorMinV - extraPadding && v <= interiorMaxV + extraPadding;
     }
 
     /// <summary>
@@ -356,8 +449,8 @@ public static class CabinNavigationGrid
         WorldToGridClamped(startWorld, out int sx, out int sz);
         WorldToGridClamped(goalWorld, out int gx, out int gz);
 
-        if (!TryFindNearestWalkableCell(sx, sz, 6, out sx, out sz)) return false;
-        if (!TryFindNearestWalkableCell(gx, gz, 8, out gx, out gz)) return false;
+        if (!TryFindNearestWalkableCell(startWorld, sx, sz, 6, out sx, out sz)) return false;
+        if (!TryFindNearestWalkableCell(goalWorld, gx, gz, 8, out gx, out gz)) return false;
 
         int startIdx = sz * gridWidth + sx;
         int goalIdx = gz * gridWidth + gx;
@@ -527,12 +620,16 @@ public static class CabinNavigationGrid
 
         // Measure tight oriented metric bounds of the cabin structure
         MeasureHouseMetricBounds(cabinRoot, out houseMinU, out houseMaxU, out houseMinV, out houseMaxV);
+        interiorMinU = houseMinU;
+        interiorMaxU = houseMaxU;
+        interiorMinV = houseMinV;
+        interiorMaxV = houseMaxV;
 
-        // Cache doors and door leaf colliders (ignored during static grid baking so doorways stay passable)
-        CacheDoorsAndMainDoor(cabinRoot);
-
-        // Collect tight oriented OBBs for ALL solid cabin furniture
+        // Collect tight oriented OBBs for ALL solid cabin furniture first (also helps identify interior side of front door)
         CollectCabinFurnitureBoxes(cabinRoot);
+
+        // Cache doors, door leaf colliders, true outward doorway normal, and enclosed interior front wall bound
+        CacheDoorsAndMainDoor(cabinRoot);
 
         // Allocate grid covering house + exterior margin on all 4 sides
         gridMinU = houseMinU - ExteriorMargin;
@@ -758,23 +855,156 @@ public static class CabinNavigationGrid
             center.y = cabinFloorY;
             mainDoorCenterWorld = center;
 
-            // Determine exact outward normal by checking which of the 4 exterior walls the main door sits on
+            int waterLayer = LayerMask.NameToLayer("Water");
+            mainDoorOutwardWorld = DetermineMainDoorOutwardDirection(center, waterLayer);
+
+            // Clamp the enclosed interior footprint along the Main Door's exterior wall plane so open front
+            // porches / patios extending past the front door are NEVER misclassified as "inside the cabin".
             WorldToUV(center, out float du, out float dv);
-            float dMinU = Mathf.Abs(du - houseMinU);
-            float dMaxU = Mathf.Abs(houseMaxU - du);
-            float dMinV = Mathf.Abs(dv - houseMinV);
-            float dMaxV = Mathf.Abs(houseMaxV - dv);
+            const float wallHalfThickness = 0.18f;
+            float dotFwd = Vector3.Dot(mainDoorOutwardWorld, gridForward);
+            float dotRight = Vector3.Dot(mainDoorOutwardWorld, gridRight);
+            if (Mathf.Abs(dotFwd) >= Mathf.Abs(dotRight))
+            {
+                if (dotFwd > 0f) interiorMaxV = Mathf.Min(houseMaxV, dv + wallHalfThickness);
+                else interiorMinV = Mathf.Max(houseMinV, dv - wallHalfThickness);
+            }
+            else
+            {
+                if (dotRight > 0f) interiorMaxU = Mathf.Min(houseMaxU, du + wallHalfThickness);
+                else interiorMinU = Mathf.Max(houseMinU, du - wallHalfThickness);
+            }
 
-            float minDist = Mathf.Min(Mathf.Min(dMinU, dMaxU), Mathf.Min(dMinV, dMaxV));
-            if (Mathf.Approximately(minDist, dMinU)) mainDoorOutwardWorld = -gridRight;
-            else if (Mathf.Approximately(minDist, dMaxU)) mainDoorOutwardWorld = gridRight;
-            else if (Mathf.Approximately(minDist, dMinV)) mainDoorOutwardWorld = -gridForward;
-            else mainDoorOutwardWorld = gridForward;
-
-            mainDoorOutsideApproachWorld = mainDoorCenterWorld + mainDoorOutwardWorld * 2.15f;
-            mainDoorInsideEntryWorld = mainDoorCenterWorld - mainDoorOutwardWorld * 1.35f;
+            // Pick a guaranteed clear exterior approach point straight out through the doorway
+            float clearOut = MeasureDoorwayAxisClearance(center, mainDoorOutwardWorld, 3.2f, waterLayer);
+            float approachDist = clearOut >= 2.35f ? 2.35f : Mathf.Max(1.55f, clearOut - 0.35f);
+            mainDoorOutsideApproachWorld = mainDoorCenterWorld + mainDoorOutwardWorld * approachDist;
+            mainDoorInsideEntryWorld = mainDoorCenterWorld - mainDoorOutwardWorld * 1.25f;
             hasMainDoor = true;
         }
+    }
+
+    /// <summary>
+    /// Determines the true exterior outward horizontal unit normal of the Main Front Door by:
+    /// 1) Testing doorway passage clearance along ±gridForward vs ±gridRight (walls block the wall axis;
+    ///    the doorway passage is open along the perpendicular axis), and
+    /// 2) Scoring the two passage directions by open sky above, distance from interior furniture centroid,
+    ///    and outward horizontal clearance. Works regardless of porch depth or Cabin_House rotation.
+    /// </summary>
+    private static Vector3 DetermineMainDoorOutwardDirection(Vector3 doorCenter, int waterLayer)
+    {
+        float clearPosV = MeasureDoorwayAxisClearance(doorCenter, gridForward, 2.4f, waterLayer);
+        float clearNegV = MeasureDoorwayAxisClearance(doorCenter, -gridForward, 2.4f, waterLayer);
+        float clearPosU = MeasureDoorwayAxisClearance(doorCenter, gridRight, 2.4f, waterLayer);
+        float clearNegU = MeasureDoorwayAxisClearance(doorCenter, -gridRight, 2.4f, waterLayer);
+
+        float minClearV = Mathf.Min(clearPosV, clearNegV);
+        float minClearU = Mathf.Min(clearPosU, clearNegU);
+
+        Vector3 passageAxis;
+        if (Mathf.Abs(minClearV - minClearU) > 0.25f)
+        {
+            passageAxis = minClearV > minClearU ? gridForward : gridRight;
+        }
+        else
+        {
+            passageAxis = (clearPosV + clearNegV) >= (clearPosU + clearNegU) ? gridForward : gridRight;
+        }
+
+        Vector3 candA = passageAxis;
+        Vector3 candB = -passageAxis;
+
+        float scoreA = ScoreExteriorDirection(doorCenter, candA, waterLayer);
+        float scoreB = ScoreExteriorDirection(doorCenter, candB, waterLayer);
+
+        return scoreA >= scoreB ? candA : candB;
+    }
+
+    private static float MeasureDoorwayAxisClearance(Vector3 doorCenter, Vector3 dir, float maxDist, int waterLayer)
+    {
+        float bestDist = maxDist;
+        float[] heights = { cabinFloorY + 0.95f, cabinFloorY + 1.45f };
+        for (int hi = 0; hi < heights.Length; hi++)
+        {
+            Vector3 origin = new Vector3(doorCenter.x, heights[hi], doorCenter.z);
+            int count = Physics.RaycastNonAlloc(origin, dir, rayBuffer, maxDist, ~0, QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < count; i++)
+            {
+                RaycastHit h = rayBuffer[i];
+                if (!IsBlockingStaticCollider(h.collider, cabinFloorY, waterLayer)) continue;
+                if (IsFurnitureCollider(h.collider)) continue;
+                if (h.distance < bestDist) bestDist = h.distance;
+            }
+        }
+        return bestDist;
+    }
+
+    private static float ScoreExteriorDirection(Vector3 doorCenter, Vector3 dir, int waterLayer)
+    {
+        float score = 0f;
+
+        // 1. Open sky test: outside the cabin has open sky above (especially 3.2m–5.0m past the doorway),
+        //    whereas inside the cabin hits the interior ceiling/roof right above.
+        float[] skyDists = { 2.0f, 3.4f, 5.0f };
+        float[] skyWeights = { 1.5f, 3.0f, 3.5f };
+        for (int i = 0; i < skyDists.Length; i++)
+        {
+            Vector3 probe = doorCenter + dir * skyDists[i];
+            probe.y = cabinFloorY + 1.1f;
+            if (!HasOverheadCabinRoof(probe))
+            {
+                score += skyWeights[i];
+            }
+        }
+
+        // 2. Interior furniture centroid test: exterior moves AWAY from the furnished interior rooms.
+        Vector2 interiorCentroidUV = ComputeInteriorCentroidUV();
+        WorldToUV(doorCenter + dir * 2.5f, out float candU, out float candV);
+        WorldToUV(doorCenter - dir * 2.5f, out float oppU, out float oppV);
+        float distCand = Vector2.Distance(new Vector2(candU, candV), interiorCentroidUV);
+        float distOpp = Vector2.Distance(new Vector2(oppU, oppV), interiorCentroidUV);
+        if (distCand > distOpp + 0.1f)
+        {
+            score += 4.5f;
+        }
+
+        // 3. Long outward horizontal clearance
+        score += MeasureDoorwayAxisClearance(doorCenter, dir, 5.0f, waterLayer) * 0.45f;
+        return score;
+    }
+
+    private static bool HasOverheadCabinRoof(Vector3 origin)
+    {
+        int count = Physics.RaycastNonAlloc(origin, Vector3.up, rayBuffer, 7.5f, ~0, QueryTriggerInteraction.Ignore);
+        for (int i = 0; i < count; i++)
+        {
+            Collider c = rayBuffer[i].collider;
+            if (c == null || c.isTrigger) continue;
+            if (c.GetComponentInParent<BasicBehaviour>() != null) continue;
+            if (c.GetComponentInParent<ShadowEnemy>() != null) continue;
+            if (cachedCabinRoot != null && c.transform.IsChildOf(cachedCabinRoot))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static Vector2 ComputeInteriorCentroidUV()
+    {
+        if (furnitureBoxes.Count > 0)
+        {
+            float sumU = 0f;
+            float sumV = 0f;
+            for (int i = 0; i < furnitureBoxes.Count; i++)
+            {
+                sumU += (furnitureBoxes[i].minU + furnitureBoxes[i].maxU) * 0.5f;
+                sumV += (furnitureBoxes[i].minV + furnitureBoxes[i].maxV) * 0.5f;
+            }
+            return new Vector2(sumU / furnitureBoxes.Count, sumV / furnitureBoxes.Count);
+        }
+
+        return new Vector2((houseMinU + houseMaxU) * 0.5f, (houseMinV + houseMaxV) * 0.5f);
     }
 
     private static void CollectCabinFurnitureBoxes(Transform cabinRoot)
@@ -1139,21 +1369,34 @@ public static class CabinNavigationGrid
             basisOrigin.z + gridRight.z * u + gridForward.z * v);
     }
 
-    private static bool TryFindNearestWalkableCell(int cx, int cz, int maxRadius, out int outX, out int outZ)
+    private static bool TryFindNearestWalkableCell(Vector3 originWorld, int cx, int cz, int maxRadius, out int outX, out int outZ)
     {
+        int waterLayer = LayerMask.NameToLayer("Water");
+        Vector3 originFlat = new Vector3(originWorld.x, cabinFloorY, originWorld.z);
+
         if (walkable[cz * gridWidth + cx])
         {
-            outX = cx;
-            outZ = cz;
-            return true;
+            Vector3 cellW = CellToWorld(cx, cz);
+            originFlat.y = cellW.y;
+            if (IsEdgeClearOfWalls(originFlat, cellW, waterLayer))
+            {
+                outX = cx;
+                outZ = cz;
+                return true;
+            }
         }
 
-        float bestDistSq = float.PositiveInfinity;
-        outX = cx;
-        outZ = cz;
-        bool found = false;
+        float bestClearDistSq = float.PositiveInfinity;
+        int bestClearX = cx;
+        int bestClearZ = cz;
+        bool foundClear = false;
 
-        for (int r = 1; r <= maxRadius; r++)
+        float bestAnyDistSq = float.PositiveInfinity;
+        int bestAnyX = cx;
+        int bestAnyZ = cz;
+        bool foundAny = false;
+
+        for (int r = 0; r <= maxRadius; r++)
         {
             for (int dz = -r; dz <= r; dz++)
             {
@@ -1161,23 +1404,51 @@ public static class CabinNavigationGrid
                 if (nz < 0 || nz >= gridHeight) continue;
                 for (int dx = -r; dx <= r; dx++)
                 {
-                    if (Mathf.Abs(dx) != r && Mathf.Abs(dz) != r) continue;
+                    if (r > 0 && Mathf.Abs(dx) != r && Mathf.Abs(dz) != r) continue;
                     int nx = cx + dx;
                     if (nx < 0 || nx >= gridWidth) continue;
                     if (!walkable[nz * gridWidth + nx]) continue;
 
-                    float dSq = dx * dx + dz * dz;
-                    if (dSq < bestDistSq)
+                    Vector3 cellW = CellToWorld(nx, nz);
+                    float dSq = (cellW.x - originWorld.x) * (cellW.x - originWorld.x)
+                                + (cellW.z - originWorld.z) * (cellW.z - originWorld.z);
+
+                    if (dSq < bestAnyDistSq)
                     {
-                        bestDistSq = dSq;
-                        outX = nx;
-                        outZ = nz;
-                        found = true;
+                        bestAnyDistSq = dSq;
+                        bestAnyX = nx;
+                        bestAnyZ = nz;
+                        foundAny = true;
+                    }
+
+                    // Strictly prefer cells on the SAME side of any wall as originWorld (never snap through a brick wall!)
+                    originFlat.y = cellW.y;
+                    if (dSq < bestClearDistSq && IsEdgeClearOfWalls(originFlat, cellW, waterLayer))
+                    {
+                        bestClearDistSq = dSq;
+                        bestClearX = nx;
+                        bestClearZ = nz;
+                        foundClear = true;
                     }
                 }
             }
-            if (found) return true;
+            if (foundClear)
+            {
+                outX = bestClearX;
+                outZ = bestClearZ;
+                return true;
+            }
         }
+
+        if (foundAny)
+        {
+            outX = bestAnyX;
+            outZ = bestAnyZ;
+            return true;
+        }
+
+        outX = cx;
+        outZ = cz;
         return false;
     }
 

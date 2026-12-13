@@ -122,6 +122,9 @@ public class BoatController : MonoBehaviour
 
     private float throttleInput;
     private float steerInput;
+    private bool botControlActive;
+    private float botThrottleInput;
+    private float botSteerInput;
     private float currentSpeed;
     private float currentTurnRate;
     private float turnRateVelocity;
@@ -546,6 +549,20 @@ public class BoatController : MonoBehaviour
         }
     }
 
+    public void SetBotBoatInput(float throttle, float steer)
+    {
+        botControlActive = true;
+        botThrottleInput = Mathf.Clamp(throttle, -1f, 1f);
+        botSteerInput = Mathf.Clamp(steer, -1f, 1f);
+    }
+
+    public void ClearBotBoatInput()
+    {
+        botControlActive = false;
+        botThrottleInput = 0f;
+        botSteerInput = 0f;
+    }
+
     private void HandleAboardInputAndPrompts()
     {
         // Clear, forgiving [E] to exit boat onto Blackwater Pier or Lighthouse Island Dock
@@ -573,7 +590,6 @@ public class BoatController : MonoBehaviour
             {
                 deckLocalPos = helmSeat != null ? helmSeat.localPosition : defaultHelmSeatLocalPos;
                 ResetPlayerWalkAnimator();
-                DeadweightHUD.Instance?.ShowNotification("At the Helm — [W/A/S/D] Steer Boat   |   [C] Walk Deck   |   [F] Pick Up Item", 2.4f);
             }
             else
             {
@@ -583,7 +599,6 @@ public class BoatController : MonoBehaviour
                 deckLocalPos.x = Mathf.Clamp(deckLocalPos.x, deckBoundsX.x, deckBoundsX.y);
                 deckLocalPos.z = Mathf.Clamp(deckLocalPos.z, deckBoundsZ.x, deckBoundsZ.y);
                 deckLocalPos.y = deckFloorY;
-                DeadweightHUD.Instance?.ShowNotification("Walking on Deck — [W/A/S/D] Move   |   [F] Pick Up Item   |   [C] Take Helm", 2.6f);
             }
         }
 
@@ -595,8 +610,8 @@ public class BoatController : MonoBehaviour
         }
         else if (isDrivingBoat)
         {
-            throttleInput = Input.GetAxis("Vertical");
-            steerInput = Input.GetAxis("Horizontal");
+            throttleInput = botControlActive ? botThrottleInput : Input.GetAxis("Vertical");
+            steerInput = botControlActive ? botSteerInput : Input.GetAxis("Horizontal");
             ResetPlayerWalkAnimator();
         }
         else
@@ -764,12 +779,6 @@ public class BoatController : MonoBehaviour
                 "<color=#FFD58A><b>Foreman Vance:</b></color> \"Hold on! You forgot your Fish Cooler—it's sitting on the table. Grab it [E] and bring it aboard or you won't be able to store any fish out there!\"",
                 6.2f);
         }
-        else
-        {
-            DeadweightHUD.Instance?.ShowNotification(
-                "Aboard the Boat! [W/A/S/D] Steer  |  [C] Walk Deck  |  [F] Pick Up Item  |  [RMB+LMB] Shoot  |  [E] near Pier to Exit.",
-                4.2f);
-        }
     }
 
     public void DisembarkBoat()
@@ -782,6 +791,9 @@ public class BoatController : MonoBehaviour
         isPlayerAboard = false;
         isDrivingBoat = true;
         usingOrbitCamAboard = false;
+        botControlActive = false;
+        botThrottleInput = 0f;
+        botSteerInput = 0f;
         throttleInput = 0f;
         steerInput = 0f;
         currentSpeed = 0f;

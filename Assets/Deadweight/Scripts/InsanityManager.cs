@@ -509,6 +509,7 @@ public class InsanityManager : MonoBehaviour
         }
 
         UpdateUI();
+        DeadweightAutoSave.SaveCurrentRunIfSafe(forceImmediate: true);
         return dailyWage;
     }
 
@@ -617,6 +618,7 @@ public class InsanityManager : MonoBehaviour
         }
 
         sunsetTransitionCoroutine = null;
+        DeadweightAutoSave.SaveCurrentRunIfSafe(forceImmediate: true);
     }
 
     public void SleepToNextDay()
@@ -1356,6 +1358,48 @@ public class InsanityManager : MonoBehaviour
         UpdateUI();
     }
 
+    /// <summary>Developer Auto-Play bot helper: sets Sanity % directly without side-effects (e.g., to shape Ending 1/2/3).</summary>
+    public void SetSanityPercentExactForBot(float sanityPercent)
+    {
+        float clamped = Mathf.Clamp(sanityPercent, 0f, maxInsanity);
+        insanity = Mathf.Clamp(maxInsanity - clamped, 0f, maxInsanity);
+        if (insanity < maxInsanity) peakReached = false;
+        SyncBlackwaterLoopDayAndSanity();
+        OnInsanityChanged?.Invoke(insanity);
+        UpdateUI();
+    }
+
+    /// <summary>Developer Auto-Play bot helper: jumps straight into Day 5 Sunset ready to hook & fight the Boss.</summary>
+    public void PrepareDay5BossForBot(float startingSanityPercent = 85f)
+    {
+        if (bedSequenceCoroutine != null) { StopCoroutine(bedSequenceCoroutine); bedSequenceCoroutine = null; isBedSequenceActive = false; }
+        if (sunsetTransitionCoroutine != null) { StopCoroutine(sunsetTransitionCoroutine); sunsetTransitionCoroutine = null; }
+        BlackwaterInputGuard.IsCameraTransitionActive = false;
+
+        currentDay = totalDays;
+        currentPhase = DailyPhase.Sunset_QuestActive;
+        quotaMetToday = false;
+        questTurnedInToday = false;
+        bossHooked = false;
+        bossDefeated = false;
+        peaceRestored = false;
+        sanityAtBossDefeat = -1f;
+        peakReached = false;
+        RollTargetCatchesForCurrentDay();
+        catchesToday = targetCatchesToday; // Ready for IsBossCatchReady!
+        insanity = Mathf.Clamp(maxInsanity - Mathf.Clamp(startingSanityPercent, 5f, maxInsanity), 0f, maxInsanity);
+
+        currentTimeOfDay = 1f;
+        targetTimeOfDay = 1f;
+        ApplyAtmosphereImmediate(updateGI: true);
+        if (enemySpawner != null) enemySpawner.ClearAllEnemies();
+        BlackwaterLoopManager.Instance?.ResetDailyFlags();
+        BlackwaterLoopManager.Instance?.SetStoryUnlocksImmediate(gun: true, pills: true, spotlight: true);
+        SyncBlackwaterLoopDayAndSanity();
+        ApplyTutorialStateForDay();
+        UpdateUI();
+    }
+
     public void RestoreFromDay3Checkpoint()
     {
         currentDay = 3;
@@ -1378,6 +1422,99 @@ public class InsanityManager : MonoBehaviour
         ApplyTutorialStateForDay();
         ApplyAtmosphereImmediate();
         (FishBoxChest.Instance ?? FindAnyObjectByType<FishBoxChest>())?.PlaceOnDefaultTable();
+        UpdateUI();
+    }
+
+    /// <summary>Restores full day/phase/quota/sanity/boss state from DeadweightAutoSave.</summary>
+    public void RestoreFromAutoSave(
+        int day,
+        DailyPhase phase,
+        int catchesTodayVal,
+        int targetCatchesTodayVal,
+        int totalCatchesVal,
+        bool quotaMet,
+        bool questTurnedIn,
+        float insanityVal,
+        bool bossDefeatedFlag,
+        bool peaceRestoredFlag)
+    {
+        if (bedSequenceCoroutine != null) { StopCoroutine(bedSequenceCoroutine); bedSequenceCoroutine = null; isBedSequenceActive = false; }
+        if (sunsetTransitionCoroutine != null) { StopCoroutine(sunsetTransitionCoroutine); sunsetTransitionCoroutine = null; }
+        BlackwaterInputGuard.IsCameraTransitionActive = false;
+
+        currentDay = Mathf.Clamp(day, 1, Mathf.Max(1, totalDays));
+        currentPhase = phase;
+        catchesToday = Mathf.Max(0, catchesTodayVal);
+        RollTargetCatchesForCurrentDay();
+        if (targetCatchesTodayVal > 0) targetCatchesToday = targetCatchesTodayVal;
+        totalCatches = Mathf.Max(catchesToday, totalCatchesVal);
+        quotaMetToday = quotaMet;
+        questTurnedInToday = questTurnedIn;
+        insanity = Mathf.Clamp(insanityVal, 0f, maxInsanity);
+        peakReached = insanity >= maxInsanity;
+        bossHooked = false;
+        bossDefeated = bossDefeatedFlag;
+        peaceRestored = peaceRestoredFlag;
+        sanityAtBossDefeat = bossDefeatedFlag ? SanityPercent : -1f;
+
+        currentTimeOfDay = phase switch
+        {
+            DailyPhase.Morning_FreeRoam => 0f,
+            DailyPhase.Sunset_QuestActive => 1f,
+            DailyPhase.Night_TurnInRequired => 2f,
+            DailyPhase.Night_ReadyToSleep => 2f,
+            _ => 0f
+        };
+        targetTimeOfDay = currentTimeOfDay;
+
+        if (enemySpawner != null) enemySpawner.ClearAllEnemies();
+        SyncBlackwaterLoopDayAndSanity();
+        ApplyTutorialStateForDay();
+        ApplyAtmosphereImmediate(updateGI: true);
+        UpdateUI();
+    }
+
+    /// <summary>
+    /// Keeps the developer cleanly on Day 5 Morning Free Roam after completing an ending while the
+    /// Developer Panel is open, preserving gear & unlocks while resetting Day 5 boss/basement/ending state
+    /// so all 3 endings can be played back-to-back without returning to the Main Menu.
+    /// </summary>
+    public void PrepareDay5MorningForDevTesting()
+    {
+        if (bedSequenceCoroutine != null) { StopCoroutine(bedSequenceCoroutine); bedSequenceCoroutine = null; isBedSequenceActive = false; }
+        if (sunsetTransitionCoroutine != null) { StopCoroutine(sunsetTransitionCoroutine); sunsetTransitionCoroutine = null; }
+        BlackwaterInputGuard.IsCameraTransitionActive = false;
+
+        // Clear any leftover bosses or shadow enemies cleanly
+        for (int i = BossEnemy.ActiveBosses.Count - 1; i >= 0; i--)
+        {
+            BossEnemy b = BossEnemy.ActiveBosses[i];
+            if (b != null) Destroy(b.gameObject);
+        }
+        if (enemySpawner != null) enemySpawner.ClearAllEnemies();
+
+        currentDay = totalDays;
+        currentPhase = DailyPhase.Morning_FreeRoam;
+        quotaMetToday = false;
+        questTurnedInToday = false;
+        catchesToday = 0;
+        bossHooked = false;
+        bossDefeated = false;
+        peaceRestored = false;
+        sanityAtBossDefeat = -1f;
+        peakReached = false;
+        RollTargetCatchesForCurrentDay();
+        insanity = Mathf.Clamp(maxInsanity - 85f, 0f, maxInsanity);
+
+        currentTimeOfDay = 0f;
+        targetTimeOfDay = 0f;
+
+        BlackwaterLoopManager.Instance?.ResetDailyFlags();
+        BlackwaterLoopManager.Instance?.SetStoryUnlocksImmediate(gun: true, pills: true, spotlight: true);
+        SyncBlackwaterLoopDayAndSanity();
+        ApplyTutorialStateForDay();
+        ApplyAtmosphereImmediate(updateGI: true);
+        DeadweightHUD.Instance?.SetSanityVisible(true);
         UpdateUI();
     }
 

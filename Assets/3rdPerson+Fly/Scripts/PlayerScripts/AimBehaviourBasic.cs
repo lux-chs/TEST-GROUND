@@ -22,9 +22,12 @@ public class AimBehaviourBasic : GenericBehaviour
     [Header("Aim Pitch Alignment")]
     [Tooltip("Drag mixamorig:Spine1 or mixamorig:Spine2 here from the character hierarchy.")]
     public Transform spineBone;                                           // Spine bone to rotate vertically with camera pitch.
+    [Tooltip("Clockwise body yaw offset (degrees) so UpperBody RifleAimIdle aims straight at the crosshair.")]
+    public float aimBodyYawOffset = 44f;                                  // Restores RifleAimIdle's bladed hip stance stripped by UpperBody mask.
     [Range(0.1f, 1.5f)]
     public float pitchWeight = 0.8f;                                      // How strongly the spine tilts with camera angle.
-    public bool invertPitch = true;                                       // Invert to ensure looking up bends the spine up.
+    public bool useCameraRightPitch = true;                               // Pitch around flattened camera right (zero sideways roll & rig-independent).
+    public bool invertPitch = true;                                       // Legacy local-axis pitch toggle (used only if useCameraRightPitch is false).
     public enum PitchAxis { X, Y, Z }
     public PitchAxis bonePitchAxis = PitchAxis.X;                         // Bone local axis that bends forward/backward.
 
@@ -32,7 +35,14 @@ public class AimBehaviourBasic : GenericBehaviour
     private int upperBodyLayerIndex = -1;                                 // Animator layer index for UpperBody (RifleAim).
     private float upperBodyLayerWeight;                                   // Smoothed UpperBody layer blend weight.
     private bool aim;                                                     // State boolean for aim.
+    private bool botForceAim;                                             // Optional developer Auto-Play bot ADS override.
     public bool IsAiming => aim;
+    public float UpperBodyAimWeight => upperBodyLayerWeight;
+
+    public void SetBotForceAim(bool forceAim)
+    {
+        botForceAim = forceAim;
+    }
     private HotbarManager hotbarManager;
     private Texture2D runtimeReticleTex;
 
@@ -112,7 +122,7 @@ public class AimBehaviourBasic : GenericBehaviour
             return;
         }
 
-        bool wantsAim = (Input.GetAxisRaw(aimButton) != 0) || Input.GetMouseButton(1);
+        bool wantsAim = botForceAim || (Input.GetAxisRaw(aimButton) != 0) || Input.GetMouseButton(1);
 
         // Activate aim cleanly (synchronous — eliminates coroutine races and stale behaviour locks in the boat)
         if (wantsAim && !aim)
@@ -251,43 +261,67 @@ public class AimBehaviourBasic : GenericBehaviour
         Rotating();
     }
 
-    // Rotate the player horizontally to face camera view.
+    // Rotate the player horizontally into a bladed rifleman stance aligned with the camera aim direction.
     void Rotating()
     {
+        if (behaviourManager == null || behaviourManager.playerCamera == null || behaviourManager.GetCamScript == null)
+            return;
+
         Vector3 forward = behaviourManager.playerCamera.TransformDirection(Vector3.forward);
         forward.y = 0.0f;
         forward = forward.normalized;
 
-        Quaternion targetRotation = Quaternion.Euler(0, behaviourManager.GetCamScript.GetH, 0);
-        float minSpeed = Quaternion.Angle(transform.rotation, targetRotation) * aimTurnSmoothing;
+        // UpperBody layer uses an AvatarMask with Root=0, stripping RifleAimIdle's +40° bladed hip yaw.
+        // Apply aimBodyYawOffset (scaled by upperBodyLayerWeight) so the hands, head, and rifle aim straight at the crosshair.
+        float aimBlend = upperBodyLayerIndex >= 0 ? Mathf.Clamp01(upperBodyLayerWeight) : 1f;
+        float stanceYaw = aimBodyYawOffset * aimBlend;
+        Quaternion targetRotation = Quaternion.Euler(0f, behaviourManager.GetCamScript.GetH + stanceYaw, 0f);
+        float angleDelta = Quaternion.Angle(transform.rotation, targetRotation);
+        float turnRate = Mathf.Max(angleDelta * aimTurnSmoothing, 10f);
 
         behaviourManager.SetLastDirection(forward);
-        transform.rotation = Quaternion.Slerp(transform.rotation, targetRotation, minSpeed * Time.deltaTime);
+        transform.rotation = Quaternion.Slerp(transform.rotation, targetRotation, Mathf.Clamp01(turnRate * Time.deltaTime));
     }
 
     // Tilts the upper spine bone up and down to match camera pitch.
     void ApplyVerticalSpinePitch()
     {
-        if (spineBone == null || behaviourManager.playerCamera == null)
+        if (spineBone == null || behaviourManager == null || behaviourManager.playerCamera == null)
             return;
 
         float camPitch = behaviourManager.playerCamera.transform.eulerAngles.x;
 
-        // Wrap angle from [0, 360] to [-180, 180]
+        // Wrap angle from [0, 360] to [-180, 180] (negative = looking up, positive = looking down)
         if (camPitch > 180f) camPitch -= 360f;
+        camPitch = Mathf.Clamp(camPitch, -55f, 55f);
 
-        // Invert pitch direction
+        float blend = upperBodyLayerIndex >= 0 ? Mathf.Clamp01(upperBodyLayerWeight) : 1f;
+
+        if (useCameraRightPitch)
+        {
+            Vector3 camFlatForward = behaviourManager.playerCamera.forward;
+            camFlatForward.y = 0f;
+            if (camFlatForward.sqrMagnitude < 0.0001f) camFlatForward = transform.forward;
+            camFlatForward.Normalize();
+
+            // World-space pitch around flattened camera right: negative camPitch tilts upward, positive tilts downward,
+            // with zero sideways roll even while the torso is bladed for ADS.
+            Vector3 camRight = Vector3.Cross(Vector3.up, camFlatForward).normalized;
+            float calculatedAngle = camPitch * pitchWeight * blend;
+            spineBone.rotation = Quaternion.AngleAxis(calculatedAngle, camRight) * spineBone.rotation;
+            return;
+        }
+
+        // Legacy local-axis pitch fallback
         if (invertPitch) camPitch = -camPitch;
+        float legacyAngle = camPitch * pitchWeight * blend;
 
-        float calculatedAngle = camPitch * pitchWeight;
-
-        // Apply pitch around chosen bone axis
         Vector3 pitchEuler = Vector3.zero;
         switch (bonePitchAxis)
         {
-            case PitchAxis.X: pitchEuler = new Vector3(calculatedAngle, 0f, 0f); break;
-            case PitchAxis.Y: pitchEuler = new Vector3(0f, calculatedAngle, 0f); break;
-            case PitchAxis.Z: pitchEuler = new Vector3(0f, 0f, calculatedAngle); break;
+            case PitchAxis.X: pitchEuler = new Vector3(legacyAngle, 0f, 0f); break;
+            case PitchAxis.Y: pitchEuler = new Vector3(0f, legacyAngle, 0f); break;
+            case PitchAxis.Z: pitchEuler = new Vector3(0f, 0f, legacyAngle); break;
         }
 
         spineBone.localRotation *= Quaternion.Euler(pitchEuler);

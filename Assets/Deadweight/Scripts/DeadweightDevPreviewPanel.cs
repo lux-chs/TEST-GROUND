@@ -59,9 +59,35 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
     private TextMeshProUGUI timeScaleLabel;
     private GameObject cutscenesListRoot;
     private GameObject animationsListRoot;
+    private GameObject botCheatListRoot;
     private Image cutscenesTabBg;
     private Image animationsTabBg;
+    private Image botCheatTabBg;
     private ScrollRect scenarioScrollRect;
+
+    // Bot / Cheat tab live controls
+    private TextMeshProUGUI botStatusLabel;
+    private TextMeshProUGUI botFullGameBtnLabel;
+    private Image botFullGameBtnImg;
+    private TextMeshProUGUI botAutoFireBtnLabel;
+    private Image botAutoFireBtnImg;
+    private TextMeshProUGUI botAutoMoveBtnLabel;
+    private Image botAutoMoveBtnImg;
+    private TextMeshProUGUI botGodModeBtnLabel;
+    private Image botGodModeBtnImg;
+    private TextMeshProUGUI botEnding1Label;
+    private Image botEnding1Img;
+    private TextMeshProUGUI botEnding2Label;
+    private Image botEnding2Img;
+    private TextMeshProUGUI botEnding3Label;
+    private Image botEnding3Img;
+
+    private enum CategoryTab
+    {
+        Cutscenes,
+        Animations,
+        BotCheat
+    }
 
     private bool isPanelOpen;
     private bool hiddenDuringCutscene;
@@ -210,7 +236,9 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
     {
         if (BlackwaterIntroUI.Instance != null && BlackwaterIntroUI.Instance.IsPlaying) return true;
         if (CutsceneDialogueManager.Instance != null && CutsceneDialogueManager.Instance.IsPlayingCutscene) return true;
-        if (GraveEpilogueCutscene.Instance != null && GraveEpilogueCutscene.Instance.IsPlaying) return true;
+        if (GraveEpilogueCutscene.Instance != null
+            && GraveEpilogueCutscene.Instance.IsPlaying
+            && !GraveEpilogueCutscene.Instance.IsEndingCardVisible) return true;
         if (LeviathanAmbushCutscene.Instance != null && LeviathanAmbushCutscene.Instance.IsPlaying) return true;
         if (ItemUnlockCutscene.Instance != null && ItemUnlockCutscene.Instance.IsPlaying) return true;
         if (BasementDoor.IsAnyCutscenePlaying) return true;
@@ -1037,7 +1065,17 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
             ? "Gameplay Cam"
             : (isFreeCamParked ? "<color=#7EE8A8>FREE CAM PARKED (Drive Player)</color>" : "<color=#7AD7F0>FREE CAM FLYING ([RMB]+WASD+EQ)</color>");
 
-        statusLabel.text = $"{stateInfo}\nCam: {camState}";
+        DeadweightAutoPlayBot bot = DeadweightAutoPlayBot.Instance;
+        if (bot != null && bot.IsAnyBotModeActive)
+        {
+            statusLabel.text = $"{stateInfo}\n<color=#7EE8A8>BOT: {bot.CurrentActionStatus}</color>";
+        }
+        else
+        {
+            statusLabel.text = $"{stateInfo}\nCam: {camState}";
+        }
+
+        RefreshBotCheatUI();
     }
 
     private void RefreshFreeCamButtonLabels()
@@ -1142,10 +1180,11 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
         CreateActionButton(speedRow.transform, "1.0x", new Color(0.20f, 0.42f, 0.30f, 1f), 0f, 28f, () => SetDevTimeScale(1f), flex: 1f);
         CreateFullButton(panelRoot.transform, "REPLAY CURRENT SCENARIO", new Color(0.42f, 0.32f, 0.16f, 1f), 30f, ReplayLastScenario);
 
-        // SEPARATED TABS: [CUTSCENES] vs [ANIMATIONS & SCENES]
-        GameObject tabRow = CreateRow(panelRoot.transform, "CategoryTabsRow", 34f, 6f);
-        cutscenesTabBg = CreateTabButton(tabRow.transform, "CUTSCENES", () => SelectCategoryTab(cutscenes: true));
-        animationsTabBg = CreateTabButton(tabRow.transform, "ANIMATIONS", () => SelectCategoryTab(cutscenes: false));
+        // SEPARATED TABS: [CUTSCENES] vs [ANIMATIONS] vs [BOT / CHEAT]
+        GameObject tabRow = CreateRow(panelRoot.transform, "CategoryTabsRow", 34f, 5f);
+        cutscenesTabBg = CreateTabButton(tabRow.transform, "CUTSCENES", () => SelectCategoryTab(CategoryTab.Cutscenes));
+        animationsTabBg = CreateTabButton(tabRow.transform, "ANIMATIONS", () => SelectCategoryTab(CategoryTab.Animations));
+        botCheatTabBg = CreateTabButton(tabRow.transform, "BOT / CHEAT", () => SelectCategoryTab(CategoryTab.BotCheat));
 
         GameObject scrollObj = new GameObject("ScenarioScroll");
         scrollObj.transform.SetParent(panelRoot.transform, false);
@@ -1232,23 +1271,190 @@ public class DeadweightDevPreviewPanel : MonoBehaviour
             ("Reset & Heal Player on Pier", PreviewScenario.ResetToPierHealthy, new Color(0.22f, 0.40f, 0.26f, 1f)),
         });
 
-        SelectCategoryTab(cutscenes: true);
+        // Container 3: AUTO-PLAY BOT / CHEATS TAB
+        botCheatListRoot = CreateTabListContainer(content.transform, "BotCheatList");
+        BuildBotCheatTabUI(botCheatListRoot.transform);
+
+        SelectCategoryTab(CategoryTab.Cutscenes);
         RefreshFreeCamButtonLabels();
+        RefreshBotCheatUI();
     }
 
-    private void SelectCategoryTab(bool cutscenes)
+    private void BuildBotCheatTabUI(Transform parent)
     {
-        if (cutscenesListRoot != null) cutscenesListRoot.SetActive(cutscenes);
-        if (animationsListRoot != null) animationsListRoot.SetActive(!cutscenes);
+        CreateSectionHeader(parent, "AUTO-PLAY BOT STATUS");
+        GameObject botStatusBox = new GameObject("BotStatusBox");
+        botStatusBox.transform.SetParent(parent, false);
+        LayoutElement bsLe = botStatusBox.AddComponent<LayoutElement>();
+        bsLe.preferredHeight = 46f;
+        bsLe.minHeight = 46f;
+        Image bsBg = botStatusBox.AddComponent<Image>();
+        bsBg.color = new Color(0.05f, 0.08f, 0.11f, 0.92f);
+        botStatusLabel = CreateText(botStatusBox.transform, "BotStatusTxt", "Bot: IDLE", 12.5f, TextAlignmentOptions.Left, new Color(0.86f, 0.94f, 0.96f));
+        botStatusLabel.rectTransform.offsetMin = new Vector2(8f, 3f);
+        botStatusLabel.rectTransform.offsetMax = new Vector2(-8f, -3f);
+
+        CreateSectionHeader(parent, "BOT COMBAT & AUTOMATION TOGGLES");
+        botFullGameBtnLabel = CreateFullButton(parent, "AUTO-PLAY FULL GAME: OFF", new Color(0.18f, 0.44f, 0.30f, 1f), 36f, () =>
+        {
+            DeadweightAutoPlayBot bot = DeadweightAutoPlayBot.GetOrCreate();
+            bot.SetAutoFinishGame(!bot.AutoFinishGameEnabled);
+            RefreshBotCheatUI();
+        });
+        botFullGameBtnImg = botFullGameBtnLabel.transform.parent.GetComponent<Image>();
+
+        GameObject combatToggleRow = CreateRow(parent, "CombatTogglesRow", 34f, 6f);
+        botAutoFireBtnLabel = CreateActionButton(combatToggleRow.transform, "AUTO FIRE: OFF", new Color(0.46f, 0.22f, 0.20f, 1f), 0f, 34f, () =>
+        {
+            DeadweightAutoPlayBot bot = DeadweightAutoPlayBot.GetOrCreate();
+            bot.SetAutoFire(!bot.AutoFireEnabled);
+            RefreshBotCheatUI();
+        }, flex: 1f);
+        botAutoFireBtnImg = botAutoFireBtnLabel.transform.parent.GetComponent<Image>();
+
+        botAutoMoveBtnLabel = CreateActionButton(combatToggleRow.transform, "AUTO MOVE: OFF", new Color(0.20f, 0.34f, 0.48f, 1f), 0f, 34f, () =>
+        {
+            DeadweightAutoPlayBot bot = DeadweightAutoPlayBot.GetOrCreate();
+            bot.SetAutoMove(!bot.AutoMoveEnabled);
+            RefreshBotCheatUI();
+        }, flex: 1f);
+        botAutoMoveBtnImg = botAutoMoveBtnLabel.transform.parent.GetComponent<Image>();
+
+        botGodModeBtnLabel = CreateFullButton(parent, "BOT GOD MODE + INF AMMO: ON", new Color(0.36f, 0.30f, 0.16f, 1f), 31f, () =>
+        {
+            DeadweightAutoPlayBot bot = DeadweightAutoPlayBot.GetOrCreate();
+            bot.SetBotGodModeAndInfAmmo(!bot.BotGodModeAndInfAmmo);
+            RefreshBotCheatUI();
+        });
+        botGodModeBtnImg = botGodModeBtnLabel.transform.parent.GetComponent<Image>();
+
+        CreateSectionHeader(parent, "CHOOSE TARGET ENDING FOR BOT");
+        botEnding1Label = CreateFullButton(parent, "ENDING 1: CLEAR WATERS  [SELECTED]", new Color(0.22f, 0.46f, 0.34f, 1f), 34f, () =>
+        {
+            DeadweightAutoPlayBot.GetOrCreate().SetTargetEnding(DeadweightAutoPlayBot.TargetEnding.Ending1_ClearWaters);
+            RefreshBotCheatUI();
+        });
+        botEnding1Img = botEnding1Label.transform.parent.GetComponent<Image>();
+
+        botEnding2Label = CreateFullButton(parent, "ENDING 2: THE PILL'S LIE  (Sanity < 50%)", new Color(0.48f, 0.36f, 0.16f, 1f), 34f, () =>
+        {
+            DeadweightAutoPlayBot.GetOrCreate().SetTargetEnding(DeadweightAutoPlayBot.TargetEnding.Ending2_ThePillsLie);
+            RefreshBotCheatUI();
+        });
+        botEnding2Img = botEnding2Label.transform.parent.GetComponent<Image>();
+
+        botEnding3Label = CreateFullButton(parent, "ENDING 3: CONSUMED BY DEEP  (0% Sanity)", new Color(0.48f, 0.16f, 0.20f, 1f), 34f, () =>
+        {
+            DeadweightAutoPlayBot.GetOrCreate().SetTargetEnding(DeadweightAutoPlayBot.TargetEnding.Ending3_ConsumedByTheDeep);
+            RefreshBotCheatUI();
+        });
+        botEnding3Img = botEnding3Label.transform.parent.GetComponent<Image>();
+
+        CreateSectionHeader(parent, "QUICK BOT LAUNCH");
+        CreateFullButton(parent, "SKIP TO DAY 5 BOSS & RUN BOT", new Color(0.46f, 0.20f, 0.38f, 1f), 35f, () =>
+        {
+            DeadweightAutoPlayBot.GetOrCreate().StartDay5BossRunWithBot();
+            RefreshBotCheatUI();
+        });
+
+        TextMeshProUGUI botHint = CreateLayoutText(
+            parent,
+            "BotHint",
+            "Auto Fire & Auto Move can be toggled separately or together.\nClosing Dev Panel keeps the Bot running — press [F8] anytime to stop/resume.",
+            11.5f,
+            FontStyles.Normal,
+            new Color(0.74f, 0.82f, 0.88f),
+            0f,
+            34f);
+        botHint.alignment = TextAlignmentOptions.Center;
+        botHint.textWrappingMode = TextWrappingModes.Normal;
+    }
+
+    private void RefreshBotCheatUI()
+    {
+        if (botStatusLabel == null) return;
+
+        DeadweightAutoPlayBot bot = DeadweightAutoPlayBot.Instance;
+        bool fullOn = bot != null && bot.AutoFinishGameEnabled;
+        bool fireOn = bot != null && bot.AutoFireEnabled;
+        bool moveOn = bot != null && bot.AutoMoveEnabled;
+        bool godOn = bot == null || bot.BotGodModeAndInfAmmo;
+        DeadweightAutoPlayBot.TargetEnding end = bot != null
+            ? bot.SelectedEnding
+            : DeadweightAutoPlayBot.TargetEnding.Ending1_ClearWaters;
+
+        InsanityManager mgr = InsanityManager.Instance;
+        string dayStr = mgr != null ? $"Day {mgr.currentDay}/{mgr.totalDays} | Sanity {Mathf.RoundToInt(mgr.SanityPercent)}%" : "Day N/A";
+        string stateStr = bot != null ? bot.CurrentActionStatus : "IDLE";
+        botStatusLabel.text = $"<b>State:</b> {stateStr}\n<b>Run:</b> {dayStr} | Enemies: {ShadowEnemy.ActiveEnemies.Count} | Boss: {BossEnemy.ActiveBosses.Count}";
+
+        UpdateToggleButtonVisual(botFullGameBtnLabel, botFullGameBtnImg,
+            fullOn ? "AUTO-PLAY FULL GAME: ON  [F8]" : "AUTO-PLAY FULL GAME: OFF",
+            fullOn ? new Color(0.24f, 0.68f, 0.42f, 1f) : new Color(0.26f, 0.34f, 0.38f, 1f));
+
+        UpdateToggleButtonVisual(botAutoFireBtnLabel, botAutoFireBtnImg,
+            fireOn ? "AUTO FIRE: ON" : "AUTO FIRE: OFF",
+            fireOn ? new Color(0.76f, 0.28f, 0.24f, 1f) : new Color(0.30f, 0.24f, 0.26f, 1f));
+
+        UpdateToggleButtonVisual(botAutoMoveBtnLabel, botAutoMoveBtnImg,
+            moveOn ? "AUTO MOVE: ON" : "AUTO MOVE: OFF",
+            moveOn ? new Color(0.24f, 0.56f, 0.78f, 1f) : new Color(0.24f, 0.28f, 0.34f, 1f));
+
+        UpdateToggleButtonVisual(botGodModeBtnLabel, botGodModeBtnImg,
+            godOn ? "BOT GOD MODE + INF AMMO: ON" : "BOT GOD MODE + INF AMMO: OFF",
+            godOn ? new Color(0.58f, 0.48f, 0.20f, 1f) : new Color(0.26f, 0.26f, 0.30f, 1f));
+
+        bool e1 = end == DeadweightAutoPlayBot.TargetEnding.Ending1_ClearWaters;
+        bool e2 = end == DeadweightAutoPlayBot.TargetEnding.Ending2_ThePillsLie;
+        bool e3 = end == DeadweightAutoPlayBot.TargetEnding.Ending3_ConsumedByTheDeep;
+
+        UpdateToggleButtonVisual(botEnding1Label, botEnding1Img,
+            e1 ? ">> ENDING 1: CLEAR WATERS  [SELECTED]" : "ENDING 1: CLEAR WATERS  (Sanity >= 50%)",
+            e1 ? new Color(0.24f, 0.66f, 0.44f, 1f) : new Color(0.22f, 0.30f, 0.28f, 1f));
+
+        UpdateToggleButtonVisual(botEnding2Label, botEnding2Img,
+            e2 ? ">> ENDING 2: THE PILL'S LIE  [SELECTED]" : "ENDING 2: THE PILL'S LIE  (Sanity < 50%)",
+            e2 ? new Color(0.72f, 0.54f, 0.20f, 1f) : new Color(0.32f, 0.28f, 0.22f, 1f));
+
+        UpdateToggleButtonVisual(botEnding3Label, botEnding3Img,
+            e3 ? ">> ENDING 3: CONSUMED BY DEEP  [SELECTED]" : "ENDING 3: CONSUMED BY DEEP  (0% Sanity)",
+            e3 ? new Color(0.72f, 0.22f, 0.26f, 1f) : new Color(0.34f, 0.20f, 0.24f, 1f));
+    }
+
+    private static void UpdateToggleButtonVisual(TextMeshProUGUI label, Image img, string text, Color color)
+    {
+        if (label != null) label.text = text;
+        if (img != null)
+        {
+            Color effective = BlackwaterUITheme.ButtonNormal != null
+                ? new Color(Mathf.Clamp01(color.r + 0.25f), Mathf.Clamp01(color.g + 0.25f), Mathf.Clamp01(color.b + 0.25f), 1f)
+                : color;
+            img.color = effective;
+            UIButtonHoverFX fx = img.GetComponent<UIButtonHoverFX>();
+            if (fx != null) fx.baseColor = effective;
+        }
+    }
+
+    private void SelectCategoryTab(CategoryTab tab)
+    {
+        if (cutscenesListRoot != null) cutscenesListRoot.SetActive(tab == CategoryTab.Cutscenes);
+        if (animationsListRoot != null) animationsListRoot.SetActive(tab == CategoryTab.Animations);
+        if (botCheatListRoot != null) botCheatListRoot.SetActive(tab == CategoryTab.BotCheat);
 
         Color activeCol = new Color(0.32f, 0.54f, 0.72f, 1f);
         Color inactiveCol = new Color(0.18f, 0.22f, 0.28f, 0.92f);
-        if (cutscenesTabBg != null) cutscenesTabBg.color = cutscenes ? activeCol : inactiveCol;
-        if (animationsTabBg != null) animationsTabBg.color = !cutscenes ? activeCol : inactiveCol;
+        if (cutscenesTabBg != null) cutscenesTabBg.color = tab == CategoryTab.Cutscenes ? activeCol : inactiveCol;
+        if (animationsTabBg != null) animationsTabBg.color = tab == CategoryTab.Animations ? activeCol : inactiveCol;
+        if (botCheatTabBg != null) botCheatTabBg.color = tab == CategoryTab.BotCheat ? new Color(0.24f, 0.58f, 0.38f, 1f) : inactiveCol;
 
         if (scenarioScrollRect != null)
         {
             scenarioScrollRect.verticalNormalizedPosition = 1f;
+        }
+
+        if (tab == CategoryTab.BotCheat)
+        {
+            RefreshBotCheatUI();
         }
     }
 

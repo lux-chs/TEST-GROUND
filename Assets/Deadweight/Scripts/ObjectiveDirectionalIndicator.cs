@@ -13,14 +13,19 @@ using UnityEngine.UI;
 public class ObjectiveDirectionalIndicator : MonoBehaviour
 {
     private const int MaxTargets = 6;
-    private const int TrailSampleCount = 28;
-    private const int MoteCount = 14;
-    private const float MaxTrailLength = 19f;
-    private const float TrailStartAhead = 1.65f;
+    private const int TrailSampleCount = 44;
+    private const int MoteCount = 16;
+    private const float MaxTrailLength = 17.5f;
+    private const float TrailStartAhead = 1.35f;
+
+    // High-visibility psychological horror palette (obsidian-blood aura + vivid crimson-scarlet mist + pale bone-ember core)
+    private static readonly Color HorrorAuraColor = new Color(0.08f, 0.01f, 0.02f, 1f);
+    private static readonly Color HorrorCrimsonPrimary = new Color(0.95f, 0.11f, 0.18f, 1f);
+    private static readonly Color HorrorEmberCore = new Color(1.0f, 0.76f, 0.70f, 1f);
 
     [Header("Trail Settings")]
-    public float minShowDistance = 4.2f;
-    public float trailHeightOffset = 0.88f;
+    public float minShowDistance = 3.8f;
+    public float trailHeightOffset = 0.96f;
 
     private struct ObjectiveTarget
     {
@@ -30,16 +35,28 @@ public class ObjectiveDirectionalIndicator : MonoBehaviour
     }
 
     private readonly List<ObjectiveTarget> activeTargets = new List<ObjectiveTarget>(MaxTargets);
+    private readonly List<Vector3> rawPathWaypoints = new List<Vector3>(32);
+    private readonly List<Vector3> smoothedWaypoints = new List<Vector3>(64);
+    private readonly List<Vector3> cachedCabinWaypoints = new List<Vector3>(32);
     private readonly Vector3[] trailPoints = new Vector3[TrailSampleCount];
+    private readonly float[] smoothedHeights = new float[TrailSampleCount];
+    private Vector3 lastPathQueryPlayerPos = new Vector3(9999f, 0f, 9999f);
+    private Vector3 lastPathQueryTargetPos = new Vector3(9999f, 0f, 9999f);
+    private int lastPathQueryMode = -1;
+    private bool lastPathRoutedToMainDoorOut;
+    private float nextPathQueryTime;
 
     // 3D World Trail Visuals
     private GameObject trailRoot;
+    private LineRenderer shadowAuraRibbon;
     private LineRenderer primaryRibbon;
     private LineRenderer innerCoreRibbon;
+    private Material shadowAuraMaterial;
     private Material ribbonMaterial;
     private Material coreMaterial;
     private Material moteMaterial;
     private Material beaconMaterial;
+    private Texture2D proceduralStreakTex;
     private readonly Transform[] motes = new Transform[MoteCount];
     private readonly Renderer[] moteRenderers = new Renderer[MoteCount];
     private readonly Transform[] destinationBeacons = new Transform[MaxTargets];
@@ -73,10 +90,12 @@ public class ObjectiveDirectionalIndicator : MonoBehaviour
     void OnDestroy()
     {
         if (trailRoot != null) Destroy(trailRoot);
+        if (shadowAuraMaterial != null) Destroy(shadowAuraMaterial);
         if (ribbonMaterial != null) Destroy(ribbonMaterial);
         if (coreMaterial != null) Destroy(coreMaterial);
         if (moteMaterial != null) Destroy(moteMaterial);
         if (beaconMaterial != null) Destroy(beaconMaterial);
+        if (proceduralStreakTex != null) Destroy(proceduralStreakTex);
     }
 
     private void BuildDistancePillUI()
@@ -140,39 +159,57 @@ public class ObjectiveDirectionalIndicator : MonoBehaviour
         if (trailShader == null) trailShader = Shader.Find("Universal Render Pipeline/Unlit");
         if (trailShader == null) trailShader = Shader.Find("Unlit/Color");
 
-        ribbonMaterial = new Material(trailShader) { name = "ObjectiveMistRibbon_Mat" };
+        proceduralStreakTex = GenerateHorrorTrailTexture();
+
+        shadowAuraMaterial = new Material(trailShader) { name = "ObjectiveHorrorAura_Mat" };
+        shadowAuraMaterial.color = Color.white;
+        shadowAuraMaterial.mainTexture = proceduralStreakTex;
+
+        ribbonMaterial = new Material(trailShader) { name = "ObjectiveHorrorRibbon_Mat" };
         ribbonMaterial.color = Color.white;
-        coreMaterial = new Material(trailShader) { name = "ObjectiveMistCore_Mat" };
+        ribbonMaterial.mainTexture = proceduralStreakTex;
+
+        coreMaterial = new Material(trailShader) { name = "ObjectiveHorrorCore_Mat" };
         coreMaterial.color = Color.white;
+        coreMaterial.mainTexture = proceduralStreakTex;
 
         Shader unlitObjShader = Shader.Find("Universal Render Pipeline/Unlit");
         if (unlitObjShader == null) unlitObjShader = Shader.Find("Sprites/Default");
-        moteMaterial = new Material(unlitObjShader) { name = "ObjectiveMistMote_Mat" };
-        ConfigureTransparentMaterial(moteMaterial, new Color(0.85f, 0.96f, 0.92f, 0.88f));
+        moteMaterial = new Material(unlitObjShader) { name = "ObjectiveHorrorWisp_Mat" };
+        ConfigureTransparentMaterial(moteMaterial, new Color(1.0f, 0.24f, 0.28f, 0.94f));
         beaconMaterial = new Material(unlitObjShader) { name = "ObjectiveBeacon_Mat" };
-        ConfigureTransparentMaterial(beaconMaterial, new Color(0.95f, 0.85f, 0.55f, 0.72f));
+        ConfigureTransparentMaterial(beaconMaterial, new Color(0.95f, 0.14f, 0.20f, 0.80f));
 
-        // 1. Outer spectral mist ribbon
+        // 0. Dark obsidian-crimson backing aura so the horror ribbon pops sharply against bright wood & sunset water
+        GameObject auraObj = new GameObject("DarkShadowAuraRibbon");
+        auraObj.transform.SetParent(trailRoot.transform, false);
+        shadowAuraRibbon = auraObj.AddComponent<LineRenderer>();
+        ConfigureRibbonRenderer(shadowAuraRibbon, shadowAuraMaterial, 0.34f, 0.08f, tileTexture: true);
+        shadowAuraRibbon.sortingOrder = 1;
+
+        // 1. Primary vivid blood-crimson Genshin-style flowing ribbon
         GameObject ribbonObj = new GameObject("OuterMistRibbon");
         ribbonObj.transform.SetParent(trailRoot.transform, false);
         primaryRibbon = ribbonObj.AddComponent<LineRenderer>();
-        ConfigureRibbonRenderer(primaryRibbon, ribbonMaterial, 0.24f, 0.04f);
+        ConfigureRibbonRenderer(primaryRibbon, ribbonMaterial, 0.19f, 0.045f, tileTexture: true);
+        primaryRibbon.sortingOrder = 2;
 
-        // 2. Crisp inner lantern-thread filament
+        // 2. Crisp glowing inner ember-vein filament
         GameObject coreObj = new GameObject("InnerLanternFilament");
         coreObj.transform.SetParent(trailRoot.transform, false);
         innerCoreRibbon = coreObj.AddComponent<LineRenderer>();
-        ConfigureRibbonRenderer(innerCoreRibbon, coreMaterial, 0.055f, 0.015f);
+        ConfigureRibbonRenderer(innerCoreRibbon, coreMaterial, 0.055f, 0.014f, tileTexture: true);
+        innerCoreRibbon.sortingOrder = 3;
 
-        // 3. Flowing directional lantern motes (drifting gems traveling forward along the curve)
+        // 3. Sleek directional Genshin-style flowing spectral wisps aligned tangent to the curve
         for (int i = 0; i < MoteCount; i++)
         {
-            GameObject moteObj = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            moteObj.name = $"GuideMote_{i}";
+            GameObject moteObj = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            moteObj.name = $"GuideWisp_{i}";
             Collider c = moteObj.GetComponent<Collider>();
             if (c != null) Destroy(c);
             moteObj.transform.SetParent(trailRoot.transform, false);
-            moteObj.transform.localScale = Vector3.one * 0.08f;
+            moteObj.transform.localScale = new Vector3(0.05f, 0.05f, 0.28f);
 
             Renderer r = moteObj.GetComponent<Renderer>();
             r.sharedMaterial = new Material(moteMaterial);
@@ -184,7 +221,7 @@ public class ObjectiveDirectionalIndicator : MonoBehaviour
             moteRenderers[i] = r;
         }
 
-        // 4. Destination nautical beacons (subtle rotating octahedron-like diamonds + mist beam at targets)
+        // 4. Destination horror beacons (pulsing crimson diamond + spectral pillar at targets)
         for (int i = 0; i < MaxTargets; i++)
         {
             GameObject bObj = GameObject.CreatePrimitive(PrimitiveType.Cube);
@@ -192,7 +229,7 @@ public class ObjectiveDirectionalIndicator : MonoBehaviour
             Collider bc = bObj.GetComponent<Collider>();
             if (bc != null) Destroy(bc);
             bObj.transform.SetParent(trailRoot.transform, false);
-            bObj.transform.localScale = new Vector3(0.24f, 0.42f, 0.24f);
+            bObj.transform.localScale = new Vector3(0.24f, 0.44f, 0.24f);
             Renderer br = bObj.GetComponent<Renderer>();
             br.sharedMaterial = new Material(beaconMaterial);
             br.shadowCastingMode = ShadowCastingMode.Off;
@@ -206,7 +243,7 @@ public class ObjectiveDirectionalIndicator : MonoBehaviour
             Collider pc = pObj.GetComponent<Collider>();
             if (pc != null) Destroy(pc);
             pObj.transform.SetParent(trailRoot.transform, false);
-            pObj.transform.localScale = new Vector3(0.11f, 2.1f, 0.11f);
+            pObj.transform.localScale = new Vector3(0.11f, 2.2f, 0.11f);
             Renderer pr = pObj.GetComponent<Renderer>();
             pr.sharedMaterial = new Material(beaconMaterial);
             pr.shadowCastingMode = ShadowCastingMode.Off;
@@ -219,22 +256,60 @@ public class ObjectiveDirectionalIndicator : MonoBehaviour
         trailRoot.SetActive(false);
     }
 
-    private static void ConfigureRibbonRenderer(LineRenderer lr, Material mat, float midWidth, float tipWidth)
+    private static Texture2D GenerateHorrorTrailTexture()
+    {
+        const int w = 128;
+        const int h = 64;
+        Texture2D tex = new Texture2D(w, h, TextureFormat.RGBA32, false)
+        {
+            name = "Deadweight_HorrorTrailStreak",
+            wrapModeU = TextureWrapMode.Repeat,
+            wrapModeV = TextureWrapMode.Clamp,
+            filterMode = FilterMode.Bilinear
+        };
+
+        Color[] pixels = new Color[w * h];
+        for (int y = 0; y < h; y++)
+        {
+            float v = (y + 0.5f) / h;
+            float distFromCenter = Mathf.Abs(v - 0.5f) * 2f; // 0 at center, 1 at edge
+            float softEdge = Mathf.Pow(Mathf.Clamp01(1f - distFromCenter), 1.75f);
+            float coreBeam = Mathf.Exp(-distFromCenter * distFromCenter * 8.5f);
+
+            for (int x = 0; x < w; x++)
+            {
+                float u = x / (float)w;
+                // Seamless horizontal wispy flow streaks (tileable period 2*PI)
+                float a = u * Mathf.PI * 2f;
+                float streak1 = 0.65f + 0.35f * Mathf.Sin(a * 2f + Mathf.Sin(a) * 1.4f + (v - 0.5f) * 4.5f);
+                float streak2 = 0.72f + 0.28f * Mathf.Cos(a * 3f - (v - 0.5f) * 6.0f);
+                float alpha = Mathf.Clamp01((softEdge * streak1 * streak2) * 0.85f + coreBeam * 0.55f);
+                pixels[y * w + x] = new Color(1f, 1f, 1f, alpha);
+            }
+        }
+
+        tex.SetPixels(pixels);
+        tex.Apply(false, true);
+        return tex;
+    }
+
+    private static void ConfigureRibbonRenderer(LineRenderer lr, Material mat, float midWidth, float tipWidth, bool tileTexture = false)
     {
         lr.useWorldSpace = true;
         lr.positionCount = TrailSampleCount;
         lr.sharedMaterial = mat;
         lr.shadowCastingMode = ShadowCastingMode.Off;
         lr.receiveShadows = false;
-        lr.numCapVertices = 4;
-        lr.numCornerVertices = 4;
+        lr.numCapVertices = 5;
+        lr.numCornerVertices = 5;
         lr.alignment = LineAlignment.View;
+        lr.textureMode = tileTexture ? LineTextureMode.Tile : LineTextureMode.Stretch;
 
         AnimationCurve widthCurve = new AnimationCurve(
             new Keyframe(0f, tipWidth),
-            new Keyframe(0.18f, midWidth),
-            new Keyframe(0.75f, midWidth * 0.72f),
-            new Keyframe(1f, 0.008f));
+            new Keyframe(0.14f, midWidth),
+            new Keyframe(0.72f, midWidth * 0.78f),
+            new Keyframe(1f, 0.01f));
         lr.widthCurve = widthCurve;
         lr.widthMultiplier = 1f;
     }
@@ -333,55 +408,89 @@ public class ObjectiveDirectionalIndicator : MonoBehaviour
     {
         float time = Time.time;
 
-        Vector3 toTargetFlat = target.worldPos - playerPos;
-        toTargetFlat.y = 0f;
-        Vector3 dirToTarget = toTargetFlat.sqrMagnitude > 0.001f ? toTargetFlat.normalized : playerFwd;
-        Vector3 sideAxis = Vector3.Cross(Vector3.up, dirToTarget).normalized;
+        // 1. Build obstacle-aware & doorway-aware coarse waypoints (never cuts through cabin walls or spikes into ceilings!)
+        BuildGuidingWaypoints(playerPos, playerFwd, target.worldPos, rawPathWaypoints);
+        if (rawPathWaypoints.Count < 2) return;
 
-        // Start smoothly in front of the player (blended slightly toward their facing direction)
-        Vector3 startDir = Vector3.Slerp(dirToTarget, playerFwd, 0.25f).normalized;
-        Vector3 startPos = playerPos + startDir * TrailStartAhead + Vector3.up * trailHeightOffset;
+        // 2. Round corners with convex-hull-safe filleting (zero Catmull-Rom overshoot into walls/fridge/doors!)
+        BuildCornerRoundedPolyline(rawPathWaypoints, smoothedWaypoints);
+        if (smoothedWaypoints.Count < 2) return;
 
-        float trailSpan = Mathf.Min(Mathf.Max(2.2f, flatDist - 1.5f), MaxTrailLength);
-        Vector3 endFlatPos = playerPos + dirToTarget * (TrailStartAhead + trailSpan);
-        float endGroundY = SampleGroundOrWaterHeight(endFlatPos, target.worldPos.y);
-        Vector3 endPos = new Vector3(endFlatPos.x, endGroundY + trailHeightOffset + 0.35f, endFlatPos.z);
+        // 3. Slice polyline cleanly from TrailStartAhead along the wall-safe curve up to MaxTrailLength ahead
+        float totalLen = ComputePolylineLength(smoothedWaypoints);
+        if (totalLen < 0.8f) return;
 
-        // Build a graceful curved mist-trail path (S-curve sway like harbor wind / lantern smoke)
-        Vector3 p0 = startPos;
-        Vector3 p3 = endPos;
-        Vector3 tangentStart = Vector3.Slerp(playerFwd, dirToTarget, 0.55f).normalized;
-        Vector3 p1 = p0 + tangentStart * (trailSpan * 0.34f) + sideAxis * (Mathf.Sin(time * 1.15f) * 0.42f);
-        Vector3 p2 = p3 - dirToTarget * (trailSpan * 0.30f) - sideAxis * (Mathf.Cos(time * 0.95f) * 0.38f);
+        float startOffset = Mathf.Min(TrailStartAhead, totalLen * 0.25f);
+        float endDist = Mathf.Min(totalLen, startOffset + MaxTrailLength);
+        float activeSpan = endDist - startOffset;
+        if (activeSpan < 0.55f) return;
+
+        // First pass: evaluate XZ positions and ceiling-safe floor heights
+        for (int i = 0; i < TrailSampleCount; i++)
+        {
+            float u = i / (float)(TrailSampleCount - 1);
+            float distAlong = startOffset + u * activeSpan;
+            Vector3 splinePt = EvaluatePolylineAtDistance(smoothedWaypoints, distAlong);
+            float approxFloorY = Mathf.Lerp(playerPos.y, target.worldPos.y, Mathf.Clamp01(distAlong / Mathf.Max(1f, totalLen)));
+            smoothedHeights[i] = SampleGroundOrWaterHeight(splinePt, approxFloorY);
+            trailPoints[i] = splinePt;
+        }
+
+        // Second pass: 2-iteration height smoothing so transitions over thresholds/steps are liquid smooth
+        for (int pass = 0; pass < 2; pass++)
+        {
+            for (int i = 1; i < TrailSampleCount - 1; i++)
+            {
+                smoothedHeights[i] = smoothedHeights[i - 1] * 0.25f + smoothedHeights[i] * 0.50f + smoothedHeights[i + 1] * 0.25f;
+            }
+        }
+
+        // Third pass: subtle Genshin-style vertical/lateral breath (kept tight indoors so it never brushes walls/furniture)
+        bool indoors = CabinNavigationGrid.HasValidGrid
+            && CabinNavigationGrid.IsPositionInsideCabinFootprint(playerPos, extraPadding: 0.15f);
+        float swayAmp = indoors ? 0.03f : 0.08f;
+        float liftAmp = indoors ? 0.05f : 0.08f;
 
         for (int i = 0; i < TrailSampleCount; i++)
         {
             float u = i / (float)(TrailSampleCount - 1);
-            Vector3 pt = EvaluateCubicBezier(p0, p1, p2, p3, u);
+            float env = Mathf.Sin(u * Mathf.PI);
 
-            // Keep ribbon hugging terrain/dock/water surface with a haunting vertical wave
-            float groundY = SampleGroundOrWaterHeight(pt, Mathf.Lerp(playerPos.y, target.worldPos.y, u));
-            float waveY = Mathf.Sin(u * 8.5f - time * 3.4f) * 0.14f * Mathf.Sin(u * Mathf.PI);
-            float swayX = Mathf.Cos(u * 6.5f - time * 2.6f) * 0.16f * Mathf.Sin(u * Mathf.PI);
-            pt += sideAxis * swayX;
-            pt.y = Mathf.Lerp(pt.y, groundY + trailHeightOffset, 0.65f) + waveY;
+            Vector3 prev = trailPoints[Mathf.Max(0, i - 1)];
+            Vector3 next = trailPoints[Mathf.Min(TrailSampleCount - 1, i + 1)];
+            Vector3 tangent = next - prev;
+            tangent.y = 0f;
+            if (tangent.sqrMagnitude < 0.0001f) tangent = playerFwd;
+            tangent.Normalize();
+            Vector3 localSide = Vector3.Cross(Vector3.up, tangent).normalized;
 
-            trailPoints[i] = pt;
+            float sway = Mathf.Sin(u * 4.5f - time * 2.8f) * swayAmp * env;
+            float lift = Mathf.Cos(u * 5.0f - time * 3.2f) * liftAmp * env;
+
+            Vector3 p = trailPoints[i] + localSide * sway;
+            p.y = smoothedHeights[i] + trailHeightOffset + lift;
+            trailPoints[i] = p;
         }
 
+        // Scroll wispy ribbon texture continuously forward along the path (Genshin wind-stream effect)
+        if (shadowAuraMaterial != null) shadowAuraMaterial.mainTextureOffset = new Vector2(-time * 0.72f, 0f);
+        if (ribbonMaterial != null) ribbonMaterial.mainTextureOffset = new Vector2(-time * 1.35f, 0f);
+        if (coreMaterial != null) coreMaterial.mainTextureOffset = new Vector2(-time * 2.05f, 0f);
+
+        shadowAuraRibbon.SetPositions(trailPoints);
         primaryRibbon.SetPositions(trailPoints);
         innerCoreRibbon.SetPositions(trailPoints);
 
-        // Animate a travelling pulse wave down the ribbon's color gradient (distinct spectral lantern-mist look)
-        float pulsePos = Mathf.Repeat(time * 0.58f, 1.0f);
-        Color baseCol = Color.Lerp(target.color, new Color(0.76f, 0.94f, 0.90f, 1f), 0.32f);
-        Color brightCore = Color.Lerp(target.color, Color.white, 0.72f);
+        // Traveling horror blood-crimson surge racing forward toward the objective
+        float pulsePos = Mathf.Repeat(time * 0.62f, 1.0f);
+        float alphaScale = trailFadeAlpha * (0.88f + 0.12f * Mathf.Sin(time * 2.6f));
 
-        float alphaScale = trailFadeAlpha * (0.82f + 0.18f * Mathf.Sin(time * 2.1f));
-        primaryRibbon.colorGradient = BuildTravelingMistGradient(baseCol, pulsePos, 0.34f * alphaScale, 0.68f * alphaScale);
-        innerCoreRibbon.colorGradient = BuildTravelingMistGradient(brightCore, pulsePos, 0.52f * alphaScale, 0.96f * alphaScale);
+        Color horrorCrimson = Color.Lerp(HorrorCrimsonPrimary, target.color, 0.18f);
+        shadowAuraRibbon.colorGradient = BuildTravelingMistGradient(HorrorAuraColor, pulsePos, 0.62f * alphaScale, 0.86f * alphaScale, whitenPeak: false);
+        primaryRibbon.colorGradient = BuildTravelingMistGradient(horrorCrimson, pulsePos, 0.64f * alphaScale, 0.98f * alphaScale, whitenPeak: true);
+        innerCoreRibbon.colorGradient = BuildTravelingMistGradient(HorrorEmberCore, pulsePos, 0.56f * alphaScale, 1.0f * alphaScale, whitenPeak: true);
 
-        // Flow glowing diamond motes forward along the path from player -> objective
+        // Flow sleek directional crimson-ember streaks forward along the spline (Genshin wind motes, horror-tinted)
         for (int i = 0; i < MoteCount; i++)
         {
             Transform m = motes[i];
@@ -390,23 +499,272 @@ public class ObjectiveDirectionalIndicator : MonoBehaviour
 
             if (!m.gameObject.activeSelf) m.gameObject.SetActive(true);
 
-            float phase = Mathf.Repeat((i / (float)MoteCount) + time * 0.36f, 1f);
+            float phase = Mathf.Repeat((i / (float)MoteCount) + time * 0.42f, 1f);
             Vector3 samplePos = SamplePolyline(trailPoints, phase);
-            float orbitAngle = time * 3.2f + i * 1.37f;
-            float orbitRad = 0.12f * Mathf.Sin(phase * Mathf.PI);
-            Vector3 offset = sideAxis * (Mathf.Cos(orbitAngle) * orbitRad) + Vector3.up * (Mathf.Sin(orbitAngle) * orbitRad * 0.7f);
-
-            m.position = samplePos + offset;
-            m.rotation = Quaternion.Euler(time * 75f + i * 24f, time * 110f + i * 31f, 45f);
+            Vector3 aheadPos = SamplePolyline(trailPoints, Mathf.Min(1f, phase + 0.03f));
+            Vector3 segDir = aheadPos - samplePos;
+            if (segDir.sqrMagnitude < 0.0001f) segDir = playerFwd;
+            segDir.Normalize();
+            Vector3 segSide = Vector3.Cross(Vector3.up, segDir).normalized;
+            if (segSide.sqrMagnitude < 0.001f) segSide = Vector3.right;
 
             float env = Mathf.Sin(phase * Mathf.PI);
-            float sz = (0.045f + 0.055f * env) * (0.85f + 0.2f * Mathf.Sin(time * 5f + i));
-            m.localScale = new Vector3(sz * 0.8f, sz * 1.45f, sz * 0.8f);
+            float orbitAngle = time * 4.2f + i * 1.45f;
+            float orbitRad = 0.10f * env;
+            Vector3 offset = segSide * (Mathf.Cos(orbitAngle) * orbitRad) + Vector3.up * (Mathf.Sin(orbitAngle) * orbitRad * 0.65f);
 
-            Color mc = Color.Lerp(target.color, Color.white, 0.45f + 0.35f * env);
-            mc.a = env * 0.92f * trailFadeAlpha;
+            m.position = samplePos + offset;
+            m.rotation = Quaternion.LookRotation(segDir, Vector3.up);
+
+            float thickness = (0.032f + 0.028f * env) * (0.88f + 0.18f * Mathf.Sin(time * 6.5f + i));
+            float streakLen = 0.22f + 0.26f * env;
+            m.localScale = new Vector3(thickness, thickness, streakLen);
+
+            Color mc = Color.Lerp(horrorCrimson, HorrorEmberCore, 0.35f + 0.50f * env);
+            mc.a = env * 0.96f * trailFadeAlpha;
             SetMaterialColor(r.sharedMaterial, mc);
         }
+    }
+
+    private void BuildGuidingWaypoints(Vector3 playerPos, Vector3 playerFwd, Vector3 targetWorldPos, List<Vector3> outPts)
+    {
+        outPts.Clear();
+
+        bool hasCabinGrid = CabinNavigationGrid.HasValidGrid && CabinNavigationGrid.HasMainDoor;
+        bool playerOutsideMainDoor = hasCabinGrid && CabinNavigationGrid.IsPositionOnOutsideOfMainDoor(playerPos, 0.45f);
+        bool playerInCabin = hasCabinGrid
+                             && !playerOutsideMainDoor
+                             && CabinNavigationGrid.IsPositionInsideCabinFootprint(playerPos, extraPadding: 0.05f);
+        bool targetInCabin = hasCabinGrid
+                             && !CabinNavigationGrid.IsPositionOnOutsideOfMainDoor(targetWorldPos, 0.45f)
+                             && CabinNavigationGrid.IsPositionInsideCabinFootprint(targetWorldPos, extraPadding: 0.05f);
+        bool outsideNeedsCabinDetour = hasCabinGrid
+                                       && !playerInCabin
+                                       && !targetInCabin
+                                       && CabinNavigationGrid.IsPositionInGridBounds(playerPos)
+                                       && CabinNavigationGrid.DoesSegmentIntersectCabinInterior(playerPos, targetWorldPos, 0.35f);
+
+        int pathMode = playerInCabin ? (targetInCabin ? 1 : 2)
+                     : (targetInCabin ? 3 : (outsideNeedsCabinDetour ? 4 : 0));
+
+        if (pathMode != 0)
+        {
+            bool needRefresh = Time.unscaledTime >= nextPathQueryTime
+                               || pathMode != lastPathQueryMode
+                               || (playerPos - lastPathQueryPlayerPos).sqrMagnitude > 0.09f
+                               || (targetWorldPos - lastPathQueryTargetPos).sqrMagnitude > 0.36f
+                               || cachedCabinWaypoints.Count == 0;
+            if (needRefresh)
+            {
+                nextPathQueryTime = Time.unscaledTime + 0.14f;
+                lastPathQueryPlayerPos = playerPos;
+                lastPathQueryTargetPos = targetWorldPos;
+                lastPathQueryMode = pathMode;
+                lastPathRoutedToMainDoorOut = false;
+                cachedCabinWaypoints.Clear();
+
+                Vector3 navStart;
+                Vector3 navGoal;
+                if (pathMode == 4)
+                {
+                    // Outdoors right beside the cabin with the cabin blocking direct line-of-sight -> route around exterior walls
+                    navStart = playerPos;
+                    navGoal = targetWorldPos; // WorldToGridClamped projects distant targets onto the exterior grid edge
+                }
+                else
+                {
+                    navStart = playerInCabin || CabinNavigationGrid.IsPositionInGridBounds(playerPos)
+                        ? playerPos
+                        : CabinNavigationGrid.MainDoorOutsideApproachWorld;
+
+                    if (targetInCabin || CabinNavigationGrid.IsPositionInGridBounds(targetWorldPos))
+                    {
+                        navGoal = targetWorldPos;
+                    }
+                    else
+                    {
+                        navGoal = CabinNavigationGrid.MainDoorOutsideApproachWorld;
+                        lastPathRoutedToMainDoorOut = true;
+                    }
+                }
+
+                CabinNavigationGrid.TryFindPath(navStart, navGoal, cachedCabinWaypoints);
+            }
+
+            if (cachedCabinWaypoints.Count > 0)
+            {
+                // Always start the raw polyline at playerPos (the arc-length slicer advances cleanly by TrailStartAhead)
+                outPts.Add(playerPos);
+
+                // If player is outside the cabin grid heading inside, connect player -> exterior door approach -> interior path
+                if (pathMode == 3 && !CabinNavigationGrid.IsPositionInGridBounds(playerPos))
+                {
+                    Vector3 doorOut = CabinNavigationGrid.MainDoorOutsideApproachWorld;
+                    if (Vector2.Distance(new Vector2(playerPos.x, playerPos.z), new Vector2(doorOut.x, doorOut.z)) > 0.6f)
+                    {
+                        outPts.Add(doorOut);
+                    }
+                }
+
+                // Skip any stale leading waypoint that the moving player has already reached or passed
+                int firstWpIdx = 0;
+                while (firstWpIdx < cachedCabinWaypoints.Count)
+                {
+                    Vector3 wp = cachedCabinWaypoints[firstWpIdx];
+                    float wpDist = Vector2.Distance(new Vector2(playerPos.x, playerPos.z), new Vector2(wp.x, wp.z));
+                    if (wpDist < 0.45f)
+                    {
+                        firstWpIdx++;
+                        continue;
+                    }
+                    if (firstWpIdx + 1 < cachedCabinWaypoints.Count)
+                    {
+                        Vector3 nextWp = cachedCabinWaypoints[firstWpIdx + 1];
+                        Vector2 seg = new Vector2(nextWp.x - wp.x, nextWp.z - wp.z);
+                        Vector2 toPlayer = new Vector2(playerPos.x - wp.x, playerPos.z - wp.z);
+                        if (seg.sqrMagnitude > 0.01f && Vector2.Dot(toPlayer, seg) > 0f && wpDist < 1.15f)
+                        {
+                            firstWpIdx++;
+                            continue;
+                        }
+                    }
+                    break;
+                }
+
+                for (int i = firstWpIdx; i < cachedCabinWaypoints.Count; i++)
+                {
+                    Vector3 wp = cachedCabinWaypoints[i];
+                    if (Vector2.Distance(new Vector2(outPts[outPts.Count - 1].x, outPts[outPts.Count - 1].z), new Vector2(wp.x, wp.z)) > 0.35f)
+                    {
+                        outPts.Add(wp);
+                    }
+                }
+
+                // If we routed out through the Main Door toward a distant outdoor objective, continue cleanly to targetWorldPos
+                if (lastPathRoutedToMainDoorOut)
+                {
+                    Vector3 doorOut = CabinNavigationGrid.MainDoorOutsideApproachWorld;
+                    if (Vector2.Distance(new Vector2(outPts[outPts.Count - 1].x, outPts[outPts.Count - 1].z), new Vector2(doorOut.x, doorOut.z)) > 0.6f)
+                    {
+                        outPts.Add(doorOut);
+                    }
+                }
+
+                if (!targetInCabin)
+                {
+                    if (Vector2.Distance(new Vector2(outPts[outPts.Count - 1].x, outPts[outPts.Count - 1].z), new Vector2(targetWorldPos.x, targetWorldPos.z)) > 0.6f)
+                    {
+                        outPts.Add(targetWorldPos);
+                    }
+                }
+
+                if (outPts.Count >= 2) return;
+                outPts.Clear();
+            }
+        }
+        else
+        {
+            lastPathQueryMode = 0;
+        }
+
+        // Outdoors path (starts at playerPos and advances smoothly along the polyline; adds pier entrance detour if needed)
+        outPts.Add(playerPos);
+
+        bool playerOnPier = playerPos.z > 7.4f && Mathf.Abs(playerPos.x) < 2.6f;
+        bool targetOnPier = targetWorldPos.z > 7.4f && Mathf.Abs(targetWorldPos.x) < 2.6f;
+        if (playerOnPier != targetOnPier)
+        {
+            Vector3 pierGate = new Vector3(0f, 0.48f, 6.2f);
+            if (Vector2.Distance(new Vector2(playerPos.x, playerPos.z), new Vector2(pierGate.x, pierGate.z)) > 1.2f)
+            {
+                outPts.Add(pierGate);
+            }
+        }
+
+        outPts.Add(targetWorldPos);
+    }
+
+    /// <summary>
+    /// Rounds polyline corners with a small bounded quadratic fillet (convex-hull safe: NEVER overshoots
+    /// into walls, doorways, or furniture even when A* waypoint segments have uneven lengths).
+    /// </summary>
+    private static void BuildCornerRoundedPolyline(List<Vector3> raw, List<Vector3> output)
+    {
+        output.Clear();
+        if (raw.Count == 0) return;
+        if (raw.Count <= 2)
+        {
+            for (int i = 0; i < raw.Count; i++) output.Add(raw[i]);
+            return;
+        }
+
+        output.Add(raw[0]);
+        const float maxFilletDist = 0.42f;
+        const int arcSteps = 4;
+
+        for (int i = 1; i < raw.Count - 1; i++)
+        {
+            Vector3 prev = raw[i - 1];
+            Vector3 corner = raw[i];
+            Vector3 next = raw[i + 1];
+
+            Vector3 inVec = corner - prev;
+            Vector3 outVec = next - corner;
+            float inLen = new Vector2(inVec.x, inVec.z).magnitude;
+            float outLen = new Vector2(outVec.x, outVec.z).magnitude;
+            if (inLen < 0.05f || outLen < 0.05f)
+            {
+                output.Add(corner);
+                continue;
+            }
+
+            float fillet = Mathf.Min(maxFilletDist, Mathf.Min(inLen, outLen) * 0.35f);
+            Vector3 entryPt = corner - inVec * (fillet / inLen);
+            Vector3 exitPt = corner + outVec * (fillet / outLen);
+
+            for (int s = 0; s <= arcSteps; s++)
+            {
+                float t = s / (float)arcSteps;
+                float inv = 1f - t;
+                // Quadratic Bezier strictly inside the triangle (entryPt, corner, exitPt)
+                Vector3 q = (inv * inv) * entryPt + (2f * inv * t) * corner + (t * t) * exitPt;
+                output.Add(q);
+            }
+        }
+
+        output.Add(raw[raw.Count - 1]);
+    }
+
+    private static float ComputePolylineLength(List<Vector3> pts)
+    {
+        float len = 0f;
+        for (int i = 1; i < pts.Count; i++)
+        {
+            len += Vector2.Distance(new Vector2(pts[i - 1].x, pts[i - 1].z), new Vector2(pts[i].x, pts[i].z));
+        }
+        return len;
+    }
+
+    private static Vector3 EvaluatePolylineAtDistance(List<Vector3> pts, float targetDist)
+    {
+        if (pts.Count == 0) return Vector3.zero;
+        if (pts.Count == 1) return pts[0];
+
+        float accum = 0f;
+        for (int i = 0; i < pts.Count - 1; i++)
+        {
+            float segLen = Vector2.Distance(new Vector2(pts[i].x, pts[i].z), new Vector2(pts[i + 1].x, pts[i + 1].z));
+            if (segLen < 0.0001f) continue;
+
+            if (accum + segLen >= targetDist || i == pts.Count - 2)
+            {
+                float t = Mathf.Clamp01((targetDist - accum) / segLen);
+                return Vector3.Lerp(pts[i], pts[i + 1], t);
+            }
+            accum += segLen;
+        }
+
+        return pts[pts.Count - 1];
     }
 
     private void UpdateDestinationBeacons(Vector3 playerPos)
@@ -438,8 +796,8 @@ public class ObjectiveDirectionalIndicator : MonoBehaviour
                 beacon.rotation = Quaternion.Euler(0f, time * 68f + used * 45f, 45f);
                 float s = Mathf.Lerp(0.85f, 1.35f, Mathf.Clamp01(dist / 65f));
                 beacon.localScale = new Vector3(0.24f * s, 0.40f * s, 0.24f * s);
-                Color bc = Color.Lerp(target.color, Color.white, 0.35f);
-                bc.a = 0.82f * fadeByDist;
+                Color bc = Color.Lerp(HorrorCrimsonPrimary, HorrorEmberCore, 0.28f);
+                bc.a = 0.90f * fadeByDist;
                 SetMaterialColor(br.sharedMaterial, bc);
             }
 
@@ -449,8 +807,8 @@ public class ObjectiveDirectionalIndicator : MonoBehaviour
                 pillar.position = target.worldPos + Vector3.up * 2.0f;
                 float pulseW = 0.08f + 0.03f * Mathf.Sin(time * 3.0f + used);
                 pillar.localScale = new Vector3(pulseW, 2.2f, pulseW);
-                Color pc = target.color;
-                pc.a = 0.18f * fadeByDist;
+                Color pc = HorrorCrimsonPrimary;
+                pc.a = 0.26f * fadeByDist;
                 SetMaterialColor(pr.sharedMaterial, pc);
             }
         }
@@ -469,8 +827,8 @@ public class ObjectiveDirectionalIndicator : MonoBehaviour
         if (distancePillRoot == null) return;
         if (!distancePillRoot.activeSelf) distancePillRoot.SetActive(true);
 
-        if (distancePillGroup != null) distancePillGroup.alpha = trailFadeAlpha * 0.94f;
-        if (distanceDotImg != null) distanceDotImg.color = primary.color;
+        if (distancePillGroup != null) distancePillGroup.alpha = trailFadeAlpha * 0.96f;
+        if (distanceDotImg != null) distanceDotImg.color = HorrorCrimsonPrimary;
         if (distanceLabel != null)
         {
             distanceLabel.text = $"{primary.label}  <color=#8EA8B8>•</color>  {Mathf.RoundToInt(flatDist)}m";
@@ -535,39 +893,31 @@ public class ObjectiveDirectionalIndicator : MonoBehaviour
         }
     }
 
-    private static Gradient BuildTravelingMistGradient(Color col, float pulsePos, float baseAlpha, float peakAlpha)
+    private static Gradient BuildTravelingMistGradient(Color col, float pulsePos, float baseAlpha, float peakAlpha, bool whitenPeak = true)
     {
         Gradient g = new Gradient();
         float p0 = Mathf.Clamp(pulsePos - 0.16f, 0.06f, 0.86f);
         float p1 = Mathf.Clamp(pulsePos, 0.10f, 0.90f);
         float p2 = Mathf.Clamp(pulsePos + 0.16f, 0.14f, 0.94f);
+        Color peakCol = whitenPeak ? Color.Lerp(col, HorrorEmberCore, 0.55f) : col;
 
         g.SetKeys(
             new GradientColorKey[]
             {
                 new GradientColorKey(col, 0f),
-                new GradientColorKey(Color.Lerp(col, Color.white, 0.55f), p1),
+                new GradientColorKey(peakCol, p1),
                 new GradientColorKey(col, 1f)
             },
             new GradientAlphaKey[]
             {
                 new GradientAlphaKey(0f, 0f),
-                new GradientAlphaKey(baseAlpha, 0.10f),
+                new GradientAlphaKey(baseAlpha, 0.08f),
                 new GradientAlphaKey(baseAlpha, p0),
                 new GradientAlphaKey(peakAlpha, p1),
-                new GradientAlphaKey(baseAlpha * 0.85f, p2),
+                new GradientAlphaKey(baseAlpha * 0.88f, p2),
                 new GradientAlphaKey(0f, 1f)
             });
         return g;
-    }
-
-    private static Vector3 EvaluateCubicBezier(Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3, float t)
-    {
-        float inv = 1f - t;
-        return (inv * inv * inv) * p0
-             + (3f * inv * inv * t) * p1
-             + (3f * inv * t * t) * p2
-             + (t * t * t) * p3;
     }
 
     private static Vector3 SamplePolyline(Vector3[] pts, float t)
@@ -580,9 +930,19 @@ public class ObjectiveDirectionalIndicator : MonoBehaviour
 
     private float SampleGroundOrWaterHeight(Vector3 samplePos, float fallbackY)
     {
-        Vector3 origin = new Vector3(samplePos.x, Mathf.Max(samplePos.y, fallbackY) + 4.0f, samplePos.z);
-        RaycastHit[] hits = Physics.RaycastAll(origin, Vector3.down, 12f, ~0, QueryTriggerInteraction.Ignore);
-        float bestY = float.MinValue;
+        // Inside the cabin, lock smoothly to the cabin floor height so ceiling beams, roof rafters,
+        // sofas, and tables NEVER pull the guiding trail into the ceiling!
+        if (CabinNavigationGrid.HasValidGrid && CabinNavigationGrid.IsPositionInsideCabinFootprint(samplePos, extraPadding: 0.35f))
+        {
+            return CabinNavigationGrid.CabinFloorY;
+        }
+
+        // Outdoors: probe downward from chest height (NEVER from above roofs/trees) and pick the floor closest to fallbackY
+        float probeStartY = fallbackY + 1.35f;
+        Vector3 origin = new Vector3(samplePos.x, probeStartY, samplePos.z);
+        RaycastHit[] hits = Physics.RaycastAll(origin, Vector3.down, 3.6f, ~0, QueryTriggerInteraction.Ignore);
+        float bestY = fallbackY;
+        float bestDelta = float.MaxValue;
         bool found = false;
 
         for (int i = 0; i < hits.Length; i++)
@@ -590,11 +950,17 @@ public class ObjectiveDirectionalIndicator : MonoBehaviour
             Collider col = hits[i].collider;
             if (col == null) continue;
             if (cachedPlayer != null && col.transform.IsChildOf(cachedPlayer.transform)) continue;
-            if (hits[i].normal.y < 0.45f) continue;
+            if (hits[i].normal.y < 0.55f) continue;
+            if (CabinNavigationGrid.IsFurnitureCollider(col) || CabinNavigationGrid.IsDoorLeafCollider(col)) continue;
 
-            if (hits[i].point.y > bestY && hits[i].point.y <= origin.y - 0.3f)
+            float y = hits[i].point.y;
+            if (y > fallbackY + 0.75f || y < fallbackY - 1.6f) continue;
+
+            float delta = Mathf.Abs(y - fallbackY);
+            if (delta < bestDelta)
             {
-                bestY = hits[i].point.y;
+                bestDelta = delta;
+                bestY = y;
                 found = true;
             }
         }

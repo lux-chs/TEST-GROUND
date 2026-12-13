@@ -17,6 +17,8 @@ public class FurnishedCabinDoor : MonoBehaviour
     private bool isOpen;
     private bool playerInRange;
     private Outline interactOutline;
+    private Vector3 cachedStationaryCenter;
+    private bool hasCachedStationaryCenter;
 
     public bool IsOpen => isOpen;
 
@@ -67,6 +69,16 @@ public class FurnishedCabinDoor : MonoBehaviour
 
     public Vector3 GetDoorWorldCenter()
     {
+        if (hasCachedStationaryCenter)
+        {
+            return cachedStationaryCenter;
+        }
+
+        if (gameObject.name.IndexOf("Trigger", System.StringComparison.OrdinalIgnoreCase) >= 0)
+        {
+            return transform.position;
+        }
+
         Transform root = DoorRoot;
         if (root != null)
         {
@@ -75,15 +87,17 @@ public class FurnishedCabinDoor : MonoBehaviour
             Bounds combined = default;
             for (int i = 0; i < rends.Length; i++)
             {
-                if (rends[i] == null) continue;
+                Renderer r = rends[i];
+                if (r == null) continue;
+                if (r.gameObject.name.StartsWith("__DeadweightOutline")) continue;
                 if (!hasBounds)
                 {
-                    combined = rends[i].bounds;
+                    combined = r.bounds;
                     hasBounds = true;
                 }
                 else
                 {
-                    combined.Encapsulate(rends[i].bounds);
+                    combined.Encapsulate(r.bounds);
                 }
             }
             if (hasBounds) return combined.center;
@@ -138,6 +152,10 @@ public class FurnishedCabinDoor : MonoBehaviour
         CacheLeafColliders();
         SyncInitialOpenState();
         ApplyLeafColliderState();
+
+        // Capture stationary doorway threshold center once while closed so swinging leaves never drift GetDoorWorldCenter()
+        cachedStationaryCenter = GetDoorWorldCenter();
+        hasCachedStationaryCenter = true;
     }
 
     private void DiscoverBoolParameters()

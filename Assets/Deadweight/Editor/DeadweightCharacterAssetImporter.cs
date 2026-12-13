@@ -770,6 +770,9 @@ public static class DeadweightCharacterAssetImporter
 
         HotbarManager hotbar = UnityEngine.Object.FindAnyObjectByType<HotbarManager>();
         Transform rescuedHandTransform = null;
+        Vector3 savedHandSocketLocalPos = Vector3.zero;
+        Quaternion savedHandSocketLocalRot = Quaternion.identity;
+        bool hasSavedHandSocketPose = false;
         Transform rescuedRodGripSocket = null;
 
         if (hotbar != null)
@@ -777,6 +780,10 @@ public static class DeadweightCharacterAssetImporter
             if (hotbar.handTransform != null && hotbar.handTransform.IsChildOf(playerRoot.transform))
             {
                 rescuedHandTransform = hotbar.handTransform;
+                savedHandSocketLocalPos = rescuedHandTransform.localPosition;
+                savedHandSocketLocalRot = rescuedHandTransform.localRotation;
+                hasSavedHandSocketPose = savedHandSocketLocalPos.sqrMagnitude > 0.00001f
+                    || Quaternion.Angle(savedHandSocketLocalRot, Quaternion.identity) > 0.1f;
                 rescuedHandTransform.SetParent(playerRoot.transform, true);
             }
             if (hotbar.RodGripSocket != null && hotbar.RodGripSocket.IsChildOf(playerRoot.transform))
@@ -793,6 +800,10 @@ public static class DeadweightCharacterAssetImporter
             if (rescuedHandTransform == null)
             {
                 rescuedHandTransform = namedSocket;
+                savedHandSocketLocalPos = rescuedHandTransform.localPosition;
+                savedHandSocketLocalRot = rescuedHandTransform.localRotation;
+                hasSavedHandSocketPose = savedHandSocketLocalPos.sqrMagnitude > 0.00001f
+                    || Quaternion.Angle(savedHandSocketLocalRot, Quaternion.identity) > 0.1f;
             }
             namedSocket.SetParent(playerRoot.transform, true);
         }
@@ -914,8 +925,8 @@ public static class DeadweightCharacterAssetImporter
             if (rescuedHandTransform != null)
             {
                 rescuedHandTransform.SetParent(rightHandBone, false);
-                rescuedHandTransform.localPosition = Vector3.zero;
-                rescuedHandTransform.localRotation = Quaternion.identity;
+                rescuedHandTransform.localPosition = hasSavedHandSocketPose ? savedHandSocketLocalPos : new Vector3(0.04479f, 0.15168f, -0.07457f);
+                rescuedHandTransform.localRotation = hasSavedHandSocketPose ? savedHandSocketLocalRot : Quaternion.Euler(63.077f, -3.539f, -23.375f);
                 rescuedHandTransform.localScale = Vector3.one;
             }
             if (rescuedRodGripSocket != null && rescuedRodGripSocket != rescuedHandTransform)

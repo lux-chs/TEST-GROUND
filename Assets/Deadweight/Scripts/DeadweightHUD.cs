@@ -140,7 +140,17 @@ public class DeadweightHUD : MonoBehaviour
                 if (img != null) fx.baseColor = img.color;
             }
             restartButton.onClick.RemoveAllListeners();
-            restartButton.onClick.AddListener(() => GameFlowManager.Instance?.RestartCurrentScene());
+            restartButton.onClick.AddListener(() =>
+            {
+                if (GameFlowManager.IsDevPanelOpen)
+                {
+                    GameFlowManager.Instance?.ReturnToDay5ForDevTesting();
+                }
+                else
+                {
+                    GameFlowManager.Instance?.RestartCurrentScene();
+                }
+            });
         }
 
         if (checkpointButton != null)
@@ -170,8 +180,10 @@ public class DeadweightHUD : MonoBehaviour
 
         if (BlackwaterInputGuard.IsUiBlockingGameplay)
         {
-            if (promptRoot != null && promptRoot.activeSelf) promptRoot.SetActive(false);
-            if (pickupPromptRoot != null && pickupPromptRoot.activeSelf) pickupPromptRoot.SetActive(false);
+            bool hidAny = false;
+            if (promptRoot != null && promptRoot.activeSelf) { promptRoot.SetActive(false); hidAny = true; }
+            if (pickupPromptRoot != null && pickupPromptRoot.activeSelf) { pickupPromptRoot.SetActive(false); hidAny = true; }
+            if (hidAny) RefreshBottomLeftPromptStack();
         }
 
         // Keep bottom NotificationBanner cleanly above FishingIndicatorUI & CutsceneDialoguePanel so they NEVER overlap!
@@ -382,14 +394,13 @@ public class DeadweightHUD : MonoBehaviour
         if (promptRoot != null) promptRoot.SetActive(true);
         if (promptText != null)
         {
-            bool changed = promptText.text != message;
-            promptText.text = message;
+            string formatted = FormatStackedInteractionPrompt(message);
+            bool changed = promptText.text != formatted;
+            promptText.text = formatted;
             if (!wasActive || changed)
             {
                 ConfigureBottomLeftPromptAnchors();
-        ConfigureRestoredPanelPositions();
-        DeadweightUIBuilder.ApplyPsxThemeToExistingHotbar();
-                FitBoxToText(promptRoot != null ? promptRoot.GetComponent<RectTransform>() : null, promptText, 280f, 680f, 40f, 44f, 18f);
+                FitBottomLeftStackedText(promptRoot != null ? promptRoot.GetComponent<RectTransform>() : null, promptText, 440f);
                 RefreshBottomLeftPromptStack();
             }
         }
@@ -403,15 +414,19 @@ public class DeadweightHUD : MonoBehaviour
 
     public void ShowPickupPrompt(string message)
     {
+        bool wasActive = pickupPromptRoot != null && pickupPromptRoot.activeSelf;
         if (pickupPromptRoot != null) pickupPromptRoot.SetActive(true);
         if (pickupPromptText != null)
         {
-            pickupPromptText.text = message;
-            ConfigureBottomLeftPromptAnchors();
-        ConfigureRestoredPanelPositions();
-        DeadweightUIBuilder.ApplyPsxThemeToExistingHotbar();
-            FitBoxToText(pickupPromptRoot != null ? pickupPromptRoot.GetComponent<RectTransform>() : null, pickupPromptText, 240f, 540f, 38f, 40f, 16f);
-            RefreshBottomLeftPromptStack();
+            string formatted = FormatStackedInteractionPrompt(message);
+            bool changed = pickupPromptText.text != formatted;
+            pickupPromptText.text = formatted;
+            if (!wasActive || changed)
+            {
+                ConfigureBottomLeftPromptAnchors();
+                FitBottomLeftStackedText(pickupPromptRoot != null ? pickupPromptRoot.GetComponent<RectTransform>() : null, pickupPromptText, 440f);
+                RefreshBottomLeftPromptStack();
+            }
         }
     }
 
@@ -427,27 +442,38 @@ public class DeadweightHUD : MonoBehaviour
         if (item == null)
         {
             activeItemRoot.SetActive(false);
+            RefreshBottomLeftPromptStack();
             return;
         }
 
-        string actionHint = item.itemType == ItemType.FishingRod
-            ? "[LMB] Cast/Reel  |  [G] Drop"
-            : item.itemType == ItemType.Rifle
-                ? "[RMB] Aim (ADS)  |  [LMB] Fire  |  [R] Reload  |  [G] Drop"
-                : item.itemType == ItemType.FishCooler
-                    ? "[X] / [G] Drop Cooler  |  [I] View Fish"
-                    : "[G] Drop";
-
-        activeItemRoot.SetActive(true);
-        if (tutorialElementsVisible)
+        string title = $"<color=#DCE6EE>{item.itemName.ToUpperInvariant()}</color>";
+        string stackedControls;
+        if (!tutorialElementsVisible)
         {
-            activeItemText.text = $"{item.itemName.ToUpperInvariant()}   <color=#9BB0BC>{actionHint}</color>";
+            stackedControls = title;
+        }
+        else if (item.itemType == ItemType.FishingRod)
+        {
+            stackedControls = $"{title}\nHold [ LMB ] to cast / reel\nPress [ G ] to drop";
+        }
+        else if (item.itemType == ItemType.Rifle)
+        {
+            stackedControls = $"{title}\nHold [ RMB ] to aim (ADS)\nPress [ LMB ] to fire\nPress [ R ] to reload\nPress [ G ] to drop";
+        }
+        else if (item.itemType == ItemType.FishCooler)
+        {
+            stackedControls = $"{title}\nPress [ X ] or [ G ] to drop cooler\nPress [ I ] to view fish";
         }
         else
         {
-            activeItemText.text = item.itemName.ToUpperInvariant();
+            stackedControls = $"{title}\nPress [ G ] to drop";
         }
-        FitBoxToText(activeItemRoot.GetComponent<RectTransform>(), activeItemText, 280f, 760f, 30f, 40f, 12f);
+
+        activeItemRoot.SetActive(true);
+        activeItemText.text = stackedControls;
+        ConfigureBottomLeftPromptAnchors();
+        FitBottomLeftStackedText(activeItemRoot.GetComponent<RectTransform>(), activeItemText, 440f);
+        RefreshBottomLeftPromptStack();
     }
 
     public void ShowNotification(string message, float duration = 3f)
@@ -738,58 +764,276 @@ public class DeadweightHUD : MonoBehaviour
             }
         }
 
-        // Keep ActiveItemBanner directly above the centered Hotbar
-        if (activeItemRoot != null)
-        {
-            RectTransform activeRt = activeItemRoot.GetComponent<RectTransform>();
-            if (activeRt != null)
-            {
-                activeRt.anchorMin = new Vector2(0.5f, 0f);
-                activeRt.anchorMax = new Vector2(0.5f, 0f);
-                activeRt.pivot = new Vector2(0.5f, 0f);
-                activeRt.anchoredPosition = new Vector2(0f, 98f);
-            }
-        }
+        // Keep ActiveItemBanner docked in the bottom-left interaction indicator stack
+        ConfigureBottomLeftPromptAnchors();
+        RefreshBottomLeftPromptStack();
     }
 
     private void ConfigureBottomLeftPromptAnchors()
     {
-        if (promptRoot != null)
+        ConfigureBottomLeftIndicatorObject(promptRoot, promptText, 23f, new Color(0.98f, 0.98f, 0.97f, 1f));
+        ConfigureBottomLeftIndicatorObject(pickupPromptRoot, pickupPromptText, 23f, new Color(0.92f, 1.0f, 0.94f, 1f));
+        ConfigureBottomLeftIndicatorObject(activeItemRoot, activeItemText, 21f, new Color(0.95f, 0.96f, 0.97f, 0.96f));
+    }
+
+    private static void ConfigureBottomLeftIndicatorObject(GameObject root, TextMeshProUGUI label, float fontSize, Color textColor)
+    {
+        if (root != null)
         {
-            RectTransform rt = promptRoot.GetComponent<RectTransform>();
+            RectTransform rt = root.GetComponent<RectTransform>();
             if (rt != null)
             {
                 rt.anchorMin = new Vector2(0f, 0f);
                 rt.anchorMax = new Vector2(0f, 0f);
                 rt.pivot = new Vector2(0f, 0f);
+            }
+
+            // Frameless clean text overlay matching the reference video (no heavy horizontal bar)
+            Image bg = root.GetComponent<Image>();
+            if (bg != null)
+            {
+                bg.sprite = null;
+                bg.color = Color.clear;
+                bg.enabled = false;
+                bg.raycastTarget = false;
             }
         }
 
-        if (pickupPromptRoot != null)
+        if (label != null)
         {
-            RectTransform rt = pickupPromptRoot.GetComponent<RectTransform>();
-            if (rt != null)
+            label.alignment = TextAlignmentOptions.BottomLeft;
+            label.fontSize = fontSize;
+            label.fontStyle = FontStyles.Bold;
+            label.color = textColor;
+            label.lineSpacing = 8f;
+            label.enableAutoSizing = false;
+            label.textWrappingMode = TextWrappingModes.Normal;
+            label.overflowMode = TextOverflowModes.Overflow;
+            label.raycastTarget = false;
+
+            // Strong dark TMP outline + drop shadow so frameless white text pops cleanly on bright wood, sunset, & dark night
+            label.outlineWidth = 0.30f;
+            label.outlineColor = new Color32(3, 4, 6, 255);
+            Material mat = label.fontMaterial;
+            if (mat != null)
             {
-                rt.anchorMin = new Vector2(0f, 0f);
-                rt.anchorMax = new Vector2(0f, 0f);
-                rt.pivot = new Vector2(0f, 0f);
+                mat.EnableKeyword("OUTLINE_ON");
+                if (mat.HasProperty(ShaderUtilities.ID_OutlineWidth))
+                    mat.SetFloat(ShaderUtilities.ID_OutlineWidth, 0.30f);
+                if (mat.HasProperty(ShaderUtilities.ID_OutlineColor))
+                    mat.SetColor(ShaderUtilities.ID_OutlineColor, new Color(0.01f, 0.01f, 0.02f, 1f));
+                if (mat.HasProperty(ShaderUtilities.ID_OutlineSoftness))
+                    mat.SetFloat(ShaderUtilities.ID_OutlineSoftness, 0.03f);
+                if (mat.HasProperty(ShaderUtilities.ID_FaceDilate))
+                    mat.SetFloat(ShaderUtilities.ID_FaceDilate, 0.12f);
+                if (mat.HasProperty(ShaderUtilities.ID_UnderlayColor))
+                {
+                    mat.EnableKeyword("UNDERLAY_ON");
+                    mat.SetColor(ShaderUtilities.ID_UnderlayColor, new Color(0f, 0f, 0f, 0.88f));
+                    mat.SetFloat(ShaderUtilities.ID_UnderlayOffsetX, 0.60f);
+                    mat.SetFloat(ShaderUtilities.ID_UnderlayOffsetY, -0.60f);
+                    mat.SetFloat(ShaderUtilities.ID_UnderlayDilate, 0.32f);
+                    mat.SetFloat(ShaderUtilities.ID_UnderlaySoftness, 0.18f);
+                }
+            }
+            label.UpdateMeshPadding();
+            label.SetMaterialDirty();
+        }
+    }
+
+    private static void FitBottomLeftStackedText(RectTransform box, TextMeshProUGUI label, float maxWidth)
+    {
+        if (box == null || label == null) return;
+
+        label.textWrappingMode = TextWrappingModes.Normal;
+        label.ForceMeshUpdate();
+        Vector2 preferred = label.GetPreferredValues(label.text, maxWidth, 0f);
+        float width = Mathf.Clamp(preferred.x + 8f, 120f, maxWidth);
+        float height = Mathf.Max(28f, preferred.y + 4f);
+
+        box.sizeDelta = new Vector2(width, height);
+
+        RectTransform labelRt = label.rectTransform;
+        labelRt.anchorMin = Vector2.zero;
+        labelRt.anchorMax = Vector2.one;
+        labelRt.pivot = new Vector2(0f, 0f);
+        labelRt.offsetMin = Vector2.zero;
+        labelRt.offsetMax = Vector2.zero;
+    }
+
+    private static string FormatStackedInteractionPrompt(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+
+        var lines = new System.Collections.Generic.List<string>();
+        string[] initialLines = raw.Replace("\r\n", "\n").Split('\n');
+
+        foreach (string rawLine in initialLines)
+        {
+            string line = rawLine.Trim();
+            if (string.IsNullOrEmpty(line)) continue;
+
+            // Split pipe-delimited actions onto separate stacked lines so prompts are never one long horizontal strip
+            string[] pipeSegments = line.Split('|');
+            for (int i = 0; i < pipeSegments.Length; i++)
+            {
+                string seg = pipeSegments[i].Trim();
+                if (string.IsNullOrEmpty(seg)) continue;
+
+                // First segment may contain a header prefix like "Fish Cooler (2) — [E] Pick Up" or "Sister Mara: [E] Talk"
+                if (i == 0)
+                {
+                    int dashIdx = seg.IndexOf("—");
+                    if (dashIdx > 0)
+                    {
+                        string header = seg.Substring(0, dashIdx).Trim();
+                        string rest = seg.Substring(dashIdx + 1).Trim();
+                        if (!string.IsNullOrEmpty(header)) lines.Add($"<color=#DCE6EE>{header}</color>");
+                        if (!string.IsNullOrEmpty(rest)) AddFormattedActionLine(lines, rest);
+                        continue;
+                    }
+
+                    int colonBracketIdx = seg.IndexOf(": [");
+                    if (colonBracketIdx > 0)
+                    {
+                        string header = seg.Substring(0, colonBracketIdx).Trim();
+                        string rest = seg.Substring(colonBracketIdx + 1).Trim();
+                        if (!string.IsNullOrEmpty(header)) lines.Add($"<color=#DCE6EE>{header}</color>");
+                        if (!string.IsNullOrEmpty(rest)) AddFormattedActionLine(lines, rest);
+                        continue;
+                    }
+                }
+
+                AddFormattedActionLine(lines, seg);
             }
         }
+
+        return string.Join("\n", lines);
+    }
+
+    private static void AddFormattedActionLine(System.Collections.Generic.List<string> lines, string segment)
+    {
+        if (string.IsNullOrWhiteSpace(segment)) return;
+
+        // Split double-space separated bracket pairs like "[W/S] Sail   [A/D] Steer" onto separate lines
+        string s = segment.Trim();
+        int secondBracket = s.IndexOf("  [");
+        if (secondBracket > 0)
+        {
+            AddFormattedActionLine(lines, s.Substring(0, secondBracket).Trim());
+            AddFormattedActionLine(lines, s.Substring(secondBracket).Trim());
+            return;
+        }
+
+        // Convert leading "[KEY] Action" into "Press [ KEY ] to Action" (or "[ KEY ] Action" for multi-key/noun hints)
+        if (s.StartsWith("["))
+        {
+            int close = s.IndexOf(']');
+            if (close > 1)
+            {
+                string key = s.Substring(1, close - 1).Trim();
+                string rest = s.Substring(close + 1).Trim();
+                string spacedKey = $"[ {key} ]";
+
+                if (string.IsNullOrEmpty(rest))
+                {
+                    lines.Add(spacedKey);
+                    return;
+                }
+
+                bool isMultiOrCombo = key.Contains("/") || key.Contains("+");
+                if (isMultiOrCombo || !StartsWithActionVerb(rest))
+                {
+                    lines.Add($"{spacedKey} {rest}");
+                }
+                else
+                {
+                    lines.Add($"Press {spacedKey} to {LowerFirstIfSafe(rest)}");
+                }
+                return;
+            }
+        }
+
+        // Space out inline brackets like "Hold [LMB] to Charge & Cast" -> "Hold [ LMB ] to Charge & Cast"
+        lines.Add(FormatInlineBrackets(s));
+    }
+
+    private static string FormatInlineBrackets(string text)
+    {
+        if (string.IsNullOrEmpty(text) || text.IndexOf('[') < 0) return text;
+        var sb = new System.Text.StringBuilder(text.Length + 8);
+        for (int i = 0; i < text.Length; i++)
+        {
+            char c = text[i];
+            if (c == '[')
+            {
+                int close = text.IndexOf(']', i + 1);
+                if (close > i + 1)
+                {
+                    string inner = text.Substring(i + 1, close - i - 1).Trim();
+                    sb.Append("[ ").Append(inner).Append(" ]");
+                    i = close;
+                    continue;
+                }
+            }
+            sb.Append(c);
+        }
+        return sb.ToString();
+    }
+
+    private static bool StartsWithActionVerb(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return false;
+        string lower = text.ToLowerInvariant();
+        string[] verbs =
+        {
+            "open ", "close ", "talk", "sell ", "buy ", "claim ", "upgrade ", "unlock ",
+            "pick ", "view ", "board ", "exit ", "climb ", "rest", "sleep ", "take ",
+            "walk ", "enter ", "drop ", "fire", "aim", "reload", "cast", "fish ", "use ",
+            "place ", "collect", "carry", "interact", "read ", "grab ", "leave "
+        };
+        for (int i = 0; i < verbs.Length; i++)
+        {
+            if (lower.StartsWith(verbs[i])) return true;
+        }
+        return false;
+    }
+
+    private static string LowerFirstIfSafe(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return text;
+        if (text.Length > 1 && char.IsUpper(text[0]) && char.IsUpper(text[1])) return text; // Preserve acronyms like ADS
+        // Keep clean lowercase phrasing ("pick up & carry", "view fish") matching reference prompt style
+        string[] words = text.Split(' ');
+        for (int i = 0; i < words.Length; i++)
+        {
+            string w = words[i];
+            if (string.IsNullOrEmpty(w)) continue;
+            if (w.Length >= 2 && char.IsUpper(w[0]) && char.IsUpper(w[1])) continue; // Keep acronyms (HP, ADS)
+            if (w.StartsWith("(") || w.StartsWith("[")) continue;
+            // Preserve proper names / story nouns
+            string wl = w.ToLowerInvariant();
+            if (wl == "day" || wl == "vance" || wl == "foreman" || wl == "barnaby" || wl == "pete" || wl == "mara" || wl == "pier" || wl == "lighthouse" || wl == "island")
+                continue;
+            words[i] = char.ToLowerInvariant(w[0]) + w.Substring(1);
+        }
+        return string.Join(" ", words);
     }
 
     private void RefreshBottomLeftPromptStack()
     {
-        float cursorY = 22f;
+        const float leftX = 28f;
+        float cursorY = 26f;
 
         if (promptRoot != null)
         {
             RectTransform promptRt = promptRoot.GetComponent<RectTransform>();
             if (promptRt != null)
             {
-                promptRt.anchoredPosition = new Vector2(20f, cursorY);
+                promptRt.anchoredPosition = new Vector2(leftX, cursorY);
                 if (promptRoot.activeSelf)
                 {
-                    cursorY += promptRt.sizeDelta.y + 8f;
+                    cursorY += promptRt.sizeDelta.y + 12f;
                 }
             }
         }
@@ -799,7 +1043,20 @@ public class DeadweightHUD : MonoBehaviour
             RectTransform pickupRt = pickupPromptRoot.GetComponent<RectTransform>();
             if (pickupRt != null)
             {
-                pickupRt.anchoredPosition = new Vector2(20f, cursorY);
+                pickupRt.anchoredPosition = new Vector2(leftX, cursorY);
+                if (pickupPromptRoot.activeSelf)
+                {
+                    cursorY += pickupRt.sizeDelta.y + 12f;
+                }
+            }
+        }
+
+        if (activeItemRoot != null)
+        {
+            RectTransform activeRt = activeItemRoot.GetComponent<RectTransform>();
+            if (activeRt != null)
+            {
+                activeRt.anchoredPosition = new Vector2(leftX, cursorY);
             }
         }
     }
@@ -986,13 +1243,16 @@ public class DeadweightHUD : MonoBehaviour
             if (endBodyText != null) endBodyText.text = body ?? "";
             if (restartButton != null)
             {
+                TextMeshProUGUI rLbl = restartButton.GetComponentInChildren<TextMeshProUGUI>();
+                if (rLbl != null) rLbl.text = GameFlowManager.IsDevPanelOpen ? "CONTINUE ON DAY 5 (DEV)" : "RETURN TO MAIN MENU";
                 restartButton.interactable = true;
                 restartButton.gameObject.SetActive(true);
             }
             if (checkpointButton != null)
             {
-                checkpointButton.interactable = showCheckpointButton;
-                checkpointButton.gameObject.SetActive(showCheckpointButton);
+                bool showCp = showCheckpointButton && !GameFlowManager.IsDevPanelOpen;
+                checkpointButton.interactable = showCp;
+                checkpointButton.gameObject.SetActive(showCp);
             }
         }
     }
@@ -1033,10 +1293,12 @@ public class DeadweightHUD : MonoBehaviour
 
         if (restartButton != null)
         {
+            TextMeshProUGUI rLbl = restartButton.GetComponentInChildren<TextMeshProUGUI>();
+            if (rLbl != null) rLbl.text = GameFlowManager.IsDevPanelOpen ? "CONTINUE ON DAY 5 (DEV)" : "RETURN TO MAIN MENU";
             restartButton.gameObject.SetActive(true);
             restartButton.interactable = true;
         }
-        if (checkpointButton != null && showCheckpointButton)
+        if (checkpointButton != null && showCheckpointButton && !GameFlowManager.IsDevPanelOpen)
         {
             checkpointButton.gameObject.SetActive(true);
             checkpointButton.interactable = true;

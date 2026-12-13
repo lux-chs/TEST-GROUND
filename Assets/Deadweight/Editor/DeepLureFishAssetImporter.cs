@@ -30,8 +30,32 @@ public static class DeepLureFishAssetImporter
     private const string PsxTunaMarkerPath = "Assets/Resources/Deadweight/Fish/PSX_Tuna.prefab";
     private const string SessionKey = "Deadweight_DeepLureFish_Import_V2";
 
+    public const string FishShowcaseName = "Deadweight_FishShowcase_EditMode";
+    public const string BodyPartsShowcaseName = "Deadweight_BodyPartsShowcase_EditMode";
+
+    public static bool IsEditModeAnimationPlaying { get; set; } = true;
+    public static float EditModeAnimationSpeed { get; set; } = 1f;
+
+    private static GameObject cachedFishShowcase;
+    private static GameObject cachedBodyPartsShowcase;
+    private static DeepLureFishCatalog.FishAliveWiggle[] cachedWiggles;
+    private static LeviathanVisualBuilder.LeviathanSerpentMotion[] cachedSerpents;
+    private static DeepLureFishCatalog.LeviathanJawRig[] cachedJawRigs;
+    private static GrotesqueBodyPartAnimator[] cachedBodyPartAnims;
+    private static double lastEditorTickTime;
+    private static float editorAnimClock;
+    private static double lastSceneRepaintTime;
+
+    public static bool HasActiveEditModeShowcase =>
+        cachedFishShowcase != null || cachedBodyPartsShowcase != null;
+
     static DeepLureFishAssetImporter()
     {
+        EditorApplication.update -= TickEditModeShowcaseAnimations;
+        EditorApplication.update += TickEditModeShowcaseAnimations;
+        EditorApplication.playModeStateChanged -= OnPlayModeStateChanged;
+        EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
+
         EditorApplication.delayCall += () =>
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode) return;
@@ -46,13 +70,25 @@ public static class DeepLureFishAssetImporter
                 EnsureFishAssetsPrepared(forceRebuild: missing);
             }
 
-            // If the Edit Mode fish showcase is already open in the scene, auto-refresh it after script reload
-            // so the user never sees stale prefabs or old accents!
-            if (GameObject.Find("Deadweight_FishShowcase_EditMode") != null)
+            // If an Edit Mode showcase is already open in the scene, auto-refresh it after script reload
+            // so the user never sees stale prefabs or stalled animations!
+            if (GameObject.Find(FishShowcaseName) != null)
             {
                 SpawnAllFishShowcaseInEditMode();
             }
+            else if (GameObject.Find(BodyPartsShowcaseName) != null)
+            {
+                SpawnBodyPartsShowcaseInEditMode();
+            }
         };
+    }
+
+    private static void OnPlayModeStateChanged(PlayModeStateChange state)
+    {
+        if (state == PlayModeStateChange.ExitingEditMode)
+        {
+            ClearFishShowcaseInEditMode();
+        }
     }
 
     [MenuItem("Tools/Deadweight/9. Prepare All 3D Fish Pack Assets")]
@@ -61,13 +97,21 @@ public static class DeepLureFishAssetImporter
         EnsureFishAssetsPrepared(forceRebuild: true);
     }
 
-    [MenuItem("Tools/Deadweight/10. Inspect All 30 Fish in Scene (Edit Mode)")]
+    [MenuItem("Tools/Deadweight/10. Inspect All 30 Fish & Body Parts (Animated Edit Mode)")]
     public static void SpawnAllFishShowcaseInEditMode()
     {
         ClearFishShowcaseInEditMode();
+        EnsureBodyPartsPrefabsReady();
 
-        GameObject showcase = new GameObject("Deadweight_FishShowcase_EditMode");
+        GameObject showcase = new GameObject(FishShowcaseName);
+        showcase.hideFlags = HideFlags.DontSaveInEditor;
         showcase.transform.position = new Vector3(0f, 2.0f, 12.0f);
+
+        // Front row (z = +4.2): All 4 animated grotesque hallucination body parts
+        GameObject bodyPartsRow = new GameObject("00_Grotesque_BodyParts_Row");
+        bodyPartsRow.transform.SetParent(showcase.transform, false);
+        bodyPartsRow.transform.localPosition = new Vector3(0f, 0.35f, 4.2f);
+        PopulateBodyPartsLineup(bodyPartsRow.transform, spacingX: 2.8f, displayScale: 2.2f);
 
         var allSpecies = DeepLureFishCatalog.AllSpecies;
         const int cols = 6;
@@ -86,8 +130,8 @@ public static class DeepLureFishAssetImporter
                 (spec.minWeightKg + spec.maxWeightKg) * 0.5f,
                 isHallucination: false,
                 overrideTargetLengthMeters: previewLen,
-                buildArticulatedLeviathanJaws: false,
-                addLiveWiggle: false);
+                buildArticulatedLeviathanJaws: spec.IsLeviathan,
+                addLiveWiggle: true);
 
             fish.name = $"{i + 1:00}_{spec.displayName} ({spec.rarity})";
             fish.transform.SetParent(showcase.transform, false);
@@ -95,21 +139,218 @@ public static class DeepLureFishAssetImporter
             fish.transform.localRotation = Quaternion.Euler(0f, 90f, 0f);
         }
 
+        cachedFishShowcase = showcase;
+        IsEditModeAnimationPlaying = true;
+        RebuildShowcaseAnimationCache();
+
         Selection.activeGameObject = showcase;
         if (SceneView.lastActiveSceneView != null)
         {
             SceneView.lastActiveSceneView.FrameSelected();
         }
-        Debug.Log($"[Deadweight] Spawned all {allSpecies.Count} fish in Edit Mode under '{showcase.name}'. Use Tools/Deadweight/11. Clear Edit Mode Fish Showcase to remove.");
+        Debug.Log($"[Deadweight] Spawned all {allSpecies.Count} animated fish + 4 grotesque body parts in Edit Mode under '{showcase.name}'. Animations play live in Scene View! Use Tools/Deadweight/11. Clear Edit Mode Fish & Body Parts Showcase to remove.");
     }
 
-    [MenuItem("Tools/Deadweight/11. Clear Edit Mode Fish Showcase")]
+    [MenuItem("Tools/Deadweight/10b. Inspect 4 Body Parts Animation Only (Edit Mode)")]
+    public static void SpawnBodyPartsShowcaseInEditMode()
+    {
+        ClearFishShowcaseInEditMode();
+        EnsureBodyPartsPrefabsReady();
+
+        GameObject showcase = new GameObject(BodyPartsShowcaseName);
+        showcase.hideFlags = HideFlags.DontSaveInEditor;
+        showcase.transform.position = new Vector3(0f, 2.2f, 8.0f);
+
+        PopulateBodyPartsLineup(showcase.transform, spacingX: 1.45f, displayScale: 1.85f);
+
+        cachedBodyPartsShowcase = showcase;
+        IsEditModeAnimationPlaying = true;
+        RebuildShowcaseAnimationCache();
+
+        Selection.activeGameObject = showcase;
+        if (SceneView.lastActiveSceneView != null)
+        {
+            SceneView.lastActiveSceneView.FrameSelected();
+        }
+        Debug.Log($"[Deadweight] Spawned all 4 animated grotesque body parts in Edit Mode under '{showcase.name}'. Orbit the Scene View to watch the Heart beat, Hand twitch, Brain throb, and Eyeball track your camera!");
+    }
+
+    [MenuItem("Tools/Deadweight/11. Clear Edit Mode Fish & Body Parts Showcase")]
     public static void ClearFishShowcaseInEditMode()
     {
-        GameObject existing = GameObject.Find("Deadweight_FishShowcase_EditMode");
+        DestroyShowcaseIfPresent(ref cachedFishShowcase, FishShowcaseName);
+        DestroyShowcaseIfPresent(ref cachedBodyPartsShowcase, BodyPartsShowcaseName);
+        cachedWiggles = null;
+        cachedSerpents = null;
+        cachedJawRigs = null;
+        cachedBodyPartAnims = null;
+    }
+
+    [MenuItem("Tools/Deadweight/11b. Pause or Resume Edit Mode Preview Animation")]
+    public static void ToggleEditModePreviewAnimation()
+    {
+        IsEditModeAnimationPlaying = !IsEditModeAnimationPlaying;
+        Debug.Log($"[Deadweight] Edit Mode animation preview {(IsEditModeAnimationPlaying ? "RESUMED" : "PAUSED")}.");
+    }
+
+    private static void DestroyShowcaseIfPresent(ref GameObject cached, string objName)
+    {
+        if (cached != null)
+        {
+            UnityEngine.Object.DestroyImmediate(cached);
+            cached = null;
+        }
+        GameObject existing = GameObject.Find(objName);
         if (existing != null)
         {
             UnityEngine.Object.DestroyImmediate(existing);
+        }
+    }
+
+    private static void EnsureBodyPartsPrefabsReady()
+    {
+        if (Resources.Load<GameObject>("Deadweight/BodyParts/BodyPart_SeveredHand") == null)
+        {
+            DeadweightBodyPartAssetImporter.ImportAndBuildAllBodyParts();
+        }
+    }
+
+    private static void PopulateBodyPartsLineup(Transform parent, float spacingX, float displayScale)
+    {
+        var specs = new (string label, string catchName, float weight)[]
+        {
+            ("01_Severed_Hand (Twitching)",   "Severed Hand",        4.5f),
+            ("02_Beating_Heart (Heartbeat)",  "Still-Beating Heart", 4.0f),
+            ("03_Waterlogged_Brain (Throb)",  "Waterlogged Brain",   5.0f),
+            ("04_Staring_Eyeball (Saccades)", "Staring Eyeball",     3.5f)
+        };
+
+        for (int i = 0; i < specs.Length; i++)
+        {
+            GameObject part = DeepLureFishCatalog.BuildFishVisual(
+                null,
+                specs[i].weight,
+                isHallucination: true,
+                addLiveWiggle: false,
+                catchDisplayName: specs[i].catchName);
+
+            part.name = specs[i].label;
+            part.transform.SetParent(parent, false);
+            part.transform.localPosition = new Vector3((i - (specs.Length - 1) * 0.5f) * spacingX, 0f, 0f);
+            part.transform.localRotation = Quaternion.identity;
+            part.transform.localScale = Vector3.one * displayScale;
+        }
+    }
+
+    private static void RebuildShowcaseAnimationCache()
+    {
+        var wiggles = new System.Collections.Generic.List<DeepLureFishCatalog.FishAliveWiggle>();
+        var serpents = new System.Collections.Generic.List<LeviathanVisualBuilder.LeviathanSerpentMotion>();
+        var jaws = new System.Collections.Generic.List<DeepLureFishCatalog.LeviathanJawRig>();
+        var bodyParts = new System.Collections.Generic.List<GrotesqueBodyPartAnimator>();
+
+        CollectShowcaseAnimators(cachedFishShowcase, wiggles, serpents, jaws, bodyParts);
+        CollectShowcaseAnimators(cachedBodyPartsShowcase, wiggles, serpents, jaws, bodyParts);
+
+        cachedWiggles = wiggles.ToArray();
+        cachedSerpents = serpents.ToArray();
+        cachedJawRigs = jaws.ToArray();
+        cachedBodyPartAnims = bodyParts.ToArray();
+        lastEditorTickTime = EditorApplication.timeSinceStartup;
+    }
+
+    private static void CollectShowcaseAnimators(
+        GameObject root,
+        System.Collections.Generic.List<DeepLureFishCatalog.FishAliveWiggle> wiggles,
+        System.Collections.Generic.List<LeviathanVisualBuilder.LeviathanSerpentMotion> serpents,
+        System.Collections.Generic.List<DeepLureFishCatalog.LeviathanJawRig> jaws,
+        System.Collections.Generic.List<GrotesqueBodyPartAnimator> bodyParts)
+    {
+        if (root == null) return;
+
+        foreach (var w in root.GetComponentsInChildren<DeepLureFishCatalog.FishAliveWiggle>(true))
+        {
+            w.CaptureBaseTransform();
+            wiggles.Add(w);
+        }
+        foreach (var s in root.GetComponentsInChildren<LeviathanVisualBuilder.LeviathanSerpentMotion>(true))
+        {
+            s.CacheBaseRotations();
+            serpents.Add(s);
+        }
+        foreach (var j in root.GetComponentsInChildren<DeepLureFishCatalog.LeviathanJawRig>(true))
+        {
+            jaws.Add(j);
+        }
+        foreach (var bp in root.GetComponentsInChildren<GrotesqueBodyPartAnimator>(true))
+        {
+            bp.CaptureBaseTransform();
+            bodyParts.Add(bp);
+        }
+    }
+
+    private static void TickEditModeShowcaseAnimations()
+    {
+        if (EditorApplication.isPlayingOrWillChangePlaymode) return;
+        if (cachedFishShowcase == null && cachedBodyPartsShowcase == null) return;
+
+        double now = EditorApplication.timeSinceStartup;
+        if (lastEditorTickTime <= 0.0) lastEditorTickTime = now;
+        float rawDt = Mathf.Clamp((float)(now - lastEditorTickTime), 0.0001f, 0.05f);
+        lastEditorTickTime = now;
+
+        if (!IsEditModeAnimationPlaying || EditModeAnimationSpeed <= 0.0001f) return;
+
+        float dt = rawDt * EditModeAnimationSpeed;
+        editorAnimClock += dt;
+
+        Transform sceneCam = null;
+        if (SceneView.lastActiveSceneView != null && SceneView.lastActiveSceneView.camera != null)
+        {
+            sceneCam = SceneView.lastActiveSceneView.camera.transform;
+        }
+
+        if (cachedWiggles != null)
+        {
+            for (int i = 0; i < cachedWiggles.Length; i++)
+            {
+                if (cachedWiggles[i] != null) cachedWiggles[i].TickAnimation(editorAnimClock);
+            }
+        }
+
+        if (cachedSerpents != null)
+        {
+            for (int i = 0; i < cachedSerpents.Length; i++)
+            {
+                if (cachedSerpents[i] != null) cachedSerpents[i].TickAnimation(editorAnimClock);
+            }
+        }
+
+        if (cachedJawRigs != null)
+        {
+            float jawOpen = 0.5f + 0.5f * Mathf.Sin(editorAnimClock * 1.45f);
+            for (int i = 0; i < cachedJawRigs.Length; i++)
+            {
+                if (cachedJawRigs[i] != null) cachedJawRigs[i].SetJawOpen(jawOpen);
+            }
+        }
+
+        if (cachedBodyPartAnims != null)
+        {
+            for (int i = 0; i < cachedBodyPartAnims.Length; i++)
+            {
+                if (cachedBodyPartAnims[i] != null)
+                {
+                    cachedBodyPartAnims[i].TickAnimation(editorAnimClock, dt, sceneCam);
+                }
+            }
+        }
+
+        // Repaint Scene View smoothly at ~60 Hz so animations visibly play without moving the mouse
+        if (now - lastSceneRepaintTime >= 1.0 / 60.0)
+        {
+            lastSceneRepaintTime = now;
+            SceneView.RepaintAll();
         }
     }
 
