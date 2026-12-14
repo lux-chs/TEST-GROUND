@@ -338,6 +338,7 @@ public class LeviathanAmbushCutscene : MonoBehaviour
             }
 
             // Blinding lunge & devour straight into the camera!
+            DeadweightAudioManager.Instance?.PlayTerrifyingJumpscare(1.05f, includeHorrorSting: true);
             Vector3 lungeStartPos = fishObj.transform.position;
             Vector3 lungeTargetPos = (cam != null ? cam.transform.position : cinCamPos) +
                                      (cam != null ? cam.transform.forward * 0.55f : seaDir * 0.55f);

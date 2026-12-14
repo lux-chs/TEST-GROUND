@@ -186,26 +186,35 @@ Shader "Deadweight/BlackwaterAtmospherePostFX"
     {
         float2 uv = i.uv;
 
-        // Ending 2 harsh horizontal glitch jitter snap
+        // Ending 2 harsh horizontal screen tearing (dual-scale jagged slices) + scanlines
+        float glitchTearScan = 1.0;
         if (_HorrorFxParams.w > 0.001)
         {
-            float band = floor(uv.y * 42.0);
-            float rnd = frac(sin(dot(float2(band, floor(_MemoryFxParams.y * 48.0)), float2(12.9898, 78.233))) * 43758.5453);
-            uv.x += (rnd - 0.5) * 0.036 * _HorrorFxParams.w;
+            float timeStep = floor(_MemoryFxParams.y * 52.0);
+            float fineBand = floor(uv.y * 38.0);
+            float macroBand = floor(uv.y * 9.0);
+            float rndFine = frac(sin(dot(float2(fineBand, timeStep), float2(12.9898, 78.233))) * 43758.5453);
+            float rndMacro = frac(sin(dot(float2(macroBand, timeStep * 0.7), float2(39.346, 11.135))) * 24634.6345);
+            float macroTear = step(0.68, rndMacro) * (rndMacro - 0.5) * 0.085;
+            uv.x += ((rndFine - 0.5) * 0.048 + macroTear) * _HorrorFxParams.w;
+            glitchTearScan = 1.0 - _HorrorFxParams.w * 0.18 * step(0.5, frac(uv.y * 140.0 + timeStep * 0.25));
         }
 
         float4 col = tex2D(_MainTex, uv);
 
-        // Subtle chromatic aberration RGB edge split (psychological horror pulse or Ending 2 glitch snap)
-        float chroma = _HorrorFxParams.y + _HorrorFxParams.w * 0.014;
+        // Chromatic aberration RGB split (radial pulse + sharp horizontal RGB tear split during Ending 2 glitch)
+        float chroma = _HorrorFxParams.y + _HorrorFxParams.w * 0.018;
         if (chroma > 0.0002)
         {
             float2 dir = (uv - 0.5);
             float edge = saturate(length(dir) * 1.45);
-            float2 offset = dir * chroma * edge;
-            col.r = tex2D(_MainTex, uv + offset).r;
-            col.b = tex2D(_MainTex, uv - offset).b;
+            float2 radialOffset = dir * chroma * edge;
+            float2 horizGlitchOffset = float2(_HorrorFxParams.w * 0.022, 0.0);
+            float2 totalOffset = radialOffset + horizGlitchOffset;
+            col.r = tex2D(_MainTex, uv + totalOffset).r;
+            col.b = tex2D(_MainTex, uv - totalOffset).b;
         }
+        col.rgb *= glitchTearScan;
 
         float3 bloom = tex2D(_BloomTex, uv).rgb * _BloomTint.rgb * _BloomParams.z;
 

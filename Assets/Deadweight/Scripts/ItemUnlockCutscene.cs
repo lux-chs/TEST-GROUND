@@ -510,6 +510,19 @@ public class ItemUnlockCutscene : MonoBehaviour
         }
         else if (kind == ShowcasePropKind.FishingRod)
         {
+            // Studio 3-point rim lighting for the Upgraded Fishing Rod showcase so carbon weave,
+            // metallic gold/steel guides, cork grip, and brushed spinning reel gleam cleanly
+            AddShowcaseStudioLight(root.transform, "ShowcaseRimCool", new Vector3(-0.78f, 0.42f, -0.72f), new Color(0.76f, 0.88f, 1.0f), 3.4f, 5.5f);
+            AddShowcaseStudioLight(root.transform, "ShowcaseFillWarm", new Vector3(0.75f, -0.15f, 0.68f), new Color(1.0f, 0.88f, 0.70f), 2.1f, 4.8f);
+            spot.intensity = 3.2f;
+            spot.range = 6.0f;
+
+            int showcaseTier = DeadweightInventory.Instance != null ? Mathf.Max(1, DeadweightInventory.Instance.equippedRodTier) : 2;
+            if (DeadweightInventory.Instance != null && DeadweightInventory.Instance.rodTiers != null && DeadweightInventory.Instance.rodTiers.Count > 2 && DeadweightInventory.Instance.rodTiers[2].purchased)
+            {
+                showcaseTier = 2;
+            }
+
             HotbarManager hotbar = FindAnyObjectByType<HotbarManager>();
             ItemData rodData = hotbar != null ? hotbar.FindSlotItemByType(ItemType.FishingRod) : null;
             GameObject src = rodData != null ? (rodData.worldPrefab ?? rodData.equippedPrefab) : null;
@@ -518,7 +531,7 @@ public class ItemUnlockCutscene : MonoBehaviour
                 GameObject inst = Instantiate(src, root.transform);
                 inst.SetActive(true);
                 StripPhysicsAndScripts(inst);
-                EnsureTexturedFishingRodFinish(inst);
+                ApplyUpgradedFishingRodPBR(inst, showcaseTier);
                 NormalizeAndCenterProp(inst, targetMaxDimension: 1.08f);
                 inst.transform.localRotation *= Quaternion.Euler(0f, 0f, -20f);
             }
@@ -535,6 +548,19 @@ public class ItemUnlockCutscene : MonoBehaviour
         return root;
     }
 
+    private static void AddShowcaseStudioLight(Transform parent, string lightName, Vector3 localPos, Color color, float intensity, float range)
+    {
+        GameObject obj = new GameObject(lightName);
+        obj.transform.SetParent(parent, false);
+        obj.transform.localPosition = localPos;
+        Light l = obj.AddComponent<Light>();
+        l.type = LightType.Point;
+        l.color = color;
+        l.intensity = intensity;
+        l.range = range;
+        l.shadows = LightShadows.None;
+    }
+
     private static void PlayUnlockShowcaseSfx(ShowcasePropKind kind)
     {
         DeadweightAudioManager audio = DeadweightAudioManager.Instance;
@@ -547,8 +573,8 @@ public class ItemUnlockCutscene : MonoBehaviour
                 audio.PlayUi(DeadweightAudioManager.UiSfxId.Achievement, 0.78f);
                 break;
             case ShowcasePropKind.SanityPills:
-                audio.PlaySfx2D(DeadweightAudioManager.SfxId.PillBottleRattle, 0.96f, 0.03f, 0.03f);
-                audio.PlayUi(DeadweightAudioManager.UiSfxId.Achievement, 0.78f);
+                audio.PlaySfx2D(DeadweightAudioManager.SfxId.PillUnlockShimmer, 0.96f, 0.02f, 0.03f);
+                audio.PlaySfx2D(DeadweightAudioManager.SfxId.PillBottleRattle, 0.85f, 0.03f, 0.03f);
                 break;
             case ShowcasePropKind.FishingRod:
                 audio.PlaySfx2D(DeadweightAudioManager.SfxId.SpotlightUpgradeHum, 0.55f, 0.03f, 0.03f);
@@ -558,8 +584,41 @@ public class ItemUnlockCutscene : MonoBehaviour
     }
 
     private static Texture2D cachedCarbonRodTex;
+    private static Texture2D cachedCarbonRodNormal;
+    private static Texture2D cachedFiberglassRodTex;
     private static Texture2D cachedCorkGripTex;
+    private static Texture2D cachedCorkGripNormal;
+    private static Texture2D cachedBrushedMetalTex;
+    private static Texture2D cachedBrushedMetalNormal;
     private static Texture2D cachedBrushedBrassTex;
+
+    private static Texture2D BuildNormalFromAlbedo(Texture2D src, float strength)
+    {
+        if (src == null) return null;
+        int w = src.width;
+        int h = src.height;
+        Color[] pix = src.GetPixels();
+        Texture2D norm = new Texture2D(w, h, TextureFormat.RGBA32, true, true);
+        norm.wrapMode = TextureWrapMode.Repeat;
+        for (int y = 0; y < h; y++)
+        {
+            int ym = (y - 1 + h) % h;
+            int yp = (y + 1) % h;
+            for (int x = 0; x < w; x++)
+            {
+                int xm = (x - 1 + w) % w;
+                int xp = (x + 1) % w;
+                float l = pix[y * w + xm].grayscale;
+                float r = pix[y * w + xp].grayscale;
+                float d = pix[ym * w + x].grayscale;
+                float u = pix[yp * w + x].grayscale;
+                Vector3 n = new Vector3((l - r) * strength, (d - u) * strength, 1f).normalized;
+                norm.SetPixel(x, y, new Color(n.x * 0.5f + 0.5f, n.y * 0.5f + 0.5f, n.z * 0.5f + 0.5f, 1f));
+            }
+        }
+        norm.Apply();
+        return norm;
+    }
 
     private static Texture2D GetOrCreateCarbonRodTexture()
     {
@@ -571,19 +630,43 @@ public class ItemUnlockCutscene : MonoBehaviour
         {
             for (int x = 0; x < size; x++)
             {
-                bool diagA = ((x / 4 + y / 4) & 1) == 0;
-                float weave = diagA ? 0.24f : 0.14f;
-                float sheen = ((x + y) % 8 == 0) ? 0.06f : 0f;
-                // Subtle gold-copper wrap accent stripe every 64px
-                bool accentBand = (y % 64) >= 58 && (y % 64) <= 61;
+                int cell = (x / 4 + y / 4) & 3;
+                float weave = (cell == 0 || cell == 1) ? 0.21f : 0.11f;
+                float fiber = ((x + y) % 4 == 0) ? 0.055f : 0f;
+                // Gold-bronze varnished composite wrap accent bands along the rod shaft
+                bool accentBand = (y % 64) >= 57 && (y % 64) <= 60;
                 Color c = accentBand
-                    ? new Color(0.76f, 0.56f, 0.24f, 1f)
-                    : new Color(weave + sheen * 0.7f, weave + 0.02f + sheen, weave + 0.05f + sheen * 1.2f, 1f);
+                    ? new Color(0.82f, 0.62f, 0.24f, 1f)
+                    : new Color(weave + fiber * 0.7f, weave + 0.015f + fiber * 0.9f, weave + 0.042f + fiber * 1.15f, 1f);
                 cachedCarbonRodTex.SetPixel(x, y, c);
             }
         }
         cachedCarbonRodTex.Apply();
+        cachedCarbonRodNormal = BuildNormalFromAlbedo(cachedCarbonRodTex, 2.2f);
         return cachedCarbonRodTex;
+    }
+
+    private static Texture2D GetOrCreateFiberglassRodTexture()
+    {
+        if (cachedFiberglassRodTex != null) return cachedFiberglassRodTex;
+        const int size = 128;
+        cachedFiberglassRodTex = new Texture2D(size, size, TextureFormat.RGBA32, true);
+        cachedFiberglassRodTex.wrapMode = TextureWrapMode.Repeat;
+        for (int y = 0; y < size; y++)
+        {
+            for (int x = 0; x < size; x++)
+            {
+                bool diag = ((x / 5 + y / 5) & 1) == 0;
+                float baseTone = diag ? 0.28f : 0.20f;
+                bool goldTrim = (y % 48) >= 44 && (y % 48) <= 46;
+                Color c = goldTrim
+                    ? new Color(0.84f, 0.66f, 0.28f, 1f)
+                    : new Color(baseTone * 0.82f, baseTone * 0.92f, baseTone * 1.18f, 1f);
+                cachedFiberglassRodTex.SetPixel(x, y, c);
+            }
+        }
+        cachedFiberglassRodTex.Apply();
+        return cachedFiberglassRodTex;
     }
 
     private static Texture2D GetOrCreateCorkGripTexture()
@@ -595,20 +678,51 @@ public class ItemUnlockCutscene : MonoBehaviour
         System.Random rng = new System.Random(4421);
         for (int y = 0; y < size; y++)
         {
-            bool ringSeam = (y % 22) == 0;
+            bool rubberBand = (y < 14) || (y > size - 14);
+            bool ringSeam = (y % 20) == 0;
             for (int x = 0; x < size; x++)
             {
+                if (rubberBand)
+                {
+                    bool knurl = ((x / 3 + y / 3) & 1) == 0;
+                    float k = knurl ? 0.16f : 0.10f;
+                    cachedCorkGripTex.SetPixel(x, y, new Color(k, k, k * 1.05f, 1f));
+                    continue;
+                }
                 float grain = (float)rng.NextDouble() * 0.14f - 0.07f;
-                float pore = rng.NextDouble() < 0.06 ? -0.16f : 0f;
-                float seam = ringSeam ? -0.14f : 0f;
-                float r = Mathf.Clamp01(0.68f + grain + pore + seam);
-                float g = Mathf.Clamp01(0.49f + grain * 0.8f + pore + seam);
-                float b = Mathf.Clamp01(0.30f + grain * 0.6f + pore + seam);
+                float pore = rng.NextDouble() < 0.07 ? -0.18f : 0f;
+                float seam = ringSeam ? -0.15f : 0f;
+                float r = Mathf.Clamp01(0.70f + grain + pore + seam);
+                float g = Mathf.Clamp01(0.50f + grain * 0.8f + pore + seam);
+                float b = Mathf.Clamp01(0.31f + grain * 0.6f + pore + seam);
                 cachedCorkGripTex.SetPixel(x, y, new Color(r, g, b, 1f));
             }
         }
         cachedCorkGripTex.Apply();
+        cachedCorkGripNormal = BuildNormalFromAlbedo(cachedCorkGripTex, 2.8f);
         return cachedCorkGripTex;
+    }
+
+    private static Texture2D GetOrCreateBrushedMetalTexture()
+    {
+        if (cachedBrushedMetalTex != null) return cachedBrushedMetalTex;
+        const int size = 128;
+        cachedBrushedMetalTex = new Texture2D(size, size, TextureFormat.RGBA32, true);
+        cachedBrushedMetalTex.wrapMode = TextureWrapMode.Repeat;
+        System.Random rng = new System.Random(7703);
+        for (int y = 0; y < size; y++)
+        {
+            float streak = (float)rng.NextDouble() * 0.14f - 0.07f;
+            for (int x = 0; x < size; x++)
+            {
+                float micro = (float)rng.NextDouble() * 0.03f;
+                float v = Mathf.Clamp01(0.68f + streak + micro);
+                cachedBrushedMetalTex.SetPixel(x, y, new Color(v * 0.94f, v * 0.97f, v * 1.02f, 1f));
+            }
+        }
+        cachedBrushedMetalTex.Apply();
+        cachedBrushedMetalNormal = BuildNormalFromAlbedo(cachedBrushedMetalTex, 1.8f);
+        return cachedBrushedMetalTex;
     }
 
     private static Texture2D GetOrCreateBrushedBrassTexture()
@@ -625,9 +739,9 @@ public class ItemUnlockCutscene : MonoBehaviour
             {
                 float micro = (float)rng.NextDouble() * 0.03f;
                 Color c = new Color(
-                    Mathf.Clamp01(0.84f + streak + micro),
-                    Mathf.Clamp01(0.66f + streak * 0.9f + micro),
-                    Mathf.Clamp01(0.30f + streak * 0.6f),
+                    Mathf.Clamp01(0.88f + streak + micro),
+                    Mathf.Clamp01(0.69f + streak * 0.9f + micro),
+                    Mathf.Clamp01(0.28f + streak * 0.6f),
                     1f);
                 cachedBrushedBrassTex.SetPixel(x, y, c);
             }
@@ -636,7 +750,7 @@ public class ItemUnlockCutscene : MonoBehaviour
         return cachedBrushedBrassTex;
     }
 
-    private static Material MakeTexturedRodMat(Texture2D tex, Color tint, float smoothness, float metallic, Vector2 tiling)
+    private static Material MakeTexturedRodMat(Texture2D tex, Texture2D normalTex, Color tint, float smoothness, float metallic, Vector2 tiling)
     {
         Material m = MakeLitMat(tint, smoothness, metallic);
         if (tex != null)
@@ -649,63 +763,327 @@ public class ItemUnlockCutscene : MonoBehaviour
             m.mainTexture = tex;
             m.mainTextureScale = tiling;
         }
+        if (normalTex != null && m.HasProperty("_BumpMap"))
+        {
+            m.EnableKeyword("_NORMALMAP");
+            m.SetTexture("_BumpMap", normalTex);
+            m.SetTextureScale("_BumpMap", tiling);
+            if (m.HasProperty("_BumpScale")) m.SetFloat("_BumpScale", 0.65f);
+        }
         return m;
     }
 
     /// <summary>
-    /// Textures the upgraded fishing rod showcase mesh with woven carbon-graphite, ringed cork handle,
-    /// and brushed brass reel/eyelets so the upgrade cutscene looks richly detailed instead of flat clay.
+    /// Shared PBR texturing & multi-material upgrade pipeline for the Upgraded Fishing Rod, used BOTH
+    /// in the ItemUnlockCutscene upgrade preview AND when equipped in the player's hands:
+    /// - Dark carbon-fiber / varnished composite shaft with woven normal map
+    /// - Textured cork / rubberized grip with tactile grain
+    /// - Brushed-metal spinning reel with metallic sheen
+    /// - Metallic gold/steel line guides along the upper shaft
+    /// Re-UVs and partitions single-mesh palette FBX rods (Fishing_Rod.fbx) so textures never collapse flat.
     /// </summary>
-    private static void EnsureTexturedFishingRodFinish(GameObject go)
+    public static void ApplyUpgradedFishingRodPBR(GameObject go, int rodTier = 2)
     {
-        Material carbonMat = MakeTexturedRodMat(GetOrCreateCarbonRodTexture(), new Color(0.82f, 0.88f, 0.95f), 0.72f, 0.45f, new Vector2(2f, 6f));
-        Material corkMat = MakeTexturedRodMat(GetOrCreateCorkGripTexture(), Color.white, 0.24f, 0.04f, new Vector2(2f, 3f));
-        Material brassMat = MakeTexturedRodMat(GetOrCreateBrushedBrassTexture(), Color.white, 0.80f, 0.86f, new Vector2(2f, 2f));
-        Material chromeMat = MakeLitMat(new Color(0.78f, 0.82f, 0.86f), 0.88f, 0.92f);
+        if (go == null) return;
 
+        Texture2D shaftTex = rodTier >= 2 ? GetOrCreateCarbonRodTexture() : GetOrCreateFiberglassRodTexture();
+        GetOrCreateCarbonRodTexture(); // Ensure cachedCarbonRodNormal initialized
+        Texture2D corkTex = GetOrCreateCorkGripTexture();
+        Texture2D brushedMetalTex = GetOrCreateBrushedMetalTexture();
+        Texture2D brassTex = GetOrCreateBrushedBrassTexture();
+
+        Color shaftTint = rodTier >= 2 ? new Color(0.86f, 0.91f, 0.98f) : new Color(0.92f, 0.88f, 0.82f);
+        Material shaftMat = MakeTexturedRodMat(shaftTex, cachedCarbonRodNormal, shaftTint, 0.78f, 0.44f, new Vector2(2f, 8f));
+        Material corkMat = MakeTexturedRodMat(corkTex, cachedCorkGripNormal, Color.white, 0.24f, 0.04f, new Vector2(2f, 3f));
+        Material reelMetalMat = MakeTexturedRodMat(brushedMetalTex, cachedBrushedMetalNormal, new Color(0.84f, 0.88f, 0.92f), 0.82f, 0.88f, new Vector2(3f, 3f));
+        Material goldGuideMat = MakeTexturedRodMat(brassTex, cachedBrushedMetalNormal, Color.white, 0.88f, 0.92f, new Vector2(2f, 2f));
+        Material steelGuideMat = MakeTexturedRodMat(brushedMetalTex, cachedBrushedMetalNormal, new Color(0.90f, 0.93f, 0.96f), 0.90f, 0.94f, new Vector2(2f, 2f));
+
+        MeshFilter[] filters = go.GetComponentsInChildren<MeshFilter>(true);
+        if (filters.Length == 1 && filters[0] != null && filters[0].sharedMesh != null && filters[0].sharedMesh.isReadable)
+        {
+            MeshFilter mf = filters[0];
+            MeshRenderer mr = mf.GetComponent<MeshRenderer>();
+            if (mr != null)
+            {
+                PartitionAndTextureSingleMeshRod(mf, mr, shaftMat, corkMat, reelMetalMat, goldGuideMat, steelGuideMat);
+                return;
+            }
+        }
+
+        // Multi-part / placeholder fishing rod hierarchy
         Renderer[] renderers = go.GetComponentsInChildren<Renderer>(true);
         for (int rIdx = 0; rIdx < renderers.Length; rIdx++)
         {
             Renderer r = renderers[rIdx];
-            if (r == null) continue;
+            if (r == null || (!(r is MeshRenderer) && !(r is SkinnedMeshRenderer))) continue;
             string n = r.gameObject.name.ToLowerInvariant();
             Material[] mats = r.sharedMaterials;
-            bool changed = false;
+            if (mats == null || mats.Length == 0) mats = new Material[1];
             for (int i = 0; i < mats.Length; i++)
             {
                 Material src = mats[i];
-                bool hasTex = src != null && (src.mainTexture != null || (src.HasProperty("_BaseMap") && src.GetTexture("_BaseMap") != null));
-                if (hasTex) continue;
-
                 string matName = src != null ? src.name.ToLowerInvariant() : "";
                 if (n.Contains("handle") || n.Contains("grip") || n.Contains("cork") || matName.Contains("wood") || matName.Contains("cork"))
                 {
                     mats[i] = corkMat;
                 }
-                else if (n.Contains("reel") || n.Contains("spool") || n.Contains("crank") || n.Contains("gold") || n.Contains("brass") || matName.Contains("reel"))
+                else if (n.Contains("reel") || n.Contains("spool") || n.Contains("crank") || matName.Contains("reel"))
                 {
-                    mats[i] = brassMat;
+                    mats[i] = reelMetalMat;
                 }
-                else if (n.Contains("ring") || n.Contains("guide") || n.Contains("eye") || n.Contains("hook") || n.Contains("metal"))
+                else if (n.Contains("ring") || n.Contains("guide") || n.Contains("eye") || n.Contains("hook") || n.Contains("gold") || n.Contains("brass"))
                 {
-                    mats[i] = chromeMat;
+                    mats[i] = goldGuideMat;
                 }
                 else
                 {
-                    mats[i] = carbonMat;
+                    mats[i] = shaftMat;
                 }
-                changed = true;
             }
-            if (changed) r.sharedMaterials = mats;
+            r.sharedMaterials = mats;
         }
+    }
+
+    private static void PartitionAndTextureSingleMeshRod(
+        MeshFilter mf,
+        MeshRenderer mr,
+        Material shaftMat,
+        Material corkMat,
+        Material reelMetalMat,
+        Material goldGuideMat,
+        Material steelGuideMat)
+    {
+        Mesh src = mf.sharedMesh;
+        Vector3[] verts = src.vertices;
+        int[] tris = src.triangles;
+        if (verts == null || verts.Length < 12 || tris == null || tris.Length < 12)
+        {
+            mr.sharedMaterial = shaftMat;
+            return;
+        }
+
+        Bounds b = src.bounds;
+        Vector3 sz = b.size;
+        int axisIdx = (sz.x >= sz.y && sz.x >= sz.z) ? 0 : (sz.y >= sz.z ? 1 : 2);
+        int perpA = (axisIdx + 1) % 3;
+        int perpB = (axisIdx + 2) % 3;
+
+        float minA = b.min[axisIdx];
+        float maxA = b.max[axisIdx];
+        float lenA = Mathf.Max(0.001f, maxA - minA);
+
+        // Determine which end is the thicker butt/grip end (larger radial spread) vs thinner tip end
+        float spreadLow = 0f, spreadHigh = 0f;
+        int cntLow = 0, cntHigh = 0;
+        float midP0 = b.center[perpA], midP1 = b.center[perpB];
+        for (int i = 0; i < verts.Length; i++)
+        {
+            float t = (verts[i][axisIdx] - minA) / lenA;
+            float r = Mathf.Sqrt((verts[i][perpA] - midP0) * (verts[i][perpA] - midP0) + (verts[i][perpB] - midP1) * (verts[i][perpB] - midP1));
+            if (t < 0.28f) { spreadLow += r; cntLow++; }
+            else if (t > 0.72f) { spreadHigh += r; cntHigh++; }
+        }
+        bool buttAtMin = (cntLow == 0 || cntHigh == 0) || (spreadLow / Mathf.Max(1, cntLow)) >= (spreadHigh / Mathf.Max(1, cntHigh));
+
+        // Estimate true shaft centerline using tip half (free of spinning reel offset)
+        float shaftP0 = 0f, shaftP1 = 0f;
+        int shaftCnt = 0;
+        for (int i = 0; i < verts.Length; i++)
+        {
+            float t = (verts[i][axisIdx] - minA) / lenA;
+            float tFromButt = buttAtMin ? t : (1f - t);
+            if (tFromButt > 0.45f)
+            {
+                shaftP0 += verts[i][perpA];
+                shaftP1 += verts[i][perpB];
+                shaftCnt++;
+            }
+        }
+        if (shaftCnt > 0)
+        {
+            shaftP0 /= shaftCnt;
+            shaftP1 /= shaftCnt;
+        }
+        else
+        {
+            shaftP0 = midP0;
+            shaftP1 = midP1;
+        }
+
+        // Measure typical shaft radius vs reel protrusion direction
+        float avgShaftR = 0f;
+        float maxReelOff = 0f;
+        Vector2 reelDir2D = new Vector2(0f, -1f);
+        for (int i = 0; i < verts.Length; i++)
+        {
+            float t = (verts[i][axisIdx] - minA) / lenA;
+            float tFromButt = buttAtMin ? t : (1f - t);
+            float d0 = verts[i][perpA] - shaftP0;
+            float d1 = verts[i][perpB] - shaftP1;
+            float r = Mathf.Sqrt(d0 * d0 + d1 * d1);
+            if (tFromButt > 0.45f) avgShaftR += r;
+            if (tFromButt >= 0.08f && tFromButt <= 0.42f && r > maxReelOff)
+            {
+                maxReelOff = r;
+                if (r > 0.0001f) reelDir2D = new Vector2(d0 / r, d1 / r);
+            }
+        }
+        avgShaftR = shaftCnt > 0 ? Mathf.Max(0.001f, avgShaftR / shaftCnt) : lenA * 0.015f;
+        float reelRadiusThreshold = Mathf.Max(avgShaftR * 2.2f, maxReelOff * 0.36f);
+
+        // Clone mesh and compute crisp cylindrical UVs around the shaft so PBR weave/cork/metal textures wrap cleanly!
+        Mesh pbrMesh = Instantiate(src);
+        pbrMesh.name = src.name + "_UpgradedPBR";
+        Vector2[] uvs = new Vector2[verts.Length];
+        for (int i = 0; i < verts.Length; i++)
+        {
+            float t = (verts[i][axisIdx] - minA) / lenA;
+            float tFromButt = buttAtMin ? t : (1f - t);
+            float d0 = verts[i][perpA] - shaftP0;
+            float d1 = verts[i][perpB] - shaftP1;
+            float angle01 = (Mathf.Atan2(d1, d0) / (Mathf.PI * 2f)) + 0.5f;
+            uvs[i] = new Vector2(angle01 * 2f, tFromButt * 3.5f);
+        }
+        pbrMesh.uv = uvs;
+
+        // Partition triangles into 4 PBR material zones: 0=Carbon Shaft, 1=Cork Grip, 2=Brushed Metal Reel, 3=Gold/Steel Line Guides
+        List<int> shaftTris = new List<int>(tris.Length);
+        List<int> corkTris = new List<int>(tris.Length / 4);
+        List<int> reelTris = new List<int>(tris.Length / 4);
+        List<int> guideTris = new List<int>(tris.Length / 8);
+
+        for (int tIdx = 0; tIdx + 2 < tris.Length; tIdx += 3)
+        {
+            int i0 = tris[tIdx];
+            int i1 = tris[tIdx + 1];
+            int i2 = tris[tIdx + 2];
+            Vector3 c = (verts[i0] + verts[i1] + verts[i2]) / 3f;
+            float t = (c[axisIdx] - minA) / lenA;
+            float tFromButt = buttAtMin ? t : (1f - t);
+            float d0 = c[perpA] - shaftP0;
+            float d1 = c[perpB] - shaftP1;
+            float r = Mathf.Sqrt(d0 * d0 + d1 * d1);
+
+            if (tFromButt >= 0.08f && tFromButt <= 0.40f && r > reelRadiusThreshold)
+            {
+                reelTris.Add(i0); reelTris.Add(i1); reelTris.Add(i2);
+            }
+            else if (tFromButt < 0.25f)
+            {
+                corkTris.Add(i0); corkTris.Add(i1); corkTris.Add(i2);
+            }
+            else if (tFromButt >= 0.34f && r > avgShaftR * 1.95f)
+            {
+                guideTris.Add(i0); guideTris.Add(i1); guideTris.Add(i2);
+            }
+            else
+            {
+                shaftTris.Add(i0); shaftTris.Add(i1); shaftTris.Add(i2);
+            }
+        }
+
+        List<Material> matList = new List<Material>(4);
+        List<int[]> subMeshes = new List<int[]>(4);
+        if (shaftTris.Count > 0) { subMeshes.Add(shaftTris.ToArray()); matList.Add(shaftMat); }
+        if (corkTris.Count > 0) { subMeshes.Add(corkTris.ToArray()); matList.Add(corkMat); }
+        if (reelTris.Count > 0) { subMeshes.Add(reelTris.ToArray()); matList.Add(reelMetalMat); }
+        if (guideTris.Count > 0) { subMeshes.Add(guideTris.ToArray()); matList.Add(goldGuideMat); }
+
+        if (subMeshes.Count > 0)
+        {
+            pbrMesh.subMeshCount = subMeshes.Count;
+            for (int s = 0; s < subMeshes.Count; s++)
+            {
+                pbrMesh.SetTriangles(subMeshes[s], s);
+            }
+            pbrMesh.RecalculateNormals();
+            pbrMesh.RecalculateTangents();
+            mf.sharedMesh = pbrMesh;
+            mr.sharedMaterials = matList.ToArray();
+        }
+        else
+        {
+            mr.sharedMaterial = shaftMat;
+        }
+
+        // Attach crisp metallic gold/steel line guide rings & brushed-metal reel ferrule accents if not already added
+        Transform existingAccents = mf.transform.Find("UpgradedRodPbrAccent");
+        if (existingAccents != null) Destroy(existingAccents.gameObject);
+
+        GameObject accentRoot = new GameObject("UpgradedRodPbrAccent");
+        accentRoot.transform.SetParent(mf.transform, false);
+
+        Vector3 axisDir = Vector3.zero;
+        axisDir[axisIdx] = buttAtMin ? 1f : -1f;
+        Vector3 reelOutDir = Vector3.zero;
+        reelOutDir[perpA] = reelDir2D.x;
+        reelOutDir[perpB] = reelDir2D.y;
+        if (reelOutDir.sqrMagnitude < 0.001f) reelOutDir[perpA] = 1f;
+        reelOutDir.Normalize();
+        Quaternion alignToAxis = Quaternion.FromToRotation(Vector3.up, axisDir);
+
+        float[] guideFracs = { 0.36f, 0.54f, 0.72f, 0.88f, 0.985f };
+        for (int g = 0; g < guideFracs.Length; g++)
+        {
+            float frac = guideFracs[g];
+            float posA = buttAtMin ? Mathf.Lerp(minA, maxA, frac) : Mathf.Lerp(maxA, minA, frac);
+            Vector3 shaftPos = Vector3.zero;
+            shaftPos[axisIdx] = posA;
+            shaftPos[perpA] = shaftP0;
+            shaftPos[perpB] = shaftP1;
+
+            // Metallic gold/steel ferrule wrap around the shaft
+            float collarR = Mathf.Lerp(avgShaftR * 1.45f, avgShaftR * 0.95f, g / (float)(guideFracs.Length - 1));
+            GameObject collar = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            collar.name = $"RodGuideCollar_{g}";
+            Destroy(collar.GetComponent<Collider>());
+            collar.transform.SetParent(accentRoot.transform, false);
+            collar.transform.localPosition = shaftPos;
+            collar.transform.localRotation = alignToAxis;
+            collar.transform.localScale = new Vector3(collarR * 2.1f, lenA * 0.008f, collarR * 2.1f);
+            collar.GetComponent<Renderer>().sharedMaterial = (g % 2 == 0) ? goldGuideMat : steelGuideMat;
+
+            // Precision protruding metallic line guide ring on the reel/line side
+            float ringR = Mathf.Lerp(avgShaftR * 1.75f, avgShaftR * 1.05f, g / (float)(guideFracs.Length - 1));
+            GameObject ring = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            ring.name = $"RodLineGuide_{g}";
+            Destroy(ring.GetComponent<Collider>());
+            ring.transform.SetParent(accentRoot.transform, false);
+            ring.transform.localPosition = shaftPos + reelOutDir * (collarR + ringR * 0.85f);
+            ring.transform.localRotation = alignToAxis;
+            ring.transform.localScale = new Vector3(ringR * 1.8f, lenA * 0.0055f, ringR * 1.8f);
+            ring.GetComponent<Renderer>().sharedMaterial = (g == guideFracs.Length - 1 || g % 2 == 0) ? goldGuideMat : steelGuideMat;
+        }
+
+        // Brushed-metal reel seat collar & brass drag spool accent right at the reel junction
+        float reelSeatA = buttAtMin ? Mathf.Lerp(minA, maxA, 0.245f) : Mathf.Lerp(maxA, minA, 0.245f);
+        Vector3 reelSeatPos = Vector3.zero;
+        reelSeatPos[axisIdx] = reelSeatA;
+        reelSeatPos[perpA] = shaftP0;
+        reelSeatPos[perpB] = shaftP1;
+        GameObject seatCollar = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        seatCollar.name = "RodReelSeatCollar";
+        Destroy(seatCollar.GetComponent<Collider>());
+        seatCollar.transform.SetParent(accentRoot.transform, false);
+        seatCollar.transform.localPosition = reelSeatPos;
+        seatCollar.transform.localRotation = alignToAxis;
+        seatCollar.transform.localScale = new Vector3(avgShaftR * 3.1f, lenA * 0.022f, avgShaftR * 3.1f);
+        seatCollar.GetComponent<Renderer>().sharedMaterial = goldGuideMat;
     }
 
     private static void BuildTexturedShowcaseRodVisual(Transform parent)
     {
-        Material carbonMat = MakeTexturedRodMat(GetOrCreateCarbonRodTexture(), new Color(0.84f, 0.90f, 0.96f), 0.72f, 0.48f, new Vector2(2f, 8f));
-        Material corkMat = MakeTexturedRodMat(GetOrCreateCorkGripTexture(), Color.white, 0.24f, 0.04f, new Vector2(2f, 3f));
-        Material brassMat = MakeTexturedRodMat(GetOrCreateBrushedBrassTexture(), Color.white, 0.82f, 0.88f, new Vector2(2f, 2f));
-        Material chromeMat = MakeLitMat(new Color(0.82f, 0.86f, 0.90f), 0.88f, 0.92f);
+        Texture2D carbonTex = GetOrCreateCarbonRodTexture();
+        Texture2D corkTex = GetOrCreateCorkGripTexture();
+        Texture2D brushedMetalTex = GetOrCreateBrushedMetalTexture();
+        Texture2D brassTex = GetOrCreateBrushedBrassTexture();
+
+        Material carbonMat = MakeTexturedRodMat(carbonTex, cachedCarbonRodNormal, new Color(0.86f, 0.91f, 0.98f), 0.78f, 0.46f, new Vector2(2f, 8f));
+        Material corkMat = MakeTexturedRodMat(corkTex, cachedCorkGripNormal, Color.white, 0.24f, 0.04f, new Vector2(2f, 3f));
+        Material reelMetalMat = MakeTexturedRodMat(brushedMetalTex, cachedBrushedMetalNormal, new Color(0.86f, 0.90f, 0.94f), 0.84f, 0.90f, new Vector2(3f, 3f));
+        Material brassMat = MakeTexturedRodMat(brassTex, cachedBrushedMetalNormal, Color.white, 0.88f, 0.92f, new Vector2(2f, 2f));
+        Material chromeMat = MakeLitMat(new Color(0.86f, 0.90f, 0.94f), 0.90f, 0.94f);
 
         GameObject holder = new GameObject("TexturedUpgradedRod");
         holder.transform.SetParent(parent, false);
@@ -731,7 +1109,15 @@ public class ItemUnlockCutscene : MonoBehaviour
         reelSeat.transform.localPosition = new Vector3(0.055f, -0.22f, 0f);
         reelSeat.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
         reelSeat.transform.localScale = new Vector3(0.078f, 0.045f, 0.078f);
-        reelSeat.GetComponent<Renderer>().sharedMaterial = brassMat;
+        reelSeat.GetComponent<Renderer>().sharedMaterial = reelMetalMat;
+
+        GameObject spoolAccent = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        Destroy(spoolAccent.GetComponent<Collider>());
+        spoolAccent.transform.SetParent(holder.transform, false);
+        spoolAccent.transform.localPosition = new Vector3(0.088f, -0.22f, 0f);
+        spoolAccent.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
+        spoolAccent.transform.localScale = new Vector3(0.058f, 0.022f, 0.058f);
+        spoolAccent.GetComponent<Renderer>().sharedMaterial = brassMat;
 
         float[] guideY = { -0.02f, 0.18f, 0.36f, 0.54f };
         for (int i = 0; i < guideY.Length; i++)
@@ -742,7 +1128,7 @@ public class ItemUnlockCutscene : MonoBehaviour
             float sz = Mathf.Lerp(0.036f, 0.020f, i / (float)(guideY.Length - 1));
             guide.transform.localPosition = new Vector3(sz * 0.72f, guideY[i], 0f);
             guide.transform.localScale = new Vector3(sz, 0.008f, sz);
-            guide.GetComponent<Renderer>().sharedMaterial = chromeMat;
+            guide.GetComponent<Renderer>().sharedMaterial = (i % 2 == 0) ? brassMat : chromeMat;
         }
     }
 

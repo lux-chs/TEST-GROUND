@@ -132,6 +132,7 @@ public class BlackwaterLoopManager : MonoBehaviour
         {
             sanityPills = Mathf.Max(1, sanityPills + 1);
             hpPills = Mathf.Max(1, hpPills + 1);
+            DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.PillUnlockShimmer, 0.96f, 0.02f, 0.03f);
             DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.PillBottleRattle, 0.88f);
         }
 
@@ -373,6 +374,7 @@ public class BlackwaterLoopManager : MonoBehaviour
         }
         inv.money -= price;
         sanityPills++;
+        DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.PillUnlockShimmer, 0.90f, 0.03f, 0.03f);
         DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.PillBottleRattle, 0.82f);
         DeadweightHUD.Instance?.UpdateSanityPills(sanityPills);
         DeadweightHUD.Instance?.UpdateBagSummary(inv.CaughtItems.Count, inv.money);
@@ -423,6 +425,7 @@ public class BlackwaterLoopManager : MonoBehaviour
         }
         inv.money -= price;
         hpPills++;
+        DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.PillUnlockShimmer, 0.90f, 0.03f, 0.03f);
         DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.PillBottleRattle, 0.82f);
         DeadweightHUD.Instance?.UpdateHpPills(hpPills);
         DeadweightHUD.Instance?.UpdateBagSummary(inv.CaughtItems.Count, inv.money);
@@ -731,7 +734,7 @@ public class BlackwaterLoopManager : MonoBehaviour
         GameFlowManager.Instance?.TriggerConsumedByTheDeepEnding(
             "ENDING 3: CONSUMED BY THE DEEP",
             "Your boat drifts back to the pier at dawn, engine dead, hull scarred. The tackle box is empty, and your gun lies rusted on the floorboards. There is no sign of you.\n\n" +
-            "At the edge of the dock, the boy in the dark grey hoodie looks down into the black water, smiles, and waves.\n" +
+            "At the edge of the dock, the Boy in the yellow raincoat looks down into the black water, smiles, and waves.\n" +
             "\"Don't worry,\" he whispers to the ripples. \"He's with them now.\"");
     }
 

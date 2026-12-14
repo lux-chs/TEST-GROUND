@@ -194,6 +194,9 @@ public class DeadweightInventory : MonoBehaviour
             if (hotbar != null) hotbar.RemoveItem(item.hotbarItem);
         }
         caughtItems.RemoveAt(index);
+        DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.CashRegisterChime, 0.96f, 0.02f, 0.03f);
+        DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.CoinClink, 0.88f, 0.05f, 0.05f);
+        if (item.isHallucination) DeadweightAudioManager.Instance?.EaseBodyPartDread();
         OnInventoryChanged?.Invoke();
         DeadweightHUD.Instance?.UpdateBagSummary(caughtItems.Count, money);
         string richName = DeepLureFishCatalog.FormatFishRichLabel(item.itemName, item.rarity);
@@ -330,6 +333,7 @@ public class DeadweightInventory : MonoBehaviour
 
         money -= tier.price;
         tier.purchased = true;
+        DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.GunUnlockRack, 0.96f, 0.02f, 0.03f);
         DeadweightAchievementManager.GetOrCreate()?.RecordGunUpgraded(tierIndex);
         OnInventoryChanged?.Invoke();
         DeadweightHUD.Instance?.UpdateBagSummary(caughtItems.Count, money);
@@ -601,6 +605,7 @@ public class DeadweightInventory : MonoBehaviour
             {
                 rodItem.itemName = rodTiers[tierIndex].gearName;
             }
+            hotbar.RefreshEquippedRodVisuals();
         }
     }
 

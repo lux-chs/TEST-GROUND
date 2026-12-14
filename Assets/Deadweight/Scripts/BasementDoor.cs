@@ -457,8 +457,9 @@ public class BasementDoor : MonoBehaviour
         }
         else
         {
-            DeadweightAudioManager.Instance?.PlaySfx3D(DeadweightAudioManager.SfxId.PadlockUnlock, transform.position, 0.90f);
-            DeadweightAudioManager.Instance?.PlaySfx3D(DeadweightAudioManager.SfxId.CabinDoorCreak, transform.position, 0.78f);
+            DeadweightAudioManager.Instance?.PlaySfx3D(DeadweightAudioManager.SfxId.PadlockUnlock, transform.position, 0.72f);
+            DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.CabinDoorCreak, 0.42f, 0.04f, 0.04f);
+            DeadweightAudioManager.Instance?.PlaySfx3D(DeadweightAudioManager.SfxId.CabinDoorCreak, transform.position, 0.62f, 0.04f, 0.04f, 24f);
         }
     }
 
@@ -466,11 +467,13 @@ public class BasementDoor : MonoBehaviour
     {
         isOpen = true;
         endingTriggered = true;
-        DeadweightAudioManager.Instance?.SetMusicOverride(DeadweightAudioManager.MusicTrack.Ending1_GraveElegy, 1.6f);
+        // Smoothly layer warm fingerpicked acoustic guitar & soft ambient strings onto the Ending 1 piano motif!
+        DeadweightAudioManager.Instance?.SetMusicOverride(DeadweightAudioManager.MusicTrack.Ending1_BasementKeepsakes, 2.0f);
         DeadweightHUD.Instance?.HidePrompt();
         DeadweightHUD.Instance?.HidePickupPrompt();
-        // Set down Fish Cooler cleanly so the player enters the basement empty-handed (never blocking camera!)
-        (FishBoxChest.Instance ?? FindAnyObjectByType<FishBoxChest>())?.PlaceOnDefaultTable();
+        ObjectiveDirectionalIndicator.HideAllImmediate();
+        // Keep Fish Cooler stowed & hidden so the Fisherman enters the basement completely empty-handed
+        (FishBoxChest.Instance ?? FindAnyObjectByType<FishBoxChest>())?.StowAndHideForEnding();
         BasicBehaviour coolerCarrier = FindAnyObjectByType<BasicBehaviour>();
         if (coolerCarrier != null) PlayerCarryPickupAnimator.GetOrAdd(coolerCarrier.transform)?.SetCarrying(false);
         DeadweightHUD.Instance?.HideBossBar();
@@ -496,8 +499,9 @@ public class BasementDoor : MonoBehaviour
         }
         else
         {
-            DeadweightAudioManager.Instance?.PlaySfx3D(DeadweightAudioManager.SfxId.PadlockUnlock, transform.position, 0.90f);
-            DeadweightAudioManager.Instance?.PlaySfx3D(DeadweightAudioManager.SfxId.CabinDoorCreak, transform.position, 0.78f);
+            DeadweightAudioManager.Instance?.PlaySfx3D(DeadweightAudioManager.SfxId.PadlockUnlock, transform.position, 0.72f);
+            DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.CabinDoorCreak, 0.42f, 0.04f, 0.04f);
+            DeadweightAudioManager.Instance?.PlaySfx3D(DeadweightAudioManager.SfxId.CabinDoorCreak, transform.position, 0.62f, 0.04f, 0.04f, 24f);
         }
 
         // Re-sync cutscene waypoints & keepsakes to the live house/basement transform before moving the camera
@@ -590,7 +594,9 @@ public class BasementDoor : MonoBehaviour
                 yield return null;
             }
 
-            // ── Phase 2: Player walks slowly step-by-step down the concrete stairs ──
+            // ── Phase 2: Player walks slowly step-by-step down the concrete stairs (with soft concrete stair footsteps) ──
+            float stairStepAccum = 0.75f;
+            Vector3 prevStepPos = playerTf.position;
             for (int i = 0; i < descentWaypoints.Length - 1; i++)
             {
                 if (descentWaypoints[i] == null || descentWaypoints[i + 1] == null) continue;
@@ -620,7 +626,17 @@ public class BasementDoor : MonoBehaviour
                     elapsed += Time.deltaTime;
                     float u = Mathf.Clamp01(elapsed / segDur);
 
-                    playerTf.position = Vector3.Lerp(a, b, u);
+                    Vector3 nextPos = Vector3.Lerp(a, b, u);
+                    float moved = Vector3.Distance(prevStepPos, nextPos);
+                    prevStepPos = nextPos;
+                    stairStepAccum += moved;
+                    if (stairStepAccum >= 1.05f)
+                    {
+                        stairStepAccum = 0f;
+                        DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.FootstepConcrete, 0.22f, 0.07f, 0.06f);
+                    }
+
+                    playerTf.position = nextPos;
                     playerTf.rotation = Quaternion.Slerp(playerTf.rotation, walkRot, Time.deltaTime * 5.0f);
 
                     if (playerAnim != null)

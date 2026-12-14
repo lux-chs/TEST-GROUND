@@ -136,6 +136,8 @@ public class CutsceneDialogueManager : MonoBehaviour
     private Light memoryPorchSpillLight;
     private Light memoryNightMoonLight;
     private Light memoryBasementGlowLight;
+    private Light wifeFaceKeyLight;
+    private Light wifeFaceFillLight;
 
     private FurnishedCabinDoor flashbackFrontDoor;
     private bool flashbackDoorWasOpen;
@@ -226,6 +228,7 @@ public class CutsceneDialogueManager : MonoBehaviour
         skipWidget?.HideAndReset();
         DeadweightHUD.Instance?.HideDialogue();
         CleanupCutsceneResourcesImmediate();
+        DeadweightAudioManager.Instance?.ClearMusicOverride(0.55f);
         RestoreHiddenEquippedProp();
         RestoreCutsceneCamera();
         InsanityManager.Instance?.ClearCinematicAtmosphereOverride();
@@ -312,12 +315,16 @@ public class CutsceneDialogueManager : MonoBehaviour
             revealCharsFloat += dt * Mathf.Max(10f, charactersPerSecond);
             int nextChars = Mathf.Min(totalChars, Mathf.FloorToInt(revealCharsFloat));
             hud.dialogueBodyText.maxVisibleCharacters = nextChars;
-            if (nextChars > prevChars && (nextChars % 3 == 0))
+            if (nextChars > prevChars && (nextChars % 5 == 0))
             {
-                string activeSpeaker = (lineIndex >= 0 && lineIndex < truthDialogueLines.Count)
-                    ? truthDialogueLines[lineIndex].speaker
-                    : "";
-                DeadweightAudioManager.Instance?.PlayNpcVoiceBlip(activeSpeaker, 0.72f);
+                char ch = (nextChars - 1 >= 0 && nextChars - 1 < currentFullLine.Length) ? currentFullLine[nextChars - 1] : 'a';
+                if (!char.IsWhiteSpace(ch) && !char.IsPunctuation(ch))
+                {
+                    string activeSpeaker = (lineIndex >= 0 && lineIndex < truthDialogueLines.Count)
+                        ? truthDialogueLines[lineIndex].speaker
+                        : "";
+                    DeadweightAudioManager.Instance?.PlayNpcVoiceBlip(activeSpeaker, 0.45f, subtleCutsceneMode: true);
+                }
             }
         }
         else
@@ -353,11 +360,12 @@ public class CutsceneDialogueManager : MonoBehaviour
         Time.timeScale = 1f;
         BlackwaterInputGuard.IsCameraTransitionActive = true;
         BlackwaterInputGuard.KeepBossBarVisibleDuringTransition = false;
+        ObjectiveDirectionalIndicator.HideAllImmediate();
         SetPlayerMovementFrozen(true);
 
-        // Stow Fish Cooler & hide equipped fishing rod/rifle during the emotional Revelation cutscene
+        // Automatically stow & hide the Fish Cooler so the Fisherman is empty-handed through Ending 1
         FishBoxChest cooler = FishBoxChest.Instance ?? FindAnyObjectByType<FishBoxChest>();
-        if (cooler != null && cooler.IsCarriedByPlayer) cooler.PlaceOnDefaultTable();
+        if (cooler != null) cooler.StowAndHideForEnding();
         SetupCutsceneCamera();
         if (playerTransform != null)
         {
@@ -384,7 +392,12 @@ public class CutsceneDialogueManager : MonoBehaviour
 
         SetActHeader("THE REVELATION");
         skipWidget?.BeginCutscene(BackstoryCutsceneId);
-        StartEmotionalScore();
+        // Immediately cut Act III combat drums under a dramatic resonant swell and smoothly crossfade
+        // into the emotional solo felt-piano theme as golden particles surround her!
+        if (DeadweightAudioManager.Instance != null)
+        {
+            DeadweightAudioManager.Instance.TransitionBossToEnding1Revelation(1.65f);
+        }
 
         Cursor.lockState = CursorLockMode.None;
         Cursor.visible = true;
@@ -462,7 +475,6 @@ public class CutsceneDialogueManager : MonoBehaviour
 
         // Soft glowing transformation aura sphere scaled smoothly with the boss as she shrinks 2.5x -> 1.0x
         GameObject morphHalo = CreateGoldenMorphHalo(wifeTargetPos + Vector3.up * (0.95f * startBossScale));
-        DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.BossTransformEthereal, 0.96f, 0.02f, 0.02f);
 
         const float totalDur = 4.85f;
         float t = 0f;
@@ -520,11 +532,15 @@ public class CutsceneDialogueManager : MonoBehaviour
             }
             else if (activeBoss != null && activeBoss.BossFaceLight != null)
             {
-                // Soft side fill only so her face, eyes, and glasses stay crisp without HDR white-out!
-                activeBoss.BossFaceLight.transform.localPosition = new Vector3(0.68f, 1.62f, 1.38f);
-                activeBoss.BossFaceLight.color = new Color(1.0f, 0.90f, 0.76f);
-                activeBoss.BossFaceLight.intensity = Mathf.Lerp(activeBoss.BossFaceLight.intensity, 0.38f, dt * 6f);
-                activeBoss.BossFaceLight.range = 4.0f;
+                // Balanced warm golden-hour face lighting (never overexposing or leaving her face in shadow)
+                activeBoss.BossFaceLight.transform.localPosition = new Vector3(0.48f, 1.64f, 1.24f);
+                activeBoss.BossFaceLight.color = new Color(1.0f, 0.86f, 0.66f);
+                activeBoss.BossFaceLight.intensity = Mathf.Lerp(activeBoss.BossFaceLight.intensity, 0.65f, dt * 6f);
+                activeBoss.BossFaceLight.range = 4.6f;
+                if (bossTr != null)
+                {
+                    UpdateWifeFacePortraitLights(bossTr.position, seaDir, seaRight, enabled: true);
+                }
             }
 
             // Spawn rising warm golden sunset particles proportional to her live shrinking scale
@@ -538,17 +554,26 @@ public class CutsceneDialogueManager : MonoBehaviour
                     radiusScale: Mathf.Lerp(1.0f, 1.95f, Mathf.InverseLerp(1.0f, Mathf.Max(1.5f, startBossScale), liveScale)));
             }
 
-            // Continuous golden morph envelope wrapping her shrinking body -> resolving smoothly into 1.0x human Wife!
-            float haloPeak = Mathf.Sin(Mathf.Clamp01((t - 0.90f) / 2.70f) * Mathf.PI);
+            // Continuous golden morph envelope wrapping her shrinking body -> fades cleanly to 0 before 2.95s so Wife's face is crystal clear!
+            float haloU = Mathf.Clamp01((t - 0.70f) / 2.22f);
+            float haloPeak = (t >= 0.70f && t <= 2.92f) ? Mathf.Sin(haloU * Mathf.PI) : 0f;
             if (morphHalo != null && bossTr != null)
             {
-                morphHalo.transform.position = bossTr.position + Vector3.up * (0.95f * liveScale);
-                float haloSize = Mathf.Lerp(0.18f, 1.95f, haloPeak) * liveScale;
-                morphHalo.transform.localScale = new Vector3(haloSize * 0.65f, haloSize * 1.10f, haloSize * 0.65f);
-                Renderer hr = morphHalo.GetComponent<Renderer>();
-                if (hr != null && hr.sharedMaterial != null)
+                if (t > 2.95f)
                 {
-                    hr.sharedMaterial.color = new Color(1.0f, 0.86f, 0.52f, haloPeak * 0.48f);
+                    Destroy(morphHalo);
+                    morphHalo = null;
+                }
+                else
+                {
+                    morphHalo.transform.position = bossTr.position + Vector3.up * (0.95f * liveScale);
+                    float haloSize = Mathf.Lerp(0.18f, 1.85f, haloPeak) * liveScale;
+                    morphHalo.transform.localScale = new Vector3(haloSize * 0.62f, haloSize * 1.06f, haloSize * 0.62f);
+                    Renderer hr = morphHalo.GetComponent<Renderer>();
+                    if (hr != null && hr.sharedMaterial != null)
+                    {
+                        hr.sharedMaterial.color = new Color(1.0f, 0.86f, 0.52f, haloPeak * 0.42f);
+                    }
                 }
             }
 
@@ -572,8 +597,10 @@ public class CutsceneDialogueManager : MonoBehaviour
                     if (bossTr != null)
                     {
                         SpawnGoldenSunsetParticles(bossTr.position + Vector3.up * 0.85f, count: 24, duration: 2.0f);
+                        UpdateWifeFacePortraitLights(bossTr.position, seaDir, seaRight, enabled: true);
                     }
-                    DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.RareCatchChime, 0.62f, 0.02f, 0.02f);
+                    // Ensure Ending1_ClearWaters solo piano is actively playing (seamless from StartTruthCutscene crossfade)
+                    StartEmotionalScore();
                 }
                 if (wifeModel != null)
                 {
@@ -581,17 +608,36 @@ public class CutsceneDialogueManager : MonoBehaviour
                 }
             }
 
-            // Smooth quadratic Bezier camera orbit tracking her shrinking height into the warm 1.0x over-the-shoulder two-shot!
+            // Smooth quadratic Bezier camera orbit with strict boat, water & actor clearance (zero clipping!)
             if (mainCam != null)
             {
                 float inv = 1f - ease;
                 Vector3 camPos = inv * inv * startCamPos + 2f * inv * ease * orbitMidPos + ease * ease * otsEndPos;
+                camPos = KeepPointClearOfBoat(camPos, boat, extraPad: 0.62f, liftIfInside: true);
+                float minWaterCamY = BlackwaterWaterPhysics.SampleWaveHeight(camPos) + 1.05f;
+                if (camPos.y < minWaterCamY) camPos.y = minWaterCamY;
+                // Keep camera clear of Fisherman's head/shoulders and the transforming Wife/Boss
+                Vector3 fromPlayer = camPos - playerHead;
+                if (fromPlayer.sqrMagnitude < 1.25f * 1.25f && fromPlayer.sqrMagnitude > 0.0001f)
+                {
+                    camPos = playerHead + fromPlayer.normalized * 1.25f;
+                }
+                if (bossTr != null)
+                {
+                    Vector3 bossMid = bossTr.position + Vector3.up * (1.15f * liveScale);
+                    Vector3 fromBoss = camPos - bossMid;
+                    float minBossDist = 1.65f + 0.55f * liveScale;
+                    if (fromBoss.sqrMagnitude < minBossDist * minBossDist && fromBoss.sqrMagnitude > 0.0001f)
+                    {
+                        camPos = bossMid + fromBoss.normalized * minBossDist;
+                    }
+                }
                 Vector3 liveWifeHead = bossTr != null ? bossTr.position + Vector3.up * (1.36f * liveScale) : wifeHeadFinal;
                 Vector3 lookTarget = Vector3.Lerp(liveWifeHead, otsLookTarget, ease);
                 Quaternion desiredRot = Quaternion.LookRotation((lookTarget - camPos).normalized, Vector3.up);
                 mainCam.transform.position = camPos;
                 mainCam.transform.rotation = Quaternion.Slerp(startCamRot, desiredRot, Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(u * 1.45f)));
-                mainCam.fieldOfView = Mathf.Lerp(startFov, 44f, ease);
+                mainCam.fieldOfView = Mathf.Lerp(startFov, 39f, ease);
             }
 
             yield return null;
@@ -610,13 +656,14 @@ public class CutsceneDialogueManager : MonoBehaviour
             {
                 float wy = BlackwaterWaterPhysics.SampleWaveHeight(wifeTargetPos);
                 bossTr.position = new Vector3(wifeTargetPos.x, wy, wifeTargetPos.z);
+                UpdateWifeFacePortraitLights(bossTr.position, seaDir, seaRight, enabled: true);
             }
             if (activeBoss.BossFaceLight != null)
             {
-                activeBoss.BossFaceLight.transform.localPosition = new Vector3(0.68f, 1.62f, 1.38f);
-                activeBoss.BossFaceLight.color = new Color(1.0f, 0.90f, 0.76f);
-                activeBoss.BossFaceLight.intensity = 0.38f;
-                activeBoss.BossFaceLight.range = 4.0f;
+                activeBoss.BossFaceLight.transform.localPosition = new Vector3(0.48f, 1.64f, 1.24f);
+                activeBoss.BossFaceLight.color = new Color(1.0f, 0.86f, 0.66f);
+                activeBoss.BossFaceLight.intensity = 0.65f;
+                activeBoss.BossFaceLight.range = 4.6f;
             }
         }
 
@@ -760,6 +807,11 @@ public class CutsceneDialogueManager : MonoBehaviour
             // Keep the calm mirror-like golden sunset sea active for every sea beat!
             InsanityManager.Instance?.SetCinematicAtmosphereOverride(
                 CreateCalmGoldenMirrorAtmosphere(), 1f, filmGrain: 0f, waveCalm: 0.88f);
+            UpdateWifeFacePortraitLights(bossTr != null ? bossTr.position : wifePos, seaDir, seaRight, enabled: true);
+        }
+        else
+        {
+            UpdateWifeFacePortraitLights(Vector3.zero, Vector3.forward, Vector3.right, enabled: false);
         }
 
         Vector3 bossHead = bossTr != null
@@ -780,10 +832,10 @@ public class CutsceneDialogueManager : MonoBehaviour
                 fishermanTrembleWeight = 0.25f;
 
                 Vector3 otsPos = ComputeOverTheShoulderTwoShotPos(playerHead, bossHead, seaDir, seaRight, boat);
-                Vector3 otsDriftEnd = otsPos + seaDir * 0.35f - seaRight * 0.18f;
+                Vector3 otsDriftEnd = otsPos + seaDir * 0.42f - seaRight * 0.22f;
                 otsDriftEnd = KeepPointClearOfBoat(otsDriftEnd, boat, extraPad: 0.45f, liftIfInside: true);
-                Vector3 lookFocus = Vector3.Lerp(playerHead, bossHead, 0.72f) - Vector3.up * 0.05f;
-                SetShot(otsPos, otsDriftEnd, lookFocus, bossHead - Vector3.up * 0.04f, 44f, 40f, 7.5f, snap: false);
+                Vector3 lookFocus = Vector3.Lerp(playerHead, bossHead, 0.78f) - Vector3.up * 0.04f;
+                SetShot(otsPos, otsDriftEnd, lookFocus, bossHead - Vector3.up * 0.03f, 39f, 35f, 7.5f, snap: false);
                 break;
             }
 
@@ -809,7 +861,7 @@ public class CutsceneDialogueManager : MonoBehaviour
                 BuildOrEnsureMemoryStage();
                 ApplyDesaturatedMemoryFilter();
                 DeadweightAudioManager.Instance?.SetFlashbackRainActive(true);
-                DeadweightAudioManager.Instance?.SetMusicOverride(DeadweightAudioManager.MusicTrack.BackstoryTragedy, 0.85f);
+                DeadweightAudioManager.Instance?.SetMusicOverride(DeadweightAudioManager.MusicTrack.BackstoryTragedy, 0.55f, hardStopPrevious: true);
                 SetActHeader("MEMORY  —  THAT NIGHT");
                 SetMemoryTint(new Color(0.10f, 0.11f, 0.13f), 0.24f);
                 TriggerFlash(new Color(0.88f, 0.90f, 0.95f), 0.62f);
@@ -910,6 +962,8 @@ public class CutsceneDialogueManager : MonoBehaviour
             {
                 BuildOrEnsureMemoryStage();
                 ApplyDesaturatedMemoryFilter();
+                DeadweightAudioManager.Instance?.SetFlashbackRainActive(true);
+                DeadweightAudioManager.Instance?.SetMusicOverride(DeadweightAudioManager.MusicTrack.BackstoryLament, 1.35f);
                 SetActHeader("MEMORY  —  WALKING HOME");
                 SetMemoryTint(new Color(0.08f, 0.11f, 0.16f), 0.28f);
                 TriggerFlash(new Color(0.84f, 0.88f, 0.94f), 0.42f);
@@ -981,23 +1035,25 @@ public class CutsceneDialogueManager : MonoBehaviour
             {
                 DestroyMemoryStage();
                 DeadweightAudioManager.Instance?.SetFlashbackRainActive(false);
-                DeadweightAudioManager.Instance?.SetMusicOverride(DeadweightAudioManager.MusicTrack.Ending1_ClearWaters, 1.6f);
+                DeadweightAudioManager.Instance?.SetMusicOverride(DeadweightAudioManager.MusicTrack.Ending1_ClearWaters, 1.4f);
                 SetActHeader("THE TRUTH");
                 SetMemoryTint(new Color(0.24f, 0.18f, 0.09f), 0.10f);
                 TriggerFlash(new Color(1.0f, 0.94f, 0.82f), 0.55f);
 
-                // Warm intimate over-the-shoulder two-shot framing BOTH Wife and Fisherman face-to-face on golden water!
+                // Warm intimate over-the-shoulder two-shot framing BOTH Wife and Fisherman face-to-face with clearly lit face!
                 Vector3 twoShotStart = ComputeOverTheShoulderTwoShotPos(playerHead, bossHead, seaDir, seaRight, boat);
-                Vector3 twoShotEnd = KeepPointClearOfBoat(twoShotStart + seaDir * 0.45f + seaRight * 0.35f, boat, 0.55f, true);
-                Vector3 faceMid = Vector3.Lerp(playerHead, bossHead, 0.65f) - Vector3.up * 0.06f;
-                SetShot(twoShotStart, twoShotEnd, faceMid, bossHead - Vector3.up * 0.04f, 44f, 40f, 8.0f, snap: true);
+                Vector3 twoShotEnd = KeepPointClearOfBoat(twoShotStart + seaDir * 0.55f + seaRight * 0.22f, boat, 0.55f, true);
+                Vector3 faceMid = Vector3.Lerp(playerHead, bossHead, 0.74f) - Vector3.up * 0.04f;
+                SetShot(twoShotStart, twoShotEnd, faceMid, bossHead - Vector3.up * 0.02f, 39f, 34f, 8.0f, snap: true);
                 break;
             }
 
-            // ── BEAT 8: THE BASEMENT KEEPSAKES (Warm golden cutaway to Basement Shed Door) ──
+            // ── BEAT 8: THE BASEMENT KEEPSAKES (Warm golden cutaway to Basement Shed Door + acoustic/strings piano layer!) ──
             case 8:
             {
                 DestroyMemoryStage();
+                DeadweightAudioManager.Instance?.SetFlashbackRainActive(false);
+                DeadweightAudioManager.Instance?.SetMusicOverride(DeadweightAudioManager.MusicTrack.Ending1_BasementKeepsakes, 1.8f);
                 SetActHeader("THE BASEMENT KEEPSAKES");
                 SetMemoryTint(new Color(0.20f, 0.15f, 0.08f), 0.14f);
                 TriggerFlash(new Color(1.0f, 0.94f, 0.80f), 0.48f);
@@ -1023,22 +1079,24 @@ public class CutsceneDialogueManager : MonoBehaviour
                 else
                 {
                     Vector3 fallbackPos = ComputeOverTheShoulderTwoShotPos(playerHead, bossHead, seaDir, seaRight, boat);
-                    SetShot(fallbackPos, fallbackPos + seaDir * 0.4f, bossHead, bossHead, 44f, 40f, 7.5f, snap: false);
+                    SetShot(fallbackPos, fallbackPos + seaDir * 0.4f, bossHead, bossHead, 39f, 35f, 7.5f, snap: false);
                 }
                 break;
             }
 
-            // ── BEAT 9: SAY GOODBYE (Warm golden-sunset close-up / two-shot on Wife before farewell) ──
+            // ── BEAT 9: SAY GOODBYE (Warm golden-sunset medium close-up on Wife's clearly lit face + reflective solo piano carrying into the walk!) ──
             default:
             {
                 DestroyMemoryStage();
+                DeadweightAudioManager.Instance?.SetFlashbackRainActive(false);
+                DeadweightAudioManager.Instance?.SetMusicOverride(DeadweightAudioManager.MusicTrack.Ending1_ClearWaters, 1.8f);
                 SetActHeader("SAY GOODBYE");
                 SetMemoryTint(new Color(0.24f, 0.19f, 0.10f), 0.10f);
                 TriggerFlash(new Color(1.0f, 0.97f, 0.88f), 0.45f);
 
-                Vector3 closeStart = KeepPointClearOfBoat(bossHead - seaDir * 2.35f - seaRight * 1.15f + Vector3.up * 0.26f, boat, 1.15f, true);
-                Vector3 closeEnd = KeepPointClearOfBoat(bossHead - seaDir * 1.85f - seaRight * 0.55f + Vector3.up * 0.18f, boat, 1.15f, true);
-                SetShot(closeStart, closeEnd, bossHead - Vector3.up * 0.05f, bossHead + Vector3.up * 0.02f, 42f, 36f, 8.0f, snap: true);
+                Vector3 closeStart = KeepPointClearOfBoat(bossHead - seaDir * 1.92f - seaRight * 0.72f + Vector3.up * 0.16f, boat, 0.95f, true);
+                Vector3 closeEnd = KeepPointClearOfBoat(bossHead - seaDir * 1.48f - seaRight * 0.34f + Vector3.up * 0.10f, boat, 0.95f, true);
+                SetShot(closeStart, closeEnd, bossHead - Vector3.up * 0.03f, bossHead + Vector3.up * 0.01f, 38f, 32f, 8.0f, snap: true);
                 break;
             }
         }
@@ -1067,11 +1125,11 @@ public class CutsceneDialogueManager : MonoBehaviour
         if (flatFwd.sqrMagnitude < 0.01f) flatFwd = Vector3.forward;
         flatFwd.Normalize();
 
-        // Keep Wife cleanly over open water facing the Fisherman (close enough for intimate two-shot, clear of hull!)
-        Vector3 candidate = anchorOrigin + flatFwd * 5.2f;
+        // Keep Wife cleanly over open water facing the Fisherman (closer for clear facial visibility & intimate two-shot!)
+        Vector3 candidate = anchorOrigin + flatFwd * 4.15f;
         if (boat != null && boat.IsPlayerAboard)
         {
-            candidate = KeepPointClearOfBoat(candidate, boat, extraPad: 2.25f, liftIfInside: false);
+            candidate = KeepPointClearOfBoat(candidate, boat, extraPad: 1.95f, liftIfInside: false);
         }
         if (candidate.z < BlackwaterWaterPhysics.ShorelineZ + 1.5f)
         {
@@ -1088,12 +1146,65 @@ public class CutsceneDialogueManager : MonoBehaviour
 
     private static Vector3 ComputeOverTheShoulderTwoShotPos(Vector3 playerHead, Vector3 wifeHead, Vector3 seaDir, Vector3 seaRight, BoatController boat)
     {
-        // Position camera cleanly behind & slightly right of Fisherman's shoulder so BOTH Fisherman & Wife are framed face-to-face!
-        Vector3 pos = playerHead - seaDir * 1.95f + seaRight * 1.38f + Vector3.up * 0.24f;
+        // Closer, intimate over-the-shoulder two-shot framing BOTH Fisherman & Wife with her face clearly visible and sharp!
+        Vector3 pos = playerHead - seaDir * 1.42f + seaRight * 1.08f + Vector3.up * 0.18f;
         pos = KeepPointClearOfBoat(pos, boat, extraPad: 0.45f, liftIfInside: true);
         float minY = BlackwaterWaterPhysics.SampleWaveHeight(pos) + 1.15f;
         if (pos.y < minY) pos.y = minY;
         return pos;
+    }
+
+    /// <summary>
+    /// Dedicated warm golden-hour Key Light + soft Fill Light aimed directly at the Fisherman's Wife's face
+    /// so sunset backlighting over the ocean NEVER leaves her face in dark shadow during Ending 1.
+    /// </summary>
+    private void UpdateWifeFacePortraitLights(Vector3 wifeFeetPos, Vector3 seaDir, Vector3 seaRight, bool enabled)
+    {
+        if (!enabled)
+        {
+            if (wifeFaceKeyLight != null) wifeFaceKeyLight.enabled = false;
+            if (wifeFaceFillLight != null) wifeFaceFillLight.enabled = false;
+            return;
+        }
+
+        if (wifeFaceKeyLight == null)
+        {
+            GameObject keyObj = new GameObject("Ending1_WifeFaceKeyLight");
+            wifeFaceKeyLight = keyObj.AddComponent<Light>();
+            wifeFaceKeyLight.type = LightType.Spot;
+            wifeFaceKeyLight.spotAngle = 58f;
+            wifeFaceKeyLight.innerSpotAngle = 32f;
+            wifeFaceKeyLight.range = 7.0f;
+            wifeFaceKeyLight.intensity = 3.2f;
+            wifeFaceKeyLight.color = new Color(1.0f, 0.84f, 0.62f);
+            wifeFaceKeyLight.shadows = LightShadows.None;
+        }
+
+        if (wifeFaceFillLight == null)
+        {
+            GameObject fillObj = new GameObject("Ending1_WifeFaceFillLight");
+            wifeFaceFillLight = fillObj.AddComponent<Light>();
+            fillObj.transform.rotation = Quaternion.identity;
+            wifeFaceFillLight.type = LightType.Point;
+            wifeFaceFillLight.range = 5.4f;
+            wifeFaceFillLight.intensity = 1.15f;
+            wifeFaceFillLight.color = new Color(1.0f, 0.90f, 0.78f);
+            wifeFaceFillLight.shadows = LightShadows.None;
+        }
+
+        Vector3 facePos = wifeFeetPos + Vector3.up * 1.52f;
+        Vector3 towardPlayer = -seaDir;
+        if (towardPlayer.sqrMagnitude < 0.01f) towardPlayer = Vector3.back;
+        towardPlayer.Normalize();
+
+        Vector3 keyPos = facePos + towardPlayer * 1.38f + seaRight * 0.58f + Vector3.up * 0.34f;
+        wifeFaceKeyLight.transform.position = keyPos;
+        wifeFaceKeyLight.transform.rotation = Quaternion.LookRotation((facePos - keyPos).normalized, Vector3.up);
+        wifeFaceKeyLight.enabled = true;
+
+        Vector3 fillPos = facePos + towardPlayer * 1.48f - seaRight * 0.72f + Vector3.up * 0.06f;
+        wifeFaceFillLight.transform.position = fillPos;
+        wifeFaceFillLight.enabled = true;
     }
 
     private static BlackwaterAtmospherePresets.AtmosphereState CreateCalmGoldenMirrorAtmosphere()
@@ -1729,7 +1840,7 @@ public class CutsceneDialogueManager : MonoBehaviour
             if (!beat2DoorForcedOpen && t >= 0.22f)
             {
                 beat2DoorForcedOpen = true;
-                DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.FlashbackDoorBreach, 0.82f, 0.03f, 0.04f);
+                DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.FlashbackDoorBreach, 0.96f, 0.03f, 0.04f);
                 SetDoorState(open: true);
                 cameraShakeAmp = Mathf.Max(cameraShakeAmp, 0.045f);
             }
@@ -1804,7 +1915,7 @@ public class CutsceneDialogueManager : MonoBehaviour
             if (!beat4Shot1Fired && t >= 1.10f)
             {
                 beat4Shot1Fired = true;
-                PlaySingleGunshotCue(0.72f);
+                PlaySingleGunshotCue(0.90f);
                 TriggerFlash(new Color(1.0f, 0.90f, 0.72f), 0.78f);
                 cameraShakeAmp = 0.11f;
                 if (shotSlowMoCoroutine != null) StopCoroutine(shotSlowMoCoroutine);
@@ -1813,7 +1924,8 @@ public class CutsceneDialogueManager : MonoBehaviour
             if (!beat4Shot2Fired && t >= 1.58f)
             {
                 beat4Shot2Fired = true;
-                PlaySingleGunshotCue(0.78f);
+                PlaySingleGunshotCue(0.96f);
+                DeadweightAudioManager.Instance?.TriggerMusicDuck(0.18f, 1.35f);
                 TriggerFlash(new Color(1.0f, 0.84f, 0.70f), 0.86f);
                 cameraShakeAmp = 0.12f;
             }
@@ -2967,7 +3079,9 @@ public class CutsceneDialogueManager : MonoBehaviour
     private void CleanupCutsceneResourcesImmediate()
     {
         DestroyMemoryStage();
-        StopEmotionalScore();
+        StopEmotionalScore(clearOverride: !isPlayingCutscene && (InsanityManager.Instance == null || !InsanityManager.Instance.IsBossDefeated));
+        if (wifeFaceKeyLight != null) { Destroy(wifeFaceKeyLight.gameObject); wifeFaceKeyLight = null; }
+        if (wifeFaceFillLight != null) { Destroy(wifeFaceFillLight.gameObject); wifeFaceFillLight = null; }
         if (wifeFootRippleA != null) { Destroy(wifeFootRippleA.gameObject); wifeFootRippleA = null; }
         if (wifeFootRippleB != null) { Destroy(wifeFootRippleB.gameObject); wifeFootRippleB = null; }
         if (wifeFootRippleMat != null) { Destroy(wifeFootRippleMat); wifeFootRippleMat = null; }
@@ -2984,7 +3098,7 @@ public class CutsceneDialogueManager : MonoBehaviour
     {
         if (DeadweightAudioManager.Instance != null)
         {
-            DeadweightAudioManager.Instance.SetMusicOverride(DeadweightAudioManager.MusicTrack.Ending1_ClearWaters, 2.0f);
+            DeadweightAudioManager.Instance.SetMusicOverride(DeadweightAudioManager.MusicTrack.Ending1_ClearWaters, 1.8f);
             return;
         }
         if (scoreSource == null)
@@ -3003,10 +3117,13 @@ public class CutsceneDialogueManager : MonoBehaviour
         scoreSource.Play();
     }
 
-    private void StopEmotionalScore()
+    private void StopEmotionalScore(bool clearOverride = true)
     {
         DeadweightAudioManager.Instance?.SetFlashbackRainActive(false);
-        DeadweightAudioManager.Instance?.ClearMusicOverride(2.0f);
+        if (clearOverride)
+        {
+            DeadweightAudioManager.Instance?.ClearMusicOverride(1.6f);
+        }
         if (scoreSource != null && scoreSource.isPlaying)
         {
             scoreSource.Stop();

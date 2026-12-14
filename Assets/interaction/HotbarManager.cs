@@ -1804,9 +1804,25 @@ public class HotbarManager : MonoBehaviour
         }
     }
 
+    public void RefreshEquippedRodVisuals()
+    {
+        if (currentEquippedInstance != null && ActiveItem != null && ActiveItem.itemType == ItemType.FishingRod)
+        {
+            // Re-instantiate cleanly so switching between Wooden -> Fiberglass -> Carbon Deep-Sea updates PBR materials & accents
+            EquipItem(ActiveItem);
+        }
+    }
+
     private static void ApplyFishingRodTexture(GameObject rodInstance)
     {
         if (rodInstance == null) return;
+
+        int rodTier = DeadweightInventory.Instance != null ? DeadweightInventory.Instance.equippedRodTier : 0;
+        if (rodTier >= 1)
+        {
+            ItemUnlockCutscene.ApplyUpgradedFishingRodPBR(rodInstance, rodTier);
+            return;
+        }
 
         if (cachedFishingRodMaterial == null)
         {

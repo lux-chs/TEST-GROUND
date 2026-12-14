@@ -338,10 +338,11 @@ public static class BlackwaterNpcFactory
                 meshTf.localScale = Vector3.one * neededScale;
             }
 
-            // Relax static baked T-pose arms (e.g. SisterMara.fbx has outstretched horizontal arms with no skeleton)
+            // Build a proper rigged skeleton & live clasped-hands idle animation on Sister Mara
+            // (eliminating her frozen T-pose with lowered arms, softly clasped hands, gentle breathing & subtle head/torso sway)
             if (Application.isPlaying && role == HarborNPC.NPCRole.SisterMara_Lighthouse)
             {
-                RelaxStaticTPoseArmsIfNeeded(targetMf);
+                EnsureSisterMaraRiggedIdle(npcRoot, targetMf, targetMr);
             }
 
             model.localPosition = Vector3.zero;
@@ -368,74 +369,226 @@ public static class BlackwaterNpcFactory
         }
     }
 
-    private static void RelaxStaticTPoseArmsIfNeeded(MeshFilter mf)
+    private static void EnsureSisterMaraRiggedIdle(Transform npcRoot, MeshFilter mf, MeshRenderer mr)
     {
-        if (mf == null || mf.sharedMesh == null) return;
-        if (mf.sharedMesh.name.EndsWith("_RelaxedPose", System.StringComparison.Ordinal)) return;
+        if (npcRoot == null || mf == null || mr == null || mf.sharedMesh == null) return;
+        Transform meshTf = mf.transform;
+        if (meshTf.GetComponent<SisterMaraIdleAnimator>() != null) return;
 
         Mesh src = mf.sharedMesh;
-        Bounds b = src.bounds;
-        bool zUp = b.size.z > b.size.y * 1.6f;
-        float h = zUp ? b.size.z : b.size.y;
-        if (h <= 0.0001f) return;
+        if (!src.isReadable)
+        {
+            // Fallback gentle root sway if mesh wasn't readable in a custom build
+            SisterMaraIdleAnimator fallbackAnim = meshTf.gameObject.AddComponent<SisterMaraIdleAnimator>();
+            fallbackAnim.InitializeFallback(meshTf);
+            return;
+        }
 
-        // Only deform if wide horizontal T-pose arms are present (armspan > 65% of total height)
-        if (b.size.x < h * 0.65f) return;
+        Vector3[] verts = src.vertices;
+        if (verts == null || verts.Length < 24) return;
 
-        Mesh clone = Object.Instantiate(src);
-        clone.name = src.name + "_RelaxedPose";
-        Vector3[] verts = clone.vertices;
-        float minUp = zUp ? b.min.z : b.min.y;
-        float shoulderX = 0.118f * h;
-        float shoulderUp = minUp + 0.745f * h;
+        // Determine exact mesh-local Up, Forward, and Right axes from live npcRoot orientation
+        // (automatically handles Z-up Blender FBX rotated -90 X AND Y-up FBX identically!)
+        Vector3 localUp = meshTf.InverseTransformDirection(npcRoot.up).normalized;
+        Vector3 localFwd = meshTf.InverseTransformDirection(npcRoot.forward).normalized;
+        Vector3 localRight = Vector3.Cross(localUp, localFwd).normalized;
+        if (localRight.sqrMagnitude < 0.01f) localRight = Vector3.right;
+        localFwd = Vector3.Cross(localRight, localUp).normalized;
 
+        // Project all vertices into (right, up, fwd) coordinates relative to mesh center
+        Vector3 center = src.bounds.center;
+        float minU = float.MaxValue, maxU = float.MinValue;
+        float minR = float.MaxValue, maxR = float.MinValue;
+        float[] projR = new float[verts.Length];
+        float[] projU = new float[verts.Length];
+        float[] projF = new float[verts.Length];
         for (int i = 0; i < verts.Length; i++)
         {
-            Vector3 v = verts[i];
-            float up = zUp ? v.z : v.y;
-            float upFrac = (up - minUp) / h;
-            float absXFrac = Mathf.Abs(v.x) / h;
+            Vector3 d = verts[i] - center;
+            float r = Vector3.Dot(d, localRight);
+            float u = Vector3.Dot(d, localUp);
+            float f = Vector3.Dot(d, localFwd);
+            projR[i] = r;
+            projU[i] = u;
+            projF[i] = f;
+            if (u < minU) minU = u;
+            if (u > maxU) maxU = u;
+            if (r < minR) minR = r;
+            if (r > maxR) maxR = r;
+        }
 
-            if (absXFrac <= 0.115f || upFrac < 0.48f || upFrac > 0.81f) continue;
+        float h = maxU - minU;
+        if (h <= 0.0001f) return;
 
-            float xBlend = Mathf.SmoothStep(0.115f, 0.175f, absXFrac);
-            float lowBlend = Mathf.SmoothStep(0.48f, 0.54f, upFrac);
-            float highBlend = 1f - Mathf.SmoothStep(0.76f, 0.81f, upFrac);
-            float w = xBlend * lowBlend * highBlend;
-            if (w <= 0.001f) continue;
-
-            float side = Mathf.Sign(v.x);
-            float dx = v.x - side * shoulderX;
-            float du = up - shoulderUp;
-
-            // Rotate outstretched arm smoothly downward ~62 deg around shoulder pivot into a natural relaxed stance
-            float angleRad = 62f * Mathf.Deg2Rad * w;
-            float c = Mathf.Cos(angleRad);
-            float s = Mathf.Sin(angleRad);
-
-            // For +X arm: rotate (dx, du) toward (-du, -dx) downward; mirror symmetrically for -X arm
-            float armOut = dx * side;
-            float newArmOut = armOut * c + du * s;
-            float newDu = -armOut * s + du * c;
-
-            v.x = side * (shoulderX + newArmOut);
-            if (zUp)
+        // Compute average arm elevation & center-forward offset in the upper torso
+        float armU = minU + 0.745f * h;
+        float armF = 0f;
+        int armSamples = 0;
+        for (int i = 0; i < verts.Length; i++)
+        {
+            float uf = (projU[i] - minU) / h;
+            float absRf = Mathf.Abs(projR[i]) / h;
+            if (absRf > 0.16f && uf > 0.62f && uf < 0.84f)
             {
-                v.z = shoulderUp + newDu;
-                v.y -= 0.032f * h * w * Mathf.Clamp01((absXFrac - 0.12f) / 0.30f); // gentle forward hand rest
+                armU += projU[i];
+                armF += projF[i];
+                armSamples++;
+            }
+        }
+        if (armSamples > 0)
+        {
+            armU = (armU - (minU + 0.745f * h)) / armSamples;
+            armF /= armSamples;
+        }
+
+        // Convert (r, u, f) -> mesh-local 3D point
+        Vector3 Pt(float r, float u, float f) => center + localRight * r + localUp * u + localFwd * f;
+        Quaternion boneBasis = Quaternion.LookRotation(localFwd, localUp);
+
+        // Build 9-bone articulated humanoid rig parented under meshTf:
+        // 0:Hips, 1:Spine, 2:Chest, 3:Neck, 4:Head, 5:LeftUpperArm, 6:LeftForearm, 7:RightUpperArm, 8:RightForearm
+        Transform CreateBone(string name, Transform parent, Vector3 localInMeshPos)
+        {
+            GameObject go = new GameObject(name);
+            go.transform.SetParent(parent, false);
+            if (parent == meshTf)
+            {
+                go.transform.localPosition = localInMeshPos;
+                go.transform.localRotation = boneBasis;
             }
             else
             {
-                v.y = shoulderUp + newDu;
-                v.z += 0.032f * h * w * Mathf.Clamp01((absXFrac - 0.12f) / 0.30f);
+                go.transform.position = meshTf.TransformPoint(localInMeshPos);
+                go.transform.rotation = meshTf.rotation * boneBasis;
             }
-            verts[i] = v;
+            go.transform.localScale = Vector3.one;
+            return go.transform;
         }
 
-        clone.vertices = verts;
-        clone.RecalculateNormals();
-        clone.RecalculateBounds();
-        mf.sharedMesh = clone;
+        float shoulderR = 0.112f * h;
+        float elbowR = 0.245f * h;
+
+        Transform bHips = CreateBone("MaraRig_Hips", meshTf, Pt(0f, minU + 0.48f * h, 0f));
+        Transform bSpine = CreateBone("MaraRig_Spine", bHips, Pt(0f, minU + 0.57f * h, 0f));
+        Transform bChest = CreateBone("MaraRig_Chest", bSpine, Pt(0f, minU + 0.69f * h, 0f));
+        Transform bNeck = CreateBone("MaraRig_Neck", bChest, Pt(0f, minU + 0.805f * h, 0f));
+        Transform bHead = CreateBone("MaraRig_Head", bNeck, Pt(0f, minU + 0.855f * h, 0f));
+
+        Transform bLeftUpper = CreateBone("MaraRig_LeftUpperArm", bChest, Pt(-shoulderR, armU, armF));
+        Transform bLeftFore = CreateBone("MaraRig_LeftForearm", bLeftUpper, Pt(-elbowR, armU, armF));
+        Transform bRightUpper = CreateBone("MaraRig_RightUpperArm", bChest, Pt(shoulderR, armU, armF));
+        Transform bRightFore = CreateBone("MaraRig_RightForearm", bRightUpper, Pt(elbowR, armU, armF));
+
+        Transform[] bones = { bHips, bSpine, bChest, bNeck, bHead, bLeftUpper, bLeftFore, bRightUpper, bRightFore };
+        Matrix4x4[] bindPoses = new Matrix4x4[bones.Length];
+        for (int b = 0; b < bones.Length; b++)
+        {
+            bindPoses[b] = bones[b].worldToLocalMatrix * meshTf.localToWorldMatrix;
+        }
+
+        // Smooth skinning weights per vertex (feet/skirt solidly anchored on Hips; smooth shoulder, elbow, torso & neck blends)
+        BoneWeight[] weights = new BoneWeight[verts.Length];
+        for (int i = 0; i < verts.Length; i++)
+        {
+            float uf = (projU[i] - minU) / h;
+            float rf = projR[i] / h;
+            float absRf = Mathf.Abs(rf);
+
+            BoneWeight bw = new BoneWeight();
+
+            // Check outstretched T-pose arms first (left or right of shoulders in upper-body band)
+            if (absRf > 0.100f && uf >= 0.50f && uf <= 0.84f)
+            {
+                int upperIdx = rf < 0f ? 5 : 7;
+                int foreIdx = rf < 0f ? 6 : 8;
+
+                // Soft vertical falloff so robe skirts below arms stay smoothly anchored on torso
+                float vertMask = Mathf.SmoothStep(0.50f, 0.60f, uf) * (1f - Mathf.SmoothStep(0.79f, 0.84f, uf));
+                float armMask = Mathf.SmoothStep(0.100f, 0.148f, absRf) * vertMask;
+
+                if (armMask <= 0.001f)
+                {
+                    // Treat as torso
+                    float chestW = Mathf.SmoothStep(0.54f, 0.70f, uf);
+                    bw.boneIndex0 = 2; bw.weight0 = chestW;
+                    bw.boneIndex1 = 1; bw.weight1 = 1f - chestW;
+                }
+                else
+                {
+                    float foreFrac = Mathf.SmoothStep(0.215f, 0.275f, absRf);
+                    float wFore = armMask * foreFrac;
+                    float wUpper = armMask * (1f - foreFrac);
+                    float wChest = 1f - armMask;
+
+                    bw.boneIndex0 = foreIdx; bw.weight0 = wFore;
+                    bw.boneIndex1 = upperIdx; bw.weight1 = wUpper;
+                    bw.boneIndex2 = 2; bw.weight2 = wChest;
+                }
+            }
+            else if (uf >= 0.79f)
+            {
+                // Neck & Head region
+                float headW = Mathf.SmoothStep(0.81f, 0.865f, uf);
+                float neckW = (1f - headW) * Mathf.SmoothStep(0.79f, 0.815f, uf);
+                float chestW = Mathf.Max(0f, 1f - headW - neckW);
+                bw.boneIndex0 = 4; bw.weight0 = headW;
+                bw.boneIndex1 = 3; bw.weight1 = neckW;
+                bw.boneIndex2 = 2; bw.weight2 = chestW;
+            }
+            else if (uf >= 0.50f)
+            {
+                // Upper torso: smooth Hips -> Spine -> Chest
+                float spineT = Mathf.SmoothStep(0.50f, 0.62f, uf);
+                float chestT = Mathf.SmoothStep(0.62f, 0.74f, uf);
+                float wChest = chestT;
+                float wSpine = spineT * (1f - chestT);
+                float wHips = Mathf.Max(0f, 1f - wChest - wSpine);
+                bw.boneIndex0 = 2; bw.weight0 = wChest;
+                bw.boneIndex1 = 1; bw.weight1 = wSpine;
+                bw.boneIndex2 = 0; bw.weight2 = wHips;
+            }
+            else
+            {
+                // Lower robe & feet solidly grounded on Hips (zero sliding!)
+                bw.boneIndex0 = 0;
+                bw.weight0 = 1f;
+            }
+
+            float sum = bw.weight0 + bw.weight1 + bw.weight2 + bw.weight3;
+            if (sum > 0.0001f)
+            {
+                bw.weight0 /= sum;
+                bw.weight1 /= sum;
+                bw.weight2 /= sum;
+                bw.weight3 /= sum;
+            }
+            else
+            {
+                bw.boneIndex0 = 0;
+                bw.weight0 = 1f;
+            }
+            weights[i] = bw;
+        }
+
+        Mesh riggedMesh = Object.Instantiate(src);
+        riggedMesh.name = src.name + "_RiggedIdle";
+        riggedMesh.boneWeights = weights;
+        riggedMesh.bindposes = bindPoses;
+
+        Material[] mats = mr.sharedMaterials;
+        mr.enabled = false;
+
+        SkinnedMeshRenderer smr = meshTf.GetComponent<SkinnedMeshRenderer>();
+        if (smr == null) smr = meshTf.gameObject.AddComponent<SkinnedMeshRenderer>();
+        smr.sharedMesh = riggedMesh;
+        smr.sharedMaterials = mats;
+        smr.bones = bones;
+        smr.rootBone = bHips;
+        smr.updateWhenOffscreen = true;
+        smr.localBounds = riggedMesh.bounds;
+
+        SisterMaraIdleAnimator anim = meshTf.gameObject.AddComponent<SisterMaraIdleAnimator>();
+        anim.InitializeRig(bSpine, bChest, bNeck, bHead, bLeftUpper, bLeftFore, bRightUpper, bRightFore);
     }
 
     public static void EnsureSolidBodyColliderOnNpc(Transform npcRoot, HarborNPC.NPCRole role)
@@ -741,5 +894,157 @@ public static class BlackwaterNpcFactory
         foreach (Collider c in prop.GetComponentsInChildren<Collider>(true)) Object.DestroyImmediate(c);
         foreach (Rigidbody rb in prop.GetComponentsInChildren<Rigidbody>(true)) Object.DestroyImmediate(rb);
 #endif
+    }
+}
+
+/// <summary>
+/// Drives Sister Mara's rigged idle animation: lowered arms, softly clasped hands in front of her,
+/// gentle calm breathing motion, and subtle serene head/torso sway (completely replacing her static T-pose).
+/// </summary>
+public class SisterMaraIdleAnimator : MonoBehaviour
+{
+    private Transform spine;
+    private Transform chest;
+    private Transform neck;
+    private Transform head;
+    private Transform leftUpperArm;
+    private Transform leftForearm;
+    private Transform rightUpperArm;
+    private Transform rightForearm;
+    private Transform fallbackRoot;
+    private Quaternion fallbackBaseRot = Quaternion.identity;
+    private Vector3 fallbackBaseScale = Vector3.one;
+
+    private Quaternion spineBase = Quaternion.identity;
+    private Quaternion chestBase = Quaternion.identity;
+    private Quaternion neckBase = Quaternion.identity;
+    private Quaternion headBase = Quaternion.identity;
+    private Quaternion leftUpperBase = Quaternion.identity;
+    private Quaternion leftForeBase = Quaternion.identity;
+    private Quaternion rightUpperBase = Quaternion.identity;
+    private Quaternion rightForeBase = Quaternion.identity;
+    private Vector3 chestBaseScale = Vector3.one;
+
+    private float phaseOffset;
+
+    public void InitializeRig(
+        Transform spineTf,
+        Transform chestTf,
+        Transform neckTf,
+        Transform headTf,
+        Transform leftUpperTf,
+        Transform leftForeTf,
+        Transform rightUpperTf,
+        Transform rightForeTf)
+    {
+        spine = spineTf;
+        chest = chestTf;
+        neck = neckTf;
+        head = headTf;
+        leftUpperArm = leftUpperTf;
+        leftForearm = leftForeTf;
+        rightUpperArm = rightUpperTf;
+        rightForearm = rightForeTf;
+
+        if (spine != null) spineBase = spine.localRotation;
+        if (chest != null) { chestBase = chest.localRotation; chestBaseScale = chest.localScale; }
+        if (neck != null) neckBase = neck.localRotation;
+        if (head != null) headBase = head.localRotation;
+        if (leftUpperArm != null) leftUpperBase = leftUpperArm.localRotation;
+        if (leftForearm != null) leftForeBase = leftForearm.localRotation;
+        if (rightUpperArm != null) rightUpperBase = rightUpperArm.localRotation;
+        if (rightForearm != null) rightForeBase = rightForearm.localRotation;
+
+        phaseOffset = Random.Range(0f, Mathf.PI * 2f);
+        ApplyPose(0f);
+    }
+
+    public void InitializeFallback(Transform root)
+    {
+        fallbackRoot = root;
+        if (root != null)
+        {
+            fallbackBaseRot = root.localRotation;
+            fallbackBaseScale = root.localScale;
+        }
+        phaseOffset = Random.Range(0f, Mathf.PI * 2f);
+    }
+
+    private void LateUpdate()
+    {
+        ApplyPose(Time.time + phaseOffset);
+    }
+
+    private void ApplyPose(float t)
+    {
+        float breath = Mathf.Sin(t * 1.45f);
+        float sway = Mathf.Sin(t * 0.62f);
+        float gazeYaw = Mathf.Sin(t * 0.42f) * 5.5f;
+        float gazePitch = 2.0f + Mathf.Sin(t * 0.78f + 0.6f) * 2.2f;
+
+        if (spine == null && fallbackRoot != null)
+        {
+            fallbackRoot.localRotation = fallbackBaseRot * Quaternion.Euler(breath * 0.8f, sway * 1.4f, 0f);
+            fallbackRoot.localScale = new Vector3(
+                fallbackBaseScale.x * (1f + breath * 0.006f),
+                fallbackBaseScale.y * (1f + breath * 0.008f),
+                fallbackBaseScale.z * (1f + breath * 0.006f));
+            return;
+        }
+
+        // Subtle torso sway & gentle calm breathing
+        if (spine != null)
+        {
+            spine.localRotation = spineBase * Quaternion.Euler(breath * 0.85f, sway * 1.6f, sway * 0.9f);
+        }
+        if (chest != null)
+        {
+            chest.localRotation = chestBase * Quaternion.Euler(-breath * 1.25f, sway * 1.2f, 0f);
+            chest.localScale = new Vector3(
+                chestBaseScale.x * (1f + breath * 0.012f),
+                chestBaseScale.y * (1f + breath * 0.010f),
+                chestBaseScale.z * (1f + breath * 0.015f));
+        }
+        if (neck != null)
+        {
+            neck.localRotation = neckBase * Quaternion.Euler(gazePitch * 0.4f, gazeYaw * 0.45f, -sway * 1.1f);
+        }
+        if (head != null)
+        {
+            head.localRotation = headBase * Quaternion.Euler(gazePitch * 0.6f, gazeYaw * 0.55f, Mathf.Sin(t * 0.52f) * 1.8f);
+        }
+
+        // Lowered arms & softly clasped hands resting peacefully in front of her waist/chest
+        // (computed via exact FromToRotation in bone-aligned Chest space -> guaranteed zero T-pose!)
+        float armBreath = breath * 0.025f;
+        if (leftUpperArm != null)
+        {
+            Vector3 desiredLeftUpper = new Vector3(-0.32f, -0.89f + armBreath, 0.28f).normalized;
+            Quaternion qLeftUpper = Quaternion.FromToRotation(Vector3.left, desiredLeftUpper);
+            leftUpperArm.localRotation = leftUpperBase * qLeftUpper;
+
+            if (leftForearm != null)
+            {
+                Vector3 currentLeftForeDir = qLeftUpper * Vector3.left;
+                Vector3 desiredLeftFore = new Vector3(0.68f, -0.34f + armBreath * 1.5f, 0.62f).normalized;
+                Quaternion qLeftForeWorldInChest = Quaternion.FromToRotation(currentLeftForeDir, desiredLeftFore);
+                leftForearm.localRotation = leftForeBase * (Quaternion.Inverse(qLeftUpper) * qLeftForeWorldInChest * qLeftUpper);
+            }
+        }
+
+        if (rightUpperArm != null)
+        {
+            Vector3 desiredRightUpper = new Vector3(0.32f, -0.89f + armBreath, 0.28f).normalized;
+            Quaternion qRightUpper = Quaternion.FromToRotation(Vector3.right, desiredRightUpper);
+            rightUpperArm.localRotation = rightUpperBase * qRightUpper;
+
+            if (rightForearm != null)
+            {
+                Vector3 currentRightForeDir = qRightUpper * Vector3.right;
+                Vector3 desiredRightFore = new Vector3(-0.68f, -0.34f + armBreath * 1.5f, 0.62f).normalized;
+                Quaternion qRightForeWorldInChest = Quaternion.FromToRotation(currentRightForeDir, desiredRightFore);
+                rightForearm.localRotation = rightForeBase * (Quaternion.Inverse(qRightUpper) * qRightForeWorldInChest * qRightUpper);
+            }
+        }
     }
 }

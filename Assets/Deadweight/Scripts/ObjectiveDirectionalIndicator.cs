@@ -88,6 +88,30 @@ public class ObjectiveDirectionalIndicator : MonoBehaviour
         Build3DGuidingTrail();
     }
 
+    void OnDisable()
+    {
+        // Critical: trailRoot lives at scene root (not under DeadweightHUD), so hiding the HUD during a cutscene
+        // must immediately deactivate all floating red diamond markers, vertical beams, and mist ribbons!
+        SetAllTrailVisualsActive(false);
+    }
+
+    public static void HideAllImmediate()
+    {
+        ObjectiveDirectionalIndicator[] all = FindObjectsByType<ObjectiveDirectionalIndicator>(FindObjectsInactive.Include);
+        for (int i = 0; i < all.Length; i++)
+        {
+            if (all[i] != null)
+            {
+                all[i].SetAllTrailVisualsActive(false);
+            }
+        }
+        GameObject trailObj = GameObject.Find("Blackwater_ObjectiveMistTrail");
+        if (trailObj != null && trailObj.activeSelf)
+        {
+            trailObj.SetActive(false);
+        }
+    }
+
     void OnDestroy()
     {
         if (trailRoot != null) Destroy(trailRoot);
@@ -912,6 +936,21 @@ public class ObjectiveDirectionalIndicator : MonoBehaviour
         {
             trailVisible = active;
             if (trailRoot != null) trailRoot.SetActive(active);
+        }
+        if (!active)
+        {
+            for (int i = 0; i < destinationBeacons.Length; i++)
+            {
+                if (destinationBeacons[i] != null && destinationBeacons[i].gameObject.activeSelf)
+                    destinationBeacons[i].gameObject.SetActive(false);
+                if (beaconPillars[i] != null && beaconPillars[i].gameObject.activeSelf)
+                    beaconPillars[i].gameObject.SetActive(false);
+            }
+            for (int i = 0; i < motes.Length; i++)
+            {
+                if (motes[i] != null && motes[i].gameObject.activeSelf)
+                    motes[i].gameObject.SetActive(false);
+            }
         }
         if (distancePillRoot != null && distancePillRoot.activeSelf != active)
         {

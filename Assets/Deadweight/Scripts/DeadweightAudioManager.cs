@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -25,7 +26,9 @@ public class DeadweightAudioManager : MonoBehaviour
         BossAct2,
         BossAct3,
         BackstoryTragedy,
+        BackstoryLament,
         Ending1_ClearWaters,
+        Ending1_BasementKeepsakes,
         Ending1_GraveElegy,
         Ending2_PillsLie,
         Ending3_Consumed
@@ -40,21 +43,27 @@ public class DeadweightAudioManager : MonoBehaviour
         ReelRatchetClick,
         LineTensionCreak,
         FishSplashCatch,
+        CommonCatchPop,
         RareCatchChime,
         MythicCatchFanfare,
         QuotaCompleteFanfare,
         BodyPartCatchStinger,
         ShadowSpawnHorrorSting,
         JumpscareScream,
+        JumpscareHorrorSlam,
         LeviathanJawCrunch,
         FootstepWood,
         FootstepGround,
+        FootstepGrass,
         FootstepConcrete,
+        FootstepGraveEarth,
         BuoyBellClang,
+        PierWoodCreak,
         CoolerPickup,
         CoolerDrop,
         PillSwallow,
         PillBottleRattle,
+        PillUnlockShimmer,
         CashRegisterChime,
         CoinClink,
         GunUnlockRack,
@@ -72,6 +81,9 @@ public class DeadweightAudioManager : MonoBehaviour
         ImpactEnemy,
         BossShriek,
         BossRoar,
+        BossBreachScream,
+        BossAttackWail,
+        BossPainShriek,
         BossDashSurge,
         BossShockwave,
         BossSummonRift,
@@ -79,10 +91,20 @@ public class DeadweightAudioManager : MonoBehaviour
         BoatEngineIgnition,
         BoatHullCreak,
         Ending2SubliminalDrop,
+        Ending2GlitchBurst,
+        Ending2SnapBackScreech,
         FlashbackDoorBreach,
         FlashbackGunshot,
         Ending3BoyNote,
-        NpcVoiceBlip
+        Ending3UnderwaterPlunge,
+        Ending3PierThud,
+        Ending3DeckStringSwell,
+        Ending3Whisper,
+        NpcVoiceBlip,
+        NpcVoiceGruff,
+        NpcVoiceWarm,
+        NpcVoiceGentle,
+        NpcVoiceYouth
     }
 
     public enum UiSfxId
@@ -121,18 +143,34 @@ public class DeadweightAudioManager : MonoBehaviour
     private float crossfadeDuration = 2.0f;
     private float deckAWeight = 0f;
     private float deckBWeight = 0f;
+    private float outgoingStartWeight = 0f;
     private float musicDuckMultiplier = 1f;
     private float musicDuckTimer = 0f;
 
-    // Ending 2 dead-silence subliminal flash window (ZERO cartoon pitch wobble!)
-    private float ending2SilenceRemaining = 0f;
+    // Exploration phrase rotation: one-shot musical phrases separated by stretches of pure ambience
+    // (prevents the old 14s fishing loop from droning on for the whole game)
+    private int lastExplorationPhrase = -1;
+    private bool lastExplorationWasNight;
+    private float explorationRestUntil = -1f;
+    private const float ExplorationRestMin = 18f;
+    private const float ExplorationRestMax = 42f;
 
-    // Ending 1 cabin flashback soft night rain bed
+    // Ending 2 corrupted tape warp, glitch-skip & subliminal flash state
+    private float ending2SilenceRemaining = 0f;
+    private float ending2TapePhase = 0f;
+    private float ending2NextDipTime = 0f;
+    private float ending2DipRemaining = 0f;
+    private float ending2NextSkipTime = 0f;
+
+    // Ending 1 cabin flashback soft night rain bed + dedicated coastal breeze & Ending 3 cold dawn beds
     private bool flashbackRainActive;
     private AudioSource ambNightRainSource;
+    private AudioSource ambCoastalBreezeSource;
+    private AudioSource ambColdDawnSource;
 
-    // Periodic distant harbor buoy bell
+    // Periodic distant harbor buoy bell & Ending 3 pier wood creak
     private float nextBuoyBellTime = 14f;
+    private float nextPierCreakTime = 6f;
     private float nextTensionCreakTime;
 
     // Dread state (body part catch or low sanity)
@@ -145,8 +183,9 @@ public class DeadweightAudioManager : MonoBehaviour
     private AudioSource boatEngineSource;
     private AudioSource boatWakeSource;
 
-    // Dedicated UI & 2D SFX voices + 3D spatial SFX pool
+    // Dedicated UI, NPC voice & 2D SFX voices + 3D spatial SFX pool
     private AudioSource uiSource;
+    private AudioSource npcVoiceSource;
     private AudioSource sfx2DSource;
     private readonly List<AudioSource> spatialPool = new List<AudioSource>(16);
     private int spatialPoolCursor;
@@ -203,6 +242,45 @@ public class DeadweightAudioManager : MonoBehaviour
         ApplyBusVolumes();
         SceneManager.sceneLoaded += OnSceneLoadedResetAudioState;
         TransitionToMusic(EvaluateDesiredGameplayMusic(), 0.65f);
+        StartCoroutine(PrewarmSoundtrackRoutine());
+    }
+
+    private IEnumerator PrewarmSoundtrackRoutine()
+    {
+        // Let initial scene boot settle at full frame rate, then pre-build soundtrack clips 1 per 4 frames
+        // so Boss Act I/II/III transitions, Flashbacks, and Endings switch with 0.0 ms latency.
+        float waitUntil = Time.realtimeSinceStartup + 0.85f;
+        while (Time.realtimeSinceStartup < waitUntil) yield return null;
+
+        for (int i = 0; i < DeadweightAudioSynth.DayExplorationPhraseCount; i++)
+        {
+            DeadweightAudioSynth.GetExplorationPhrase(false, i);
+            yield return null; yield return null; yield return null;
+        }
+        for (int i = 0; i < DeadweightAudioSynth.NightExplorationPhraseCount; i++)
+        {
+            DeadweightAudioSynth.GetExplorationPhrase(true, i);
+            yield return null; yield return null; yield return null;
+        }
+
+        MusicTrack[] tracksToWarm =
+        {
+            MusicTrack.BossAct1,
+            MusicTrack.BossAct2,
+            MusicTrack.BossAct3,
+            MusicTrack.BackstoryTragedy,
+            MusicTrack.BackstoryLament,
+            MusicTrack.Ending1_ClearWaters,
+            MusicTrack.Ending1_BasementKeepsakes,
+            MusicTrack.Ending1_GraveElegy,
+            MusicTrack.Ending2_PillsLie,
+            MusicTrack.Ending3_Consumed
+        };
+        for (int k = 0; k < tracksToWarm.Length; k++)
+        {
+            GetMusicClip(tracksToWarm[k]);
+            yield return null; yield return null; yield return null; yield return null;
+        }
     }
 
     private void OnDestroy()
@@ -265,7 +343,14 @@ public class DeadweightAudioManager : MonoBehaviour
         ambNightRainSource = CreateVoice("AmbNightRain", loop: true, spatial: false, ignorePause: true);
         ambNightRainSource.clip = DeadweightAudioSynth.GetOrBuildClip("Amb_NightRain", DeadweightAudioSynth.BuildAmbientNightRain);
         ambNightRainSource.volume = 0f;
-        ambNightRainSource.Play();
+
+        ambCoastalBreezeSource = CreateVoice("AmbCoastalBreeze", loop: true, spatial: false, ignorePause: true);
+        ambCoastalBreezeSource.clip = DeadweightAudioSynth.GetOrBuildClip("Amb_CoastalBreeze", DeadweightAudioSynth.BuildAmbientCoastalBreeze);
+        ambCoastalBreezeSource.volume = 0f;
+
+        ambColdDawnSource = CreateVoice("AmbColdDawn", loop: true, spatial: false, ignorePause: true);
+        ambColdDawnSource.clip = DeadweightAudioSynth.GetOrBuildClip("Amb_ColdDawnHarbor", DeadweightAudioSynth.BuildAmbientColdDawnHarbor);
+        ambColdDawnSource.volume = 0f;
 
         heartbeatSource = CreateVoice("HeartbeatLoop", loop: true, spatial: false, ignorePause: false);
         heartbeatSource.clip = DeadweightAudioSynth.GetOrBuildClip("Amb_HeartbeatLoop", DeadweightAudioSynth.BuildHeartbeatLoop);
@@ -287,6 +372,7 @@ public class DeadweightAudioManager : MonoBehaviour
         boatWakeSource.Play();
 
         uiSource = CreateVoice("UiVoice", loop: false, spatial: false, ignorePause: true);
+        npcVoiceSource = CreateVoice("NpcVoice", loop: false, spatial: false, ignorePause: true);
         sfx2DSource = CreateVoice("Sfx2DVoice", loop: false, spatial: false, ignorePause: false);
 
         for (int i = 0; i < 16; i++)
@@ -359,16 +445,61 @@ public class DeadweightAudioManager : MonoBehaviour
     // ADAPTIVE MUSIC SYSTEM
     // =========================================================================
 
-    public void SetMusicOverride(MusicTrack track, float fadeSeconds = 1.8f)
+    public void SetMusicOverride(MusicTrack track, float fadeSeconds = 1.8f, bool hardStopPrevious = false)
     {
         overrideTrack = track;
-        TransitionToMusic(track, fadeSeconds);
+        TransitionToMusic(track, fadeSeconds, hardStopPrevious);
     }
 
     public void ClearMusicOverride(float fadeSeconds = 2.0f)
     {
         overrideTrack = MusicTrack.None;
         TransitionToMusic(EvaluateDesiredGameplayMusic(), fadeSeconds);
+    }
+
+    /// <summary>
+    /// Explicitly stops & fades out the calm exploration loop and ocean ambience the instant the Boss Fight begins,
+    /// switching directly into escalating psychological horror boss music (Act I, II, or III).
+    /// </summary>
+    public void EnterBossFightMusic(int act, float fadeSeconds = 0.45f)
+    {
+        overrideTrack = MusicTrack.None;
+        flashbackRainActive = false;
+        bodyPartDreadTimer = 0f;
+        ending2SilenceRemaining = 0f;
+        MusicTrack target = act >= 3 ? MusicTrack.BossAct3 : (act == 2 ? MusicTrack.BossAct2 : MusicTrack.BossAct1);
+        TransitionToMusic(target, fadeSeconds, hardStopPrevious: act == 1 && currentTrack != MusicTrack.BossAct1);
+    }
+
+    /// <summary>
+    /// Smoothly cuts the heavy Act III combat drums with a dramatic resonant transformation swell
+    /// and crossfades into the emotional Ending 1 ("THE REVELATION") solo felt-piano theme.
+    /// </summary>
+    public void TransitionBossToEnding1Revelation(float fadeSeconds = 1.65f)
+    {
+        flashbackRainActive = false;
+        bodyPartDreadTimer = 0f;
+        ending2SilenceRemaining = 0f;
+        overrideTrack = MusicTrack.Ending1_ClearWaters;
+        // Cut heavy combat drums quickly under the resonant golden swell, then let solo piano bloom cleanly
+        TransitionToMusic(MusicTrack.Ending1_ClearWaters, Mathf.Clamp(fadeSeconds, 0.85f, 2.4f), hardStopPrevious: false);
+        PlaySfx2D(SfxId.BossTransformEthereal, 0.94f, 0.01f, 0.02f);
+    }
+
+    /// <summary>
+    /// Plays a terrifying multi-layered jumpscare stinger (studio scream + piercing dissonant violin screech
+    /// + massive chest-rattling sub-bass slam + sharp reversed breath gasp + harsh metallic scraping).
+    /// </summary>
+    public void PlayTerrifyingJumpscare(float intensity = 1.0f, bool includeHorrorSting = true)
+    {
+        float vol = Mathf.Clamp(intensity, 0.55f, 1.25f);
+        TriggerMusicDuck(0.14f, 1.35f);
+        PlaySfx2D(SfxId.JumpscareHorrorSlam, Mathf.Clamp01(vol * 1.05f), 0.04f, 0.02f);
+        PlaySfx2D(SfxId.JumpscareScream, Mathf.Clamp01(vol * 0.96f), 0.05f, 0.03f);
+        if (includeHorrorSting)
+        {
+            PlaySfx2D(SfxId.ShadowSpawnHorrorSting, Mathf.Clamp01(vol * 0.72f), 0.04f, 0.04f);
+        }
     }
 
     public void TriggerBodyPartDread(float durationSeconds = 24f)
@@ -410,13 +541,28 @@ public class DeadweightAudioManager : MonoBehaviour
     }
 
     /// <summary>
-    /// Ending 2 subliminal flash: cuts all daylight music & ocean ambience cleanly to dead silence
-    /// for 0.72s while firing a sharp double-heartbeat & deep horror sub-drop, then snaps back to sunny audio.
+    /// Ending 2 Dark Flicker Frame: immediately cuts/ducks the warped music-box loop to zero and fires
+    /// the bit-crushed static/radio-interference tear, rapid electrical crackle, and chest-thumping sub-bass drop.
+    /// Call TriggerEnding2SnapBack() on the exact white-flash snap-back frame to fire the tape screech & resume music!
     /// </summary>
-    public void TriggerEnding2Warp(float durationSeconds = 0.72f)
+    public void TriggerEnding2Warp(float durationSeconds = 0.74f)
     {
-        ending2SilenceRemaining = Mathf.Max(0.25f, durationSeconds);
-        PlaySfx2D(SfxId.Ending2SubliminalDrop, 0.96f, 0.02f, 0.02f);
+        ending2SilenceRemaining = Mathf.Max(0.18f, durationSeconds);
+        // Immediately cut active music deck gain to zero on THIS exact frame (zero 1-frame bleed!)
+        UpdateMusicDeckGains();
+        PlaySfx2D(SfxId.Ending2GlitchBurst, 1.0f, 0.01f, 0.01f);
+        PlaySfx2D(SfxId.Ending2SubliminalDrop, 0.96f, 0.01f, 0.01f);
+    }
+
+    /// <summary>
+    /// Ending 2 White Flash / Snap-Back Frame: plays the sharp high-pitched tape-warp screech & hard digital snap
+    /// the exact millisecond bright daylight returns, immediately resuming the detuned music-box loop.
+    /// </summary>
+    public void TriggerEnding2SnapBack()
+    {
+        ending2SilenceRemaining = 0f;
+        UpdateMusicDeckGains();
+        PlaySfx2D(SfxId.Ending2SnapBackScreech, 0.96f, 0.01f, 0.01f);
     }
 
     private MusicTrack EvaluateDesiredGameplayMusic()
@@ -457,42 +603,134 @@ public class DeadweightAudioManager : MonoBehaviour
             }
         }
 
-        // 2. Check Body Part Dread or Low Sanity (< 35%)
+        // 2. Post-Revelation Walk to Cabin & Basement Exploration (Ending 1 peace restored):
+        // NEVER revert to daytime exploration music once the Truth has been revealed!
+        // Seamlessly carries solo piano on the pier/grass walk -> layers warm acoustic guitar & strings in the basement!
         InsanityManager ins = InsanityManager.Instance;
+        if (BasementDoor.IsAnyCutscenePlaying || (ins != null && ins.IsPeaceRestored))
+        {
+            bool inBasement = BasementDoor.IsAnyCutscenePlaying
+                           || (cachedPlayerTf != null && cachedPlayerTf.position.y < -0.55f);
+            return inBasement ? MusicTrack.Ending1_BasementKeepsakes : MusicTrack.Ending1_ClearWaters;
+        }
+
+        // 3. Check Body Part Dread or Low Sanity (< 35%)
         if (bodyPartDreadTimer > 0f || (ins != null && ins.SanityPercent < 35f && !ins.IsPeaceRestored))
         {
             return MusicTrack.DreadHorror;
         }
 
-        // 3. Default Calm Fishing & Open Water
+        // 4. Default Calm Fishing & Open Water
         return MusicTrack.CalmFishing;
     }
 
-    public void TransitionToMusic(MusicTrack target, float fadeSeconds = 2.0f)
+    public void TransitionToMusic(MusicTrack target, float fadeSeconds = 2.0f, bool hardStopPrevious = false)
     {
-        if (target == currentTrack && crossfadeProgress >= 0.99f) return;
-        currentTrack = target;
-        crossfadeDuration = Mathf.Clamp(fadeSeconds, 0.2f, 4.0f);
-        crossfadeProgress = 0f;
+        if (target == currentTrack && crossfadeProgress >= 0.99f)
+        {
+            AudioSource cur = activeDeckIsA ? musicDeckA : musicDeckB;
+            if (target == MusicTrack.None || target == MusicTrack.CalmFishing || (cur != null && cur.isPlaying)) return;
+        }
 
+        AudioSource outgoing = activeDeckIsA ? musicDeckA : musicDeckB;
         AudioSource incoming = activeDeckIsA ? musicDeckB : musicDeckA;
+
+        // Always stop any lingering previous clip on the incoming deck before reassigning
+        if (incoming != null && incoming.isPlaying)
+        {
+            incoming.Stop();
+        }
+
+        MusicTrack prevTrack = currentTrack;
+        float prevActiveWeight = activeDeckIsA ? deckAWeight : deckBWeight;
+        currentTrack = target;
         activeDeckIsA = !activeDeckIsA;
 
-        AudioClip clip = GetMusicClip(target);
+        bool isExploration = target == MusicTrack.CalmFishing;
+        AudioClip clip;
+        if (isExploration)
+        {
+            // Leaving Main Menu / Lobby (or recovering from Dread): fade out cleanly into pure coastal ocean ambience
+            // for several seconds before the first open-world vignette gently blooms in.
+            if (prevTrack == MusicTrack.MainMenuLobby)
+            {
+                clip = null;
+                explorationRestUntil = Time.unscaledTime + Random.Range(7.5f, 11.5f);
+            }
+            else if (prevTrack == MusicTrack.DreadHorror)
+            {
+                clip = null;
+                explorationRestUntil = Time.unscaledTime + Random.Range(4.5f, 7.5f);
+            }
+            else
+            {
+                clip = PickExplorationPhrase();
+                explorationRestUntil = -1f;
+            }
+        }
+        else
+        {
+            clip = GetMusicClip(target);
+            explorationRestUntil = -1f;
+        }
         if (incoming != null)
         {
             incoming.clip = clip;
+            incoming.loop = !isExploration;
             incoming.pitch = 1f;
             if (clip != null)
             {
                 incoming.time = 0f;
+                incoming.volume = 0f;
                 incoming.Play();
             }
             else
             {
                 incoming.Stop();
+                incoming.volume = 0f;
             }
         }
+
+        if (hardStopPrevious || fadeSeconds <= 0.05f || outgoing == null || !outgoing.isPlaying)
+        {
+            if (outgoing != null)
+            {
+                outgoing.Stop();
+                outgoing.clip = null;
+                outgoing.volume = 0f;
+            }
+            outgoingStartWeight = 0f;
+            crossfadeProgress = 1f;
+            crossfadeDuration = 0.2f;
+            deckAWeight = activeDeckIsA ? 1f : 0f;
+            deckBWeight = activeDeckIsA ? 0f : 1f;
+        }
+        else
+        {
+            outgoingStartWeight = Mathf.Max(0.01f, prevActiveWeight);
+            crossfadeDuration = Mathf.Clamp(fadeSeconds, 0.18f, 4.0f);
+            crossfadeProgress = 0f;
+            if (activeDeckIsA)
+            {
+                deckAWeight = 0f;
+                deckBWeight = outgoingStartWeight;
+            }
+            else
+            {
+                deckBWeight = 0f;
+                deckAWeight = outgoingStartWeight;
+            }
+        }
+
+        if (target == MusicTrack.Ending2_PillsLie)
+        {
+            ending2TapePhase = 0f;
+            ending2DipRemaining = 0f;
+            ending2NextDipTime = Time.unscaledTime + Random.Range(3.2f, 5.2f);
+            ending2NextSkipTime = Time.unscaledTime + Random.Range(4.8f, 7.6f);
+        }
+
+        UpdateMusicDeckGains();
     }
 
     private static AudioClip GetMusicClip(MusicTrack track)
@@ -513,8 +751,12 @@ public class DeadweightAudioManager : MonoBehaviour
                 return DeadweightAudioSynth.GetOrBuildClip("Music_BossAct3", () => DeadweightAudioSynth.BuildMusicBossAct(3));
             case MusicTrack.BackstoryTragedy:
                 return DeadweightAudioSynth.GetOrBuildClip("Music_BackstoryTragedy", DeadweightAudioSynth.BuildMusicBackstoryTragedy);
+            case MusicTrack.BackstoryLament:
+                return DeadweightAudioSynth.GetOrBuildClip("Music_BackstoryLament", DeadweightAudioSynth.BuildMusicBackstoryLament);
             case MusicTrack.Ending1_ClearWaters:
                 return DeadweightAudioSynth.GetOrBuildClip("Music_Ending1_ClearWaters", DeadweightAudioSynth.BuildMusicEnding1ClearWaters);
+            case MusicTrack.Ending1_BasementKeepsakes:
+                return DeadweightAudioSynth.GetOrBuildClip("Music_Ending1_BasementKeepsakes", DeadweightAudioSynth.BuildMusicEnding1BasementKeepsakes);
             case MusicTrack.Ending1_GraveElegy:
                 return DeadweightAudioSynth.GetOrBuildClip("Music_Ending1_GraveElegy", DeadweightAudioSynth.BuildMusicEnding1GraveElegy);
             case MusicTrack.Ending2_PillsLie:
@@ -560,45 +802,97 @@ public class DeadweightAudioManager : MonoBehaviour
             bool urgentSwap = desired == MusicTrack.BossAct1
                            || desired == MusicTrack.BossAct2
                            || desired == MusicTrack.BossAct3
-                           || desired == MusicTrack.BackstoryTragedy;
-            float fade = urgentSwap ? 0.75f : 2.0f;
+                           || desired == MusicTrack.BackstoryTragedy
+                           || desired == MusicTrack.BackstoryLament
+                           || desired == MusicTrack.Ending2_PillsLie
+                           || desired == MusicTrack.Ending3_Consumed;
+            float fade = urgentSwap ? 0.55f : 1.65f;
             TransitionToMusic(desired, fade);
         }
 
-        // 2. Advance dual-deck crossfade
+        // 2. Advance dual-deck crossfade (explicitly fading outgoing down from its actual start weight and stopping it cleanly)
         if (crossfadeProgress < 1f)
         {
             crossfadeProgress = Mathf.Clamp01(crossfadeProgress + udt / Mathf.Max(0.15f, crossfadeDuration));
             float smooth = Mathf.SmoothStep(0f, 1f, crossfadeProgress);
+            float outW = outgoingStartWeight * (1f - smooth);
             if (activeDeckIsA)
             {
                 deckAWeight = smooth;
-                deckBWeight = 1f - smooth;
+                deckBWeight = outW;
             }
             else
             {
                 deckBWeight = smooth;
-                deckAWeight = 1f - smooth;
+                deckAWeight = outW;
             }
             if (crossfadeProgress >= 1f)
             {
                 AudioSource outgoing = activeDeckIsA ? musicDeckB : musicDeckA;
-                if (outgoing != null && outgoing.isPlaying) outgoing.Stop();
+                if (outgoing != null)
+                {
+                    if (outgoing.isPlaying) outgoing.Stop();
+                    outgoing.clip = null;
+                    outgoing.volume = 0f;
+                }
             }
         }
         else
         {
             deckAWeight = activeDeckIsA ? 1f : 0f;
             deckBWeight = activeDeckIsA ? 0f : 1f;
+            AudioSource idleDeck = activeDeckIsA ? musicDeckB : musicDeckA;
+            if (idleDeck != null && idleDeck.isPlaying)
+            {
+                idleDeck.Stop();
+                idleDeck.clip = null;
+                idleDeck.volume = 0f;
+            }
         }
 
-        // Ending 2 dead-silence window (NO pitch wobble — pure clean silence snap!)
+        // 2b. Exploration: when a phrase finishes, let the ocean breathe for a while, then play a different phrase
+        UpdateExplorationPhraseRotation();
+
+        // 3. Ending 2 subliminal glitch window + unsettling tape-wow pitch drift & scratched-record micro-skips
         if (ending2SilenceRemaining > 0f)
         {
             ending2SilenceRemaining = Mathf.Max(0f, ending2SilenceRemaining - udt);
         }
-        if (musicDeckA != null) musicDeckA.pitch = 1f;
-        if (musicDeckB != null) musicDeckB.pitch = 1f;
+        AudioSource activeDeck = activeDeckIsA ? musicDeckA : musicDeckB;
+        AudioSource otherDeck = activeDeckIsA ? musicDeckB : musicDeckA;
+        if (otherDeck != null) otherDeck.pitch = 1f;
+
+        if (currentTrack == MusicTrack.Ending2_PillsLie && activeDeck != null && activeDeck.isPlaying && ending2SilenceRemaining <= 0f)
+        {
+            ending2TapePhase += udt;
+            float pitchDrift = 1.0f + Mathf.Sin(ending2TapePhase * 0.85f) * 0.022f + Mathf.Sin(ending2TapePhase * 2.35f) * 0.009f;
+
+            // Periodic unsettling tape slowdown warp
+            if (ending2DipRemaining > 0f)
+            {
+                ending2DipRemaining = Mathf.Max(0f, ending2DipRemaining - udt);
+                float dipCurve = Mathf.Sin((ending2DipRemaining / 0.55f) * Mathf.PI);
+                pitchDrift -= Mathf.Clamp01(dipCurve) * 0.11f;
+            }
+            else if (Time.unscaledTime >= ending2NextDipTime)
+            {
+                ending2DipRemaining = 0.55f;
+                ending2NextDipTime = Time.unscaledTime + Random.Range(4.8f, 8.2f);
+            }
+
+            // Periodic subtle scratched-record skip
+            if (Time.unscaledTime >= ending2NextSkipTime && activeDeck.clip != null && activeDeck.time > 0.25f)
+            {
+                activeDeck.time = Mathf.Max(0f, activeDeck.time - Random.Range(0.08f, 0.14f));
+                ending2NextSkipTime = Time.unscaledTime + Random.Range(5.5f, 9.2f);
+            }
+
+            activeDeck.pitch = Mathf.Clamp(pitchDrift, 0.82f, 1.08f);
+        }
+        else if (activeDeck != null)
+        {
+            activeDeck.pitch = 1f;
+        }
 
         if (Time.unscaledTime >= nextListenerCheckTime)
         {
@@ -612,75 +906,226 @@ public class DeadweightAudioManager : MonoBehaviour
         UpdatePlayerFootsteps(dt);
     }
 
+    private bool IsDarkExplorationNow()
+    {
+        InsanityManager ins = InsanityManager.Instance;
+        return ins != null && ins.IsQuestActive && (ins.currentDay >= 3 || ins.SanityPercent < 55f);
+    }
+
+    private AudioClip PickExplorationPhrase()
+    {
+        bool night = IsDarkExplorationNow();
+        int count = night ? DeadweightAudioSynth.NightExplorationPhraseCount : DeadweightAudioSynth.DayExplorationPhraseCount;
+        int idx = Random.Range(0, count);
+        if (count > 1 && night == lastExplorationWasNight && idx == lastExplorationPhrase)
+        {
+            idx = (idx + 1 + Random.Range(0, count - 1)) % count;
+        }
+        lastExplorationPhrase = idx;
+        lastExplorationWasNight = night;
+        return DeadweightAudioSynth.GetExplorationPhrase(night, idx);
+    }
+
+    private void UpdateExplorationPhraseRotation()
+    {
+        if (currentTrack != MusicTrack.CalmFishing || crossfadeProgress < 1f) return;
+        AudioSource deck = activeDeckIsA ? musicDeckA : musicDeckB;
+        if (deck == null) return;
+
+        if (deck.isPlaying)
+        {
+            // Smoothly crossfade if day shifts to dark-night fog (or vice versa) mid-phrase
+            if (IsDarkExplorationNow() != lastExplorationWasNight)
+            {
+                CrossfadeExplorationPalette(2.4f);
+            }
+            return;
+        }
+
+        if (explorationRestUntil < 0f)
+        {
+            explorationRestUntil = Time.unscaledTime + Random.Range(ExplorationRestMin, ExplorationRestMax);
+            return;
+        }
+        if (Time.unscaledTime < explorationRestUntil) return;
+
+        explorationRestUntil = -1f;
+        deck.clip = PickExplorationPhrase();
+        deck.loop = false;
+        deck.pitch = 1f;
+        deck.time = 0f;
+        if (deck.clip != null) deck.Play();
+    }
+
+    private void CrossfadeExplorationPalette(float fadeSeconds)
+    {
+        AudioSource incoming = activeDeckIsA ? musicDeckB : musicDeckA;
+        if (incoming != null && incoming.isPlaying) incoming.Stop();
+
+        float prevActiveWeight = activeDeckIsA ? deckAWeight : deckBWeight;
+        activeDeckIsA = !activeDeckIsA;
+        explorationRestUntil = -1f;
+
+        AudioClip clip = PickExplorationPhrase();
+        if (incoming != null)
+        {
+            incoming.clip = clip;
+            incoming.loop = false;
+            incoming.pitch = 1f;
+            if (clip != null)
+            {
+                incoming.time = 0f;
+                incoming.volume = 0f;
+                incoming.Play();
+            }
+        }
+
+        outgoingStartWeight = Mathf.Max(0.01f, prevActiveWeight);
+        crossfadeDuration = Mathf.Clamp(fadeSeconds, 0.4f, 4.0f);
+        crossfadeProgress = 0f;
+        if (activeDeckIsA)
+        {
+            deckAWeight = 0f;
+            deckBWeight = outgoingStartWeight;
+        }
+        else
+        {
+            deckBWeight = 0f;
+            deckAWeight = outgoingStartWeight;
+        }
+    }
+
     private void UpdateMusicDeckGains()
     {
         float silenceCut = ending2SilenceRemaining > 0f ? 0f : 1f;
-        float baseGain = EffectiveMusicBus * 0.68f * silenceCut;
+        float trackBoost = currentTrack switch
+        {
+            MusicTrack.MainMenuLobby => 0.52f,
+            MusicTrack.CalmFishing => 0.58f,
+            MusicTrack.BossAct1 => 0.80f,
+            MusicTrack.BossAct2 => 0.85f,
+            MusicTrack.BossAct3 => 0.90f,
+            MusicTrack.Ending1_ClearWaters => 0.68f,
+            MusicTrack.Ending1_BasementKeepsakes => 0.70f,
+            MusicTrack.Ending1_GraveElegy => 0.76f,
+            MusicTrack.Ending2_PillsLie => 0.66f,
+            MusicTrack.Ending3_Consumed => 0.56f,
+            _ => 0.68f
+        };
+        float baseGain = EffectiveMusicBus * trackBoost * silenceCut;
         if (musicDeckA != null) musicDeckA.volume = baseGain * deckAWeight;
         if (musicDeckB != null) musicDeckB.volume = baseGain * deckBWeight;
+    }
+
+    private static void DriveAmbientBed(AudioSource src, float targetVol, float fadeUpRate, float fadeDownRate, float udt)
+    {
+        if (src == null || src.clip == null) return;
+        if (targetVol > 0.001f)
+        {
+            if (!src.isPlaying)
+            {
+                src.volume = 0f;
+                src.Play();
+            }
+            src.volume = Mathf.MoveTowards(src.volume, targetVol, udt * fadeUpRate);
+        }
+        else
+        {
+            if (src.isPlaying)
+            {
+                src.volume = Mathf.MoveTowards(src.volume, 0f, udt * fadeDownRate);
+                if (src.volume <= 0.0005f)
+                {
+                    src.volume = 0f;
+                    src.Stop();
+                }
+            }
+            else
+            {
+                src.volume = 0f;
+            }
+        }
     }
 
     private void UpdateAmbienceAndHeartbeat(float udt)
     {
         bool inMenuOrLobby = DeadweightMenuLobby.Instance != null && DeadweightMenuLobby.Instance.IsMenuOrLobbyOpen;
-        bool isBackstory = overrideTrack == MusicTrack.BackstoryTragedy || flashbackRainActive;
-        bool isEnding1 = overrideTrack == MusicTrack.Ending1_ClearWaters || overrideTrack == MusicTrack.Ending1_GraveElegy;
-        bool isEnding1Grave = overrideTrack == MusicTrack.Ending1_GraveElegy;
-        bool isEnding2 = overrideTrack == MusicTrack.Ending2_PillsLie;
-        bool isEnding3 = overrideTrack == MusicTrack.Ending3_Consumed;
-        bool inCutsceneEnding = isBackstory || isEnding1 || isEnding2 || isEnding3;
+        bool isBossFight = currentTrack == MusicTrack.BossAct1
+                        || currentTrack == MusicTrack.BossAct2
+                        || currentTrack == MusicTrack.BossAct3;
+        bool isBackstory = currentTrack == MusicTrack.BackstoryTragedy
+                        || currentTrack == MusicTrack.BackstoryLament
+                        || overrideTrack == MusicTrack.BackstoryTragedy
+                        || overrideTrack == MusicTrack.BackstoryLament
+                        || flashbackRainActive;
+        bool isEnding1Revelation = currentTrack == MusicTrack.Ending1_ClearWaters
+                                || overrideTrack == MusicTrack.Ending1_ClearWaters;
+        bool isEnding1Basement = currentTrack == MusicTrack.Ending1_BasementKeepsakes
+                              || overrideTrack == MusicTrack.Ending1_BasementKeepsakes
+                              || BasementDoor.IsAnyCutscenePlaying;
+        bool isEnding1Grave = currentTrack == MusicTrack.Ending1_GraveElegy
+                           || overrideTrack == MusicTrack.Ending1_GraveElegy;
+        bool isEnding2 = currentTrack == MusicTrack.Ending2_PillsLie || overrideTrack == MusicTrack.Ending2_PillsLie;
+        bool isEnding3 = currentTrack == MusicTrack.Ending3_Consumed || overrideTrack == MusicTrack.Ending3_Consumed;
+        bool inCutsceneEnding = isBackstory || isEnding1Revelation || isEnding1Basement || isEnding1Grave || isEnding2 || isEnding3;
         bool deadSilenceNow = ending2SilenceRemaining > 0f;
 
         InsanityManager ins = InsanityManager.Instance;
-        bool isDarkNight = !inMenuOrLobby && ins != null && ins.IsQuestActive
+        bool isDarkNight = !inMenuOrLobby && !isBossFight && ins != null && ins.IsQuestActive
                          && (ins.currentDay >= 3 || ins.SanityPercent < 55f);
 
-        // Strictly routed through SFX bus; completely mute ocean waves (0%) during indoor cabin backstory flashback!
         float sfxBus = EffectiveSfxBus;
-        float targetOcean = (deadSilenceNow || isBackstory) ? 0f
-                          : isEnding1Grave ? 0.04f
-                          : isEnding3 ? 0.16f
-                          : isEnding1 ? 0.10f
-                          : isEnding2 ? 0.16f
-                          : inMenuOrLobby ? 0.15f
-                          : (isDarkNight ? 0.12f : 0.18f);
-        float targetNight = (!deadSilenceNow && !inCutsceneEnding && isDarkNight) ? 0.22f : 0f;
-        float targetRain = (!deadSilenceNow && isBackstory) ? 0.26f : 0f;
 
-        if (ambDayOceanSource != null)
+        // Explicitly mute & stop loud daytime ocean waves during Boss Fight, Backstory Flashbacks,
+        // ALL Ending 1 epilogue stages (Revelation, Walk to Cabin, Basement Keepsakes, Graveyard Finale),
+        // Ending 3 cold dawn, and Ending 2 subliminal flash!
+        float targetOcean = (deadSilenceNow || isBossFight || isBackstory || isEnding1Revelation || isEnding1Basement || isEnding1Grave || isEnding3) ? 0f
+                          : isEnding2 ? 0.11f
+                          : inMenuOrLobby ? 0.14f
+                          : (isDarkNight ? 0.10f : 0.16f);
+
+        // Night fog drone ONLY during active dark-night gameplay (explicitly off in Boss, Backstory, and all Endings!)
+        float targetNight = (!deadSilenceNow && !inCutsceneEnding && !isBossFight && isDarkNight) ? 0.20f : 0f;
+
+        // Muffled indoor cabin ambience + soft rain ONLY during Ending 1 Backstory Memory Flashback
+        float targetRain = (!deadSilenceNow && isBackstory) ? 0.28f : 0f;
+
+        // Quiet peaceful coastal breeze across all 3 Ending 1 stages (gentle on pier/grass & graveyard, softly muffled in basement)
+        float targetBreeze = (!deadSilenceNow && isEnding1Grave) ? 0.18f
+                           : (!deadSilenceNow && isEnding1Revelation) ? 0.14f
+                           : (!deadSilenceNow && isEnding1Basement) ? 0.055f
+                           : 0f;
+
+        // Haunting cold dawn soundscape (15%-20% SFX volume: slow cold black water lapping pilings + faint hollow dawn wind)
+        float targetColdDawn = (!deadSilenceNow && isEnding3) ? 0.17f : 0f;
+
+        DriveAmbientBed(ambDayOceanSource, targetOcean * sfxBus, 0.55f, (deadSilenceNow || isBackstory || isBossFight || isEnding3) ? 3.5f : 1.4f, udt);
+        DriveAmbientBed(ambNightFogSource, targetNight * sfxBus, 0.35f, 2.2f, udt);
+        DriveAmbientBed(ambNightRainSource, targetRain * sfxBus, 0.65f, 2.4f, udt);
+        DriveAmbientBed(ambCoastalBreezeSource, targetBreeze * sfxBus, 0.45f, 1.4f, udt);
+        DriveAmbientBed(ambColdDawnSource, targetColdDawn * sfxBus, 0.45f, 1.6f, udt);
+
+        // Lonely distant harbor buoy bell tolling softly in the fog during dusk/night gameplay OR Ending 3 cold dawn
+        if (!deadSilenceNow && !isBossFight && (isDarkNight || isEnding3) && Time.unscaledTime >= nextBuoyBellTime)
         {
-            if (!ambDayOceanSource.isPlaying && ambDayOceanSource.clip != null) ambDayOceanSource.Play();
-            ambDayOceanSource.volume = (deadSilenceNow || isBackstory)
-                ? Mathf.MoveTowards(ambDayOceanSource.volume, 0f, udt * 2.8f)
-                : Mathf.MoveTowards(ambDayOceanSource.volume, targetOcean * sfxBus, udt * 0.55f);
-        }
-        if (ambNightFogSource != null)
-        {
-            if (!ambNightFogSource.isPlaying && ambNightFogSource.clip != null) ambNightFogSource.Play();
-            ambNightFogSource.volume = deadSilenceNow
-                ? 0f
-                : Mathf.MoveTowards(ambNightFogSource.volume, targetNight * sfxBus, udt * 0.35f);
-        }
-        if (ambNightRainSource != null)
-        {
-            if (!ambNightRainSource.isPlaying && ambNightRainSource.clip != null) ambNightRainSource.Play();
-            ambNightRainSource.volume = Mathf.MoveTowards(ambNightRainSource.volume, targetRain * sfxBus, udt * 0.45f);
+            nextBuoyBellTime = Time.unscaledTime + (isEnding3 ? Random.Range(5.5f, 8.5f) : Random.Range(14f, 22f));
+            PlaySfx2D(SfxId.BuoyBellClang, isEnding3 ? 0.22f : 0.18f, 0.03f, 0.05f);
         }
 
-        // Occasional distant harbor buoy bell during dusk/night or Ending 3
-        if (!deadSilenceNow && (isDarkNight || isEnding3) && Time.unscaledTime >= nextBuoyBellTime)
+        // Subtle creaking pier wood during Ending 3 cold dawn
+        if (!deadSilenceNow && isEnding3 && Time.unscaledTime >= nextPierCreakTime)
         {
-            nextBuoyBellTime = Time.unscaledTime + (isEnding3 ? Random.Range(7.5f, 11.5f) : Random.Range(14f, 22f));
-            PlaySfx2D(SfxId.BuoyBellClang, isEnding3 ? 0.22f : 0.18f, 0.04f, 0.06f);
+            nextPierCreakTime = Time.unscaledTime + Random.Range(5.2f, 8.8f);
+            PlaySfx2D(SfxId.PierWoodCreak, 0.24f, 0.08f, 0.08f);
         }
 
-        // Heartbeat pulse (60 -> 100 BPM scaled by low sanity or body-part dread)
+        // Heartbeat pulse (60 -> 100 BPM scaled by low sanity or body-part dread; off in Boss/Cutscenes so boss war-drums & ending scores shine)
         float dreadIntensity = 0f;
-        if (!inMenuOrLobby && ins != null && ins.SanityPercent < 38f && !ins.IsPeaceRestored && !inCutsceneEnding)
+        if (!inMenuOrLobby && !isBossFight && !inCutsceneEnding && ins != null && ins.SanityPercent < 38f && !ins.IsPeaceRestored)
         {
             dreadIntensity = Mathf.Clamp01((38f - ins.SanityPercent) / 38f);
         }
-        if (!inMenuOrLobby && bodyPartDreadTimer > 0f && !inCutsceneEnding)
+        if (!inMenuOrLobby && !isBossFight && !inCutsceneEnding && bodyPartDreadTimer > 0f)
         {
             dreadIntensity = Mathf.Max(dreadIntensity, Mathf.Clamp01(bodyPartDreadTimer / 12f) * 0.72f);
         }
@@ -688,8 +1133,7 @@ public class DeadweightAudioManager : MonoBehaviour
         if (heartbeatSource != null)
         {
             float targetHbVol = dreadIntensity * 0.50f * sfxBus;
-            heartbeatSource.volume = Mathf.MoveTowards(heartbeatSource.volume, targetHbVol, udt * 0.45f);
-            // 1.0 pitch = 60 BPM, 1.67 pitch = 100 BPM
+            heartbeatSource.volume = Mathf.MoveTowards(heartbeatSource.volume, targetHbVol, udt * 0.65f);
             heartbeatSource.pitch = Mathf.Lerp(1.0f, 1.67f, dreadIntensity);
         }
     }
@@ -698,12 +1142,27 @@ public class DeadweightAudioManager : MonoBehaviour
     {
         BoatController boat = BoatController.ActiveBoat;
         float sfxBus = EffectiveSfxBus;
-        if (boat == null || !boat.gameObject.activeInHierarchy)
+        bool suppressForCutscene = currentTrack == MusicTrack.Ending3_Consumed
+                                || overrideTrack == MusicTrack.Ending3_Consumed
+                                || currentTrack == MusicTrack.BackstoryTragedy
+                                || currentTrack == MusicTrack.BackstoryLament
+                                || (GraveEpilogueCutscene.Instance != null && GraveEpilogueCutscene.Instance.IsPlaying);
+        if (suppressForCutscene || boat == null || !boat.gameObject.activeInHierarchy)
         {
-            if (boatEngineSource != null) boatEngineSource.volume = Mathf.MoveTowards(boatEngineSource.volume, 0f, dt * 1.5f);
-            if (boatWakeSource != null) boatWakeSource.volume = Mathf.MoveTowards(boatWakeSource.volume, 0f, dt * 1.5f);
+            if (boatEngineSource != null)
+            {
+                boatEngineSource.volume = Mathf.MoveTowards(boatEngineSource.volume, 0f, dt * 3.5f);
+                if (boatEngineSource.volume <= 0.001f && boatEngineSource.isPlaying) boatEngineSource.Stop();
+            }
+            if (boatWakeSource != null)
+            {
+                boatWakeSource.volume = Mathf.MoveTowards(boatWakeSource.volume, 0f, dt * 3.5f);
+                if (boatWakeSource.volume <= 0.001f && boatWakeSource.isPlaying) boatWakeSource.Stop();
+            }
             return;
         }
+        if (boatEngineSource != null && !boatEngineSource.isPlaying && boatEngineSource.clip != null) boatEngineSource.Play();
+        if (boatWakeSource != null && !boatWakeSource.isPlaying && boatWakeSource.clip != null) boatWakeSource.Play();
 
         Vector3 boatPos = boat.transform.position;
         if (boatEngineSource != null) boatEngineSource.transform.position = boatPos;
@@ -763,11 +1222,36 @@ public class DeadweightAudioManager : MonoBehaviour
             if (footstepDistanceAccum >= 1.45f)
             {
                 footstepDistanceAccum = 0f;
+                bool inEnding1Peace = InsanityManager.Instance != null && InsanityManager.Instance.IsPeaceRestored;
                 bool inBasementConcrete = pos.y < -0.55f;
-                bool onWood = !inBasementConcrete && ((Mathf.Abs(pos.x) < 2.6f && pos.z > 5.8f)
-                           || (CabinNavigationGrid.HasValidGrid && CabinNavigationGrid.IsPositionInsideCabinFootprint(pos, 0.4f)));
-                SfxId stepSfx = inBasementConcrete ? SfxId.FootstepConcrete : (onWood ? SfxId.FootstepWood : SfxId.FootstepGround);
-                PlaySfx3D(stepSfx, pos, inBasementConcrete ? 0.34f : (onWood ? 0.34f : 0.28f), 0.07f, 0.08f, 16f);
+                bool onWood = !inBasementConcrete && ((Mathf.Abs(pos.x) < 2.8f && pos.z > 5.4f)
+                           || (CabinNavigationGrid.HasValidGrid && CabinNavigationGrid.IsPositionInsideCabinFootprint(pos, 0.45f)));
+                bool inGraveyardEarth = !inBasementConcrete && !onWood && pos.x < -7.5f && pos.z < -4.0f;
+
+                SfxId stepSfx;
+                float vol;
+                if (inBasementConcrete)
+                {
+                    stepSfx = SfxId.FootstepConcrete;
+                    vol = inEnding1Peace ? 0.23f : 0.34f;
+                }
+                else if (onWood)
+                {
+                    stepSfx = SfxId.FootstepWood;
+                    vol = inEnding1Peace ? 0.24f : 0.34f;
+                }
+                else if (inGraveyardEarth)
+                {
+                    stepSfx = SfxId.FootstepGraveEarth;
+                    vol = inEnding1Peace ? 0.22f : 0.28f;
+                }
+                else
+                {
+                    // Soft island grass footsteps when walking across the island toward the cabin
+                    stepSfx = inEnding1Peace ? SfxId.FootstepGrass : SfxId.FootstepGround;
+                    vol = inEnding1Peace ? 0.22f : 0.28f;
+                }
+                PlaySfx3D(stepSfx, pos, vol, 0.07f, 0.08f, 16f);
             }
         }
     }
@@ -834,34 +1318,68 @@ public class DeadweightAudioManager : MonoBehaviour
     }
 
     /// <summary>
-    /// Plays a natural, character-pitched speech syllable during NPC dialogue typewriter reveals
-    /// (Foreman Vance = gruff low, Rusty Pete = gritty low, Barnaby = warm mid, Sister Mara & Wife = gentle high, Boy = youthful).
+    /// Plays expressive animal-crossing/indie-horror style spoken syllable/babble SFX uniquely pitched
+    /// & timbered per NPC character during dialogue typewriter reveals:
+    /// Foreman Vance & Rusty Pete = deep gruff rumble, Barnaby = warm mid-tone,
+    /// Sister Mara & Wife = soft gentle voice, Boy = youthful tone.
     /// </summary>
-    public void PlayNpcVoiceBlip(string speakerName, float volumeScale = 1f)
+    public void PlayNpcVoiceBlip(string speakerName, float volumeScale = 1f, bool subtleCutsceneMode = false)
     {
-        if (uiSource == null) return;
+        AudioSource src = npcVoiceSource != null ? npcVoiceSource : uiSource;
+        if (src == null) return;
         float now = Time.unscaledTime;
         if (now < nextNpcVoiceTime) return;
-        nextNpcVoiceTime = now + 0.088f;
-
-        AudioClip clip = ResolveSfxClip(SfxId.NpcVoiceBlip);
-        if (clip == null) return;
+        nextNpcVoiceTime = now + (subtleCutsceneMode ? 0.145f : 0.085f);
 
         string key = (speakerName ?? "").ToUpperInvariant();
-        float basePitch = 0.96f;
-        if (key.Contains("VANCE") || key.Contains("FOREMAN")) basePitch = 0.72f;
-        else if (key.Contains("PETE") || key.Contains("GUNSMITH")) basePitch = 0.78f;
-        else if (key.Contains("BARNABY") || key.Contains("SHOP")) basePitch = 0.90f;
-        else if (key.Contains("FISHERMAN") || key.Contains("YOU")) basePitch = 0.86f;
-        else if (key.Contains("MARA") || key.Contains("SISTER")) basePitch = 1.18f;
-        else if (key.Contains("WIFE") || key.Contains("ECHO") || key.Contains("MOTHER")) basePitch = 1.28f;
-        else if (key.Contains("BOY") || key.Contains("CHILD")) basePitch = 1.44f;
+        SfxId voiceId = SfxId.NpcVoiceWarm;
+        float basePitch = 1.00f;
+        if (key.Contains("VANCE") || key.Contains("FOREMAN"))
+        {
+            voiceId = SfxId.NpcVoiceGruff;
+            basePitch = 0.90f;
+        }
+        else if (key.Contains("PETE") || key.Contains("GUNSMITH"))
+        {
+            voiceId = SfxId.NpcVoiceGruff;
+            basePitch = 1.02f;
+        }
+        else if (key.Contains("BARNABY") || key.Contains("SHOP"))
+        {
+            voiceId = SfxId.NpcVoiceWarm;
+            basePitch = 1.02f;
+        }
+        else if (key.Contains("FISHERMAN") || key.Contains("YOU"))
+        {
+            voiceId = SfxId.NpcVoiceWarm;
+            basePitch = 0.90f;
+        }
+        else if (key.Contains("MARA") || key.Contains("SISTER"))
+        {
+            voiceId = SfxId.NpcVoiceGentle;
+            basePitch = 0.96f;
+        }
+        else if (key.Contains("WIFE") || key.Contains("ECHO") || key.Contains("MOTHER"))
+        {
+            voiceId = SfxId.NpcVoiceGentle;
+            basePitch = subtleCutsceneMode ? 0.95f : 1.00f;
+        }
+        else if (key.Contains("BOY") || key.Contains("CHILD"))
+        {
+            voiceId = SfxId.NpcVoiceYouth;
+            basePitch = 1.02f;
+        }
 
-        float gain = Mathf.Clamp01(0.28f * volumeScale) * EffectiveUiBus;
+        AudioClip clip = ResolveSfxClip(voiceId);
+        if (clip == null) return;
+
+        float baseGain = subtleCutsceneMode ? 0.24f : 0.38f;
+        float gain = Mathf.Clamp01(baseGain * volumeScale) * EffectiveUiBus;
         if (gain > 0.001f)
         {
-            uiSource.pitch = basePitch + Random.Range(-0.07f, 0.07f);
-            uiSource.PlayOneShot(clip, gain);
+            float pitchJitter = subtleCutsceneMode ? 0.045f : 0.075f;
+            src.pitch = basePitch + Random.Range(-pitchJitter, pitchJitter);
+            src.PlayOneShot(clip, gain);
         }
     }
 
@@ -878,7 +1396,7 @@ public class DeadweightAudioManager : MonoBehaviour
         else if (id == UiSfxId.DialogueTick)
         {
             if (now < nextDialogueTickTime) return;
-            nextDialogueTickTime = now + 0.055f;
+            nextDialogueTickTime = now + 0.085f;
         }
         else if (id == UiSfxId.SliderTick)
         {
@@ -925,9 +1443,9 @@ public class DeadweightAudioManager : MonoBehaviour
                 break;
             case UiSfxId.DialogueTick:
                 clip = DeadweightAudioSynth.GetOrBuildClip("Ui_DialogueTick", DeadweightAudioSynth.BuildUiDialogueTick);
-                // Lowered 75% (0.24 -> 0.06) so gentle paper tap never drowns out Ending 1 solo piano
-                baseVol = 0.06f;
-                pitch = 1f + Random.Range(-0.06f, 0.06f);
+                // 75% reduced volume + ultra-faint muted paper tap so it never drowns out warped music box or glitch SFX
+                baseVol = 0.022f;
+                pitch = 0.94f + Random.Range(-0.06f, 0.06f);
                 break;
             case UiSfxId.ObjectiveChime:
                 clip = DeadweightAudioSynth.GetOrBuildClip("Ui_ObjectiveChime", DeadweightAudioSynth.BuildUiObjectiveChime);
@@ -963,6 +1481,8 @@ public class DeadweightAudioManager : MonoBehaviour
                 return DeadweightAudioSynth.GetOrBuildClip("Sfx_LineTensionCreak", DeadweightAudioSynth.BuildLineTensionCreak);
             case SfxId.FishSplashCatch:
                 return DeadweightAudioSynth.GetOrBuildClip("Sfx_FishSplashCatch", DeadweightAudioSynth.BuildFishSplashCatch);
+            case SfxId.CommonCatchPop:
+                return DeadweightAudioSynth.GetOrBuildClip("Sfx_CommonCatchPop", DeadweightAudioSynth.BuildCommonCatchPop);
             case SfxId.RareCatchChime:
                 return DeadweightAudioSynth.GetOrBuildClip("Sfx_RareCatchChime", DeadweightAudioSynth.BuildRareCatchChime);
             case SfxId.MythicCatchFanfare:
@@ -975,16 +1495,24 @@ public class DeadweightAudioManager : MonoBehaviour
                 return DeadweightAudioSynth.GetOrBuildClip("Sfx_ShadowSpawnHorrorSting", DeadweightAudioSynth.BuildShadowSpawnHorrorSting);
             case SfxId.JumpscareScream:
                 return DeadweightAudioSynth.GetOrBuildClip("Sfx_JumpscareScream", DeadweightAudioSynth.BuildJumpscareScream);
+            case SfxId.JumpscareHorrorSlam:
+                return DeadweightAudioSynth.GetOrBuildClip("Sfx_JumpscareHorrorSlam", DeadweightAudioSynth.BuildJumpscareHorrorSlam);
             case SfxId.LeviathanJawCrunch:
                 return DeadweightAudioSynth.GetOrBuildClip("Sfx_LeviathanJawCrunch", DeadweightAudioSynth.BuildLeviathanJawCrunch);
             case SfxId.FootstepWood:
                 return DeadweightAudioSynth.GetOrBuildClip("Sfx_FootstepWood", () => DeadweightAudioSynth.BuildFootstep(true));
             case SfxId.FootstepGround:
                 return DeadweightAudioSynth.GetOrBuildClip("Sfx_FootstepGround", () => DeadweightAudioSynth.BuildFootstep(false));
+            case SfxId.FootstepGrass:
+                return DeadweightAudioSynth.GetOrBuildClip("Sfx_FootstepGrass", DeadweightAudioSynth.BuildFootstepGrass);
             case SfxId.FootstepConcrete:
                 return DeadweightAudioSynth.GetOrBuildClip("Sfx_FootstepConcrete", DeadweightAudioSynth.BuildFootstepConcrete);
+            case SfxId.FootstepGraveEarth:
+                return DeadweightAudioSynth.GetOrBuildClip("Sfx_FootstepGraveEarth", DeadweightAudioSynth.BuildFootstepGraveEarth);
             case SfxId.BuoyBellClang:
                 return DeadweightAudioSynth.GetOrBuildClip("Sfx_BuoyBellClang", DeadweightAudioSynth.BuildBuoyBellClang);
+            case SfxId.PierWoodCreak:
+                return DeadweightAudioSynth.GetOrBuildClip("Sfx_PierWoodCreak", DeadweightAudioSynth.BuildPierWoodCreak);
             case SfxId.CoolerPickup:
                 return DeadweightAudioSynth.GetOrBuildClip("Sfx_CoolerPickup", () => DeadweightAudioSynth.BuildCoolerSfx(true));
             case SfxId.CoolerDrop:
@@ -993,6 +1521,8 @@ public class DeadweightAudioManager : MonoBehaviour
                 return DeadweightAudioSynth.GetOrBuildClip("Sfx_PillSwallow", DeadweightAudioSynth.BuildSanityPillSwallow);
             case SfxId.PillBottleRattle:
                 return DeadweightAudioSynth.GetOrBuildClip("Sfx_PillBottleRattle", DeadweightAudioSynth.BuildPillBottleRattle);
+            case SfxId.PillUnlockShimmer:
+                return DeadweightAudioSynth.GetOrBuildClip("Sfx_PillUnlockShimmer", DeadweightAudioSynth.BuildPillUnlockShimmer);
             case SfxId.CashRegisterChime:
                 return DeadweightAudioSynth.GetOrBuildClip("Sfx_CashRegisterChime", DeadweightAudioSynth.BuildCashRegisterChime);
             case SfxId.CoinClink:
@@ -1027,6 +1557,12 @@ public class DeadweightAudioManager : MonoBehaviour
                 return DeadweightAudioSynth.GetOrBuildClip("Sfx_BossShriek", () => DeadweightAudioSynth.BuildBossAbility(0));
             case SfxId.BossRoar:
                 return DeadweightAudioSynth.GetOrBuildClip("Sfx_BossRoar", () => DeadweightAudioSynth.BuildBossAbility(0));
+            case SfxId.BossBreachScream:
+                return DeadweightAudioSynth.GetOrBuildClip("Sfx_BossBreachScream", DeadweightAudioSynth.BuildBossBreachScream);
+            case SfxId.BossAttackWail:
+                return DeadweightAudioSynth.GetOrBuildClip("Sfx_BossAttackWail", DeadweightAudioSynth.BuildBossAttackWail);
+            case SfxId.BossPainShriek:
+                return DeadweightAudioSynth.GetOrBuildClip("Sfx_BossPainShriek", DeadweightAudioSynth.BuildBossPainShriek);
             case SfxId.BossDashSurge:
                 return DeadweightAudioSynth.GetOrBuildClip("Sfx_BossDashSurge", () => DeadweightAudioSynth.BuildBossAbility(1));
             case SfxId.BossShockwave:
@@ -1041,14 +1577,34 @@ public class DeadweightAudioManager : MonoBehaviour
                 return DeadweightAudioSynth.GetOrBuildClip("Sfx_BoatHullCreak", DeadweightAudioSynth.BuildBoatHullCreak);
             case SfxId.Ending2SubliminalDrop:
                 return DeadweightAudioSynth.GetOrBuildClip("Sfx_Ending2SubliminalDrop", DeadweightAudioSynth.BuildEnding2SubliminalDrop);
+            case SfxId.Ending2GlitchBurst:
+                return DeadweightAudioSynth.GetOrBuildClip("Sfx_Ending2GlitchBurst", DeadweightAudioSynth.BuildEnding2GlitchBurst);
+            case SfxId.Ending2SnapBackScreech:
+                return DeadweightAudioSynth.GetOrBuildClip("Sfx_Ending2SnapBackScreech", DeadweightAudioSynth.BuildEnding2SnapBackScreech);
             case SfxId.FlashbackDoorBreach:
                 return DeadweightAudioSynth.GetOrBuildClip("Sfx_FlashbackDoorBreach", DeadweightAudioSynth.BuildFlashbackDoorBreach);
             case SfxId.FlashbackGunshot:
                 return DeadweightAudioSynth.GetOrBuildClip("Sfx_FlashbackGunshot", DeadweightAudioSynth.BuildFlashbackGunshot);
             case SfxId.Ending3BoyNote:
                 return DeadweightAudioSynth.GetOrBuildClip("Sfx_Ending3BoyNote", DeadweightAudioSynth.BuildEnding3BoyNote);
+            case SfxId.Ending3UnderwaterPlunge:
+                return DeadweightAudioSynth.GetOrBuildClip("Sfx_Ending3UnderwaterPlunge", DeadweightAudioSynth.BuildEnding3UnderwaterPlunge);
+            case SfxId.Ending3PierThud:
+                return DeadweightAudioSynth.GetOrBuildClip("Sfx_Ending3PierThud", DeadweightAudioSynth.BuildEnding3PierThud);
+            case SfxId.Ending3DeckStringSwell:
+                return DeadweightAudioSynth.GetOrBuildClip("Sfx_Ending3DeckStringSwell", DeadweightAudioSynth.BuildEnding3DeckStringSwell);
+            case SfxId.Ending3Whisper:
+                return DeadweightAudioSynth.GetOrBuildClip("Sfx_Ending3Whisper", DeadweightAudioSynth.BuildEnding3Whisper);
             case SfxId.NpcVoiceBlip:
                 return DeadweightAudioSynth.GetOrBuildClip("Sfx_NpcVoiceBlip", DeadweightAudioSynth.BuildNpcVoiceBlip);
+            case SfxId.NpcVoiceGruff:
+                return DeadweightAudioSynth.GetOrBuildClip("Sfx_NpcVoiceGruff", () => DeadweightAudioSynth.BuildNpcVoiceProfile(0));
+            case SfxId.NpcVoiceWarm:
+                return DeadweightAudioSynth.GetOrBuildClip("Sfx_NpcVoiceWarm", () => DeadweightAudioSynth.BuildNpcVoiceProfile(1));
+            case SfxId.NpcVoiceGentle:
+                return DeadweightAudioSynth.GetOrBuildClip("Sfx_NpcVoiceGentle", () => DeadweightAudioSynth.BuildNpcVoiceProfile(2));
+            case SfxId.NpcVoiceYouth:
+                return DeadweightAudioSynth.GetOrBuildClip("Sfx_NpcVoiceYouth", () => DeadweightAudioSynth.BuildNpcVoiceProfile(3));
             default:
                 return null;
         }

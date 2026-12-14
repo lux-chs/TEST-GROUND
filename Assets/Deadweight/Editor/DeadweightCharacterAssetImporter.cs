@@ -555,6 +555,12 @@ public static class DeadweightCharacterAssetImporter
             changed = true;
         }
 
+        if (!spec.IsHumanoid && !importer.isReadable)
+        {
+            importer.isReadable = true;
+            changed = true;
+        }
+
         if (spec.IsHumanoid)
         {
             if (importer.avatarSetup != ModelImporterAvatarSetup.CreateFromThisModel)
@@ -597,6 +603,12 @@ public static class DeadweightCharacterAssetImporter
         if (changed)
         {
             importer.SaveAndReimport();
+        }
+
+        if (!spec.IsHumanoid && !importer.isReadable)
+        {
+            importer.isReadable = true;
+            changed = true;
         }
 
         if (spec.IsHumanoid)

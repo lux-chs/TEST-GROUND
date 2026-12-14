@@ -8,7 +8,7 @@ using UnityEngine;
 /// and tactile UI sounds in real time with soft-clipping limiting and zero external dependencies.
 /// Also checks Resources/Audio/&lt;key&gt; first so optional local CC0 .ogg/.mp3/.wav files cleanly override any clip.
 /// </summary>
-public static class DeadweightAudioSynth
+public static partial class DeadweightAudioSynth
 {
     public const int SampleRate = 22050;
     private static readonly Dictionary<string, AudioClip> ClipCache = new Dictionary<string, AudioClip>(64);
@@ -121,6 +121,110 @@ public static class DeadweightAudioSynth
         }
     }
 
+    /// <summary>Warm, intimate felt-piano note with soft hammer bloom and lush sustain pedal decay.</summary>
+    private static void AddFeltPianoNote(float[] buf, float startSec, float durSec, float freq, float amp, float warmth = 0.22f)
+    {
+        int start = Mathf.Max(0, Mathf.RoundToInt(startSec * SampleRate));
+        int count = Mathf.RoundToInt(durSec * SampleRate);
+        int n = buf.Length;
+        float lp = 0f;
+        float alpha = Mathf.Clamp(warmth, 0.08f, 0.45f);
+        for (int i = 0; i < count; i++)
+        {
+            int idx = (start + i) % n;
+            float t = i / (float)SampleRate;
+            float attack = Mathf.Clamp01(t / 0.018f);
+            float tailFade = 1f - Mathf.Clamp01((t - (durSec - 0.18f)) / 0.18f);
+            float env = Mathf.Exp(-t * (1.85f / Mathf.Max(0.6f, durSec))) * tailFade;
+            // Subtle sympathetic string detuning for authentic acoustic piano chorus
+            float s = Mathf.Sin(2f * Mathf.PI * freq * t) * 0.62f
+                    + Mathf.Sin(2f * Mathf.PI * (freq * 1.0014f) * t) * 0.26f
+                    + Mathf.Sin(2f * Mathf.PI * (freq * 2.0008f) * t) * 0.24f * Mathf.Exp(-t * 2.4f)
+                    + Mathf.Sin(2f * Mathf.PI * (freq * 3.0015f) * t) * 0.09f * Mathf.Exp(-t * 4.8f);
+            lp += (s - lp) * alpha;
+            buf[idx] += lp * attack * env * amp;
+        }
+    }
+
+    /// <summary>Warm fingerpicked acoustic guitar note with gentle finger-pluck body resonance.</summary>
+    private static void AddAcousticGuitarNote(float[] buf, float startSec, float durSec, float freq, float amp)
+    {
+        int start = Mathf.Max(0, Mathf.RoundToInt(startSec * SampleRate));
+        int count = Mathf.RoundToInt(durSec * SampleRate);
+        int n = buf.Length;
+        float lp = 0f;
+        for (int i = 0; i < count; i++)
+        {
+            int idx = (start + i) % n;
+            float t = i / (float)SampleRate;
+            float attack = Mathf.Clamp01(t / 0.006f);
+            float env = Mathf.Exp(-t * (2.6f / Mathf.Max(0.45f, durSec)));
+            float raw = Mathf.Sin(2f * Mathf.PI * freq * t) * 0.60f
+                      + Mathf.Sin(2f * Mathf.PI * freq * 2f * t) * 0.34f * Mathf.Exp(-t * 2.8f)
+                      + Mathf.Sin(2f * Mathf.PI * freq * 3f * t) * 0.18f * Mathf.Exp(-t * 5.2f)
+                      + Mathf.Sin(2f * Mathf.PI * freq * 4f * t) * 0.08f * Mathf.Exp(-t * 8.5f);
+            float alpha = Mathf.Lerp(0.38f, 0.14f, Mathf.Clamp01(t * 2.5f));
+            lp += (raw - lp) * alpha;
+            buf[idx] += lp * attack * env * amp;
+        }
+    }
+
+    /// <summary>Driving orchestral spiccato/staccato bowed string ensemble (3 detuned bow voices + rosin bite, zero 8-bit beep).</summary>
+    private static void AddBowedStaccatoString(float[] buf, float startSec, float durSec, float freq, float amp, System.Random rng, float brightness = 0.28f)
+    {
+        int start = Mathf.Max(0, Mathf.RoundToInt(startSec * SampleRate));
+        int count = Mathf.RoundToInt(durSec * SampleRate);
+        int n = buf.Length;
+        float lp = 0f;
+        float alpha = Mathf.Clamp(brightness, 0.10f, 0.48f);
+        for (int i = 0; i < count; i++)
+        {
+            int idx = (start + i) % n;
+            float t = i / (float)SampleRate;
+            float u = t / Mathf.Max(0.02f, durSec);
+            float attack = Mathf.Clamp01(t / 0.014f);
+            float release = 1f - Mathf.Clamp01((u - 0.68f) / 0.32f);
+            float env = attack * release * Mathf.Exp(-t * 2.4f);
+
+            // 3-voice detuned saw-harmonic string section (rich orchestral texture, never sterile arcade square/sine)
+            float f1 = freq * 0.996f;
+            float f2 = freq * 1.000f;
+            float f3 = freq * 1.0045f;
+            float s = 0f;
+            for (int h = 1; h <= 5; h++)
+            {
+                float hAmp = 1f / (h * 1.15f);
+                s += (Mathf.Sin(2f * Mathf.PI * f1 * h * t)
+                    + Mathf.Sin(2f * Mathf.PI * f2 * h * t)
+                    + Mathf.Sin(2f * Mathf.PI * f3 * h * t)) * (hAmp * 0.33f);
+            }
+            float rosin = (float)(rng.NextDouble() * 2.0 - 1.0) * Mathf.Exp(-t * 26f) * 0.14f;
+            lp += ((s + rosin) - lp) * alpha;
+            buf[idx] += (float)Math.Tanh(lp * 1.35f) * env * amp;
+        }
+    }
+
+    /// <summary>Rhythmic pressurized water-impact percussion burst for high-energy ocean boss combat.</summary>
+    private static void AddWaterImpactPerc(float[] buf, float startSec, float amp, System.Random rng)
+    {
+        int start = Mathf.Max(0, Mathf.RoundToInt(startSec * SampleRate));
+        int count = Mathf.RoundToInt(0.24f * SampleRate);
+        int n = buf.Length;
+        float lp = 0f, hpPrev = 0f;
+        for (int i = 0; i < count; i++)
+        {
+            int idx = (start + i) % n;
+            float t = i / (float)SampleRate;
+            float w = (float)(rng.NextDouble() * 2.0 - 1.0);
+            lp += (w - lp) * 0.28f;
+            float spray = (lp - hpPrev * 0.55f);
+            hpPrev = lp;
+            float splash = spray * Mathf.Clamp01(t / 0.008f) * Mathf.Exp(-t * 14f) * 0.72f;
+            float slap = Mathf.Sin(2f * Mathf.PI * Mathf.Lerp(175f, 54f, Mathf.Clamp01(t * 16f)) * t) * Mathf.Exp(-t * 18f) * 0.58f;
+            buf[idx] += (splash + slap) * amp;
+        }
+    }
+
     private static void AddMusicBoxNote(float[] buf, float startSec, float durSec, float freq, float amp, float detune = 1.003f)
     {
         int start = Mathf.Max(0, Mathf.RoundToInt(startSec * SampleRate));
@@ -158,531 +262,7 @@ public static class DeadweightAudioSynth
         }
     }
 
-    // =========================================================================
-    // 1. ADAPTIVE MUSIC LOOPS
-    // =========================================================================
-
-    /// <summary>
-    /// Main Menu & Lobby Theme: Haunting dark-coastal piano, warm low cello swells,
-    /// delicate distant harbor bell resonance, and melancholic D-minor progression (~62 BPM).
-    /// </summary>
-    public static AudioClip BuildMusicMainMenuLobby()
-    {
-        float beat = 60f / 62f; // 62 BPM
-        float dur = beat * 16f; // ~15.48s seamless loop
-        int n = Mathf.RoundToInt(dur * SampleRate);
-        float[] buf = new float[n];
-
-        // Rich dark coastal cello & warm pad drone (D2 -> Bb1 -> G1 -> A1 across 4 bars)
-        float[] rootMidi = { 38f, 34f, 31f, 33f };
-        for (int i = 0; i < n; i++)
-        {
-            float t = i / (float)SampleRate;
-            int bar = Mathf.Clamp((int)(t / (4f * beat)), 0, 3);
-            float barLocalT = t - bar * 4f * beat;
-            float barEnv = Mathf.Sin(Mathf.Clamp01(barLocalT / (4f * beat)) * Mathf.PI);
-            float rootF = MidiToFreq(rootMidi[bar]);
-            float fifthF = MidiToFreq(rootMidi[bar] + 7f);
-
-            float cello = (Mathf.Sin(2f * Mathf.PI * rootF * t) * 0.55f
-                         + Mathf.Sin(2f * Mathf.PI * rootF * 2f * t) * 0.24f
-                         + Mathf.Sin(2f * Mathf.PI * fifthF * t) * 0.22f) * (0.45f + 0.55f * barEnv) * 0.28f;
-            buf[i] += cello;
-        }
-
-        // Haunting solo coastal piano arpeggios & melody (Dm -> Bbmaj7 -> Gm7 -> Asus4/A)
-        int[][] chords =
-        {
-            new[] { 50, 57, 62, 65 },
-            new[] { 46, 53, 57, 62 },
-            new[] { 43, 50, 53, 58 },
-            new[] { 45, 52, 57, 61 }
-        };
-        for (int bar = 0; bar < 4; bar++)
-        {
-            float b0 = bar * 4f * beat;
-            for (int k = 0; k < chords[bar].Length; k++)
-            {
-                AddPianoNote(buf, b0 + k * (beat * 0.85f), beat * 3.1f, MidiToFreq(chords[bar][k]), 0.22f);
-            }
-        }
-
-        // Memorable sparse high-register melancholic melody + distant harbor bell shimmer
-        float[] melBeats = { 0.5f, 2.5f, 4.5f, 6.5f, 8.5f, 10.0f, 11.5f, 12.5f, 14.25f };
-        int[] melNotes = { 69, 65, 62, 69, 67, 65, 62, 64, 61 };
-        for (int m = 0; m < melBeats.Length; m++)
-        {
-            AddPianoNote(buf, melBeats[m] * beat, beat * 2.4f, MidiToFreq(melNotes[m]), 0.24f);
-            if (m % 3 == 0)
-            {
-                AddMusicBoxNote(buf, melBeats[m] * beat + 0.06f, beat * 2.6f, MidiToFreq(melNotes[m] + 12), 0.085f, 1.003f);
-            }
-        }
-
-        // Soft distant harbor foghorn sigh around bar 3 (low resonant brass fifth)
-        int hornStart = Mathf.RoundToInt(8.2f * beat * SampleRate);
-        int hornLen = Mathf.RoundToInt(3.2f * SampleRate);
-        for (int i = 0; i < hornLen; i++)
-        {
-            float t = i / (float)SampleRate;
-            float u = t / 3.2f;
-            float env = Mathf.Sin(u * Mathf.PI) * 0.11f;
-            float horn = Mathf.Sin(2f * Mathf.PI * 110f * t)
-                       + 0.45f * Mathf.Sin(2f * Mathf.PI * 164.8f * t)
-                       + 0.22f * Mathf.Sin(2f * Mathf.PI * 220f * t);
-            buf[(hornStart + i) % n] += horn * env;
-        }
-
-        ApplyLoopCrossfade(buf, SampleRate / 2);
-        return CreateMonoClip("Music_MainMenuLobby", buf);
-    }
-
-    /// <summary>Calm Fishing & Open Water: gentle sparse acoustic/water-harp motif (68 BPM, zero baked ocean noise).</summary>
-    public static AudioClip BuildMusicCalmFishing()
-    {
-        float beat = 60f / 68f; // 68 BPM
-        float dur = beat * 16f; // 16-beat loop (~14.12s)
-        int n = Mathf.RoundToInt(dur * SampleRate);
-        float[] buf = new float[n];
-
-        // Gentle warm harmonic pad underneath (D2 + A2 + F3 very soft)
-        for (int i = 0; i < n; i++)
-        {
-            float t = i / (float)SampleRate;
-            float swell = 0.65f + 0.35f * Mathf.Sin(2f * Mathf.PI * t / dur);
-            float pad = Mathf.Sin(2f * Mathf.PI * MidiToFreq(38) * t) * 0.08f
-                      + Mathf.Sin(2f * Mathf.PI * MidiToFreq(45) * t) * 0.055f
-                      + Mathf.Sin(2f * Mathf.PI * MidiToFreq(53) * t) * 0.032f;
-            buf[i] += pad * swell;
-        }
-
-        // Sparse melancholic Dorian acoustic/water-harp plucks
-        float[] beats = { 0f, 1.5f, 3f, 4f, 6f, 7.5f, 8f, 9.5f, 11f, 12f, 13.5f, 14.5f };
-        int[] midiNotes = { 50, 57, 60, 57, 53, 57, 62, 60, 57, 55, 57, 52 };
-        for (int k = 0; k < beats.Length; k++)
-        {
-            AddPluckedNote(buf, beats[k] * beat, beat * 2.3f, MidiToFreq(midiNotes[k]), 0.19f, 0.42f);
-        }
-        // Soft bass roots on bars 1, 2, 3, 4
-        AddPluckedNote(buf, 0f * beat, beat * 3.8f, MidiToFreq(38), 0.16f, 0.22f);
-        AddPluckedNote(buf, 4f * beat, beat * 3.8f, MidiToFreq(41), 0.15f, 0.22f);
-        AddPluckedNote(buf, 8f * beat, beat * 3.8f, MidiToFreq(43), 0.15f, 0.22f);
-        AddPluckedNote(buf, 12f * beat, beat * 3.8f, MidiToFreq(45), 0.14f, 0.22f);
-
-        ApplyLoopCrossfade(buf, SampleRate / 3);
-        return CreateMonoClip("Music_CalmFishing", buf);
-    }
-
-    /// <summary>Psychological Dread / Body Part Catch: detuned bending cello drones, whisper textures, erratic music-box.</summary>
-    public static AudioClip BuildMusicDreadHorror()
-    {
-        float dur = 12.0f;
-        int n = Mathf.RoundToInt(dur * SampleRate);
-        float[] buf = new float[n];
-        var rng = new System.Random(1013);
-        float lpNoise = 0f;
-        float bpNoise = 0f;
-
-        for (int i = 0; i < n; i++)
-        {
-            float t = i / (float)SampleRate;
-            // Slowly bending minor-second dissonant cello drones (D1 & Eb1)
-            float bend = Mathf.Sin(2f * Mathf.PI * t / dur) * 2.4f;
-            float f1 = 41.2f + bend * 0.4f;
-            float f2 = 43.65f - bend * 0.55f;
-            float f3 = 87.3f + Mathf.Sin(2f * Mathf.PI * 2f * t / dur) * 1.8f;
-
-            float drone = Mathf.Sin(2f * Mathf.PI * f1 * t) * 0.22f
-                        + Mathf.Sin(2f * Mathf.PI * f2 * t) * 0.19f
-                        + Mathf.Sin(2f * Mathf.PI * f3 * t) * 0.08f
-                        + Mathf.Sin(2f * Mathf.PI * (f2 * 3.01f) * t) * 0.04f;
-
-            // Faint reversed-like breath/whisper texture (bandpass filtered modulated noise)
-            float w = (float)(rng.NextDouble() * 2.0 - 1.0);
-            lpNoise += (w - lpNoise) * 0.16f;
-            bpNoise += (lpNoise - bpNoise) * 0.05f;
-            float whisperBand = lpNoise - bpNoise;
-            float whisperSwell = Mathf.Pow(0.5f + 0.5f * Mathf.Sin(2f * Mathf.PI * (t / 3.0f - 0.25f)), 3f);
-
-            buf[i] += drone + whisperBand * whisperSwell * 0.16f;
-        }
-
-        // Sparse erratic high-pitched detuned music-box notes
-        float[] times = { 0.8f, 2.9f, 5.4f, 6.2f, 8.7f, 10.6f };
-        float[] notes = { 74f, 75f, 81f, 74.3f, 80f, 73.7f };
-        for (int k = 0; k < times.Length; k++)
-        {
-            AddMusicBoxNote(buf, times[k], 2.4f, MidiToFreq(notes[k]), 0.11f, 1.012f);
-        }
-
-        ApplyLoopCrossfade(buf, SampleRate / 2);
-        return CreateMonoClip("Music_DreadHorror", buf);
-    }
-
-    /// <summary>Boss Fight Acts I–III: terrifying pounding war drums, aggressive distorted bass/cello ostinato, dissonant horror strings & ghost shrieks.</summary>
-    public static AudioClip BuildMusicBossAct(int act)
-    {
-        float bpm = act >= 3 ? 148f : (act == 2 ? 132f : 116f);
-        float beat = 60f / bpm;
-        int totalBeats = 16;
-        float dur = beat * totalBeats;
-        int n = Mathf.RoundToInt(dur * SampleRate);
-        float[] buf = new float[n];
-        var rng = new System.Random(2000 + act * 77);
-
-        // Aggressive driving 8th-note distorted cello & sub-bass ostinato (D Phrygian / tritone horror)
-        int[] ostinato = act >= 3
-            ? new[] { 38, 39, 38, 44, 38, 39, 45, 44 }
-            : (act == 2
-                ? new[] { 38, 38, 39, 44, 38, 41, 39, 38 }
-                : new[] { 38, 38, 41, 38, 44, 38, 39, 38 });
-
-        int steps = totalBeats * 2;
-        for (int s = 0; s < steps; s++)
-        {
-            float st = s * (beat * 0.5f);
-            float f = MidiToFreq(ostinato[s % ostinato.Length]);
-            int start = Mathf.RoundToInt(st * SampleRate);
-            int len = Mathf.RoundToInt(beat * 0.48f * SampleRate);
-            float accent = (s % 4 == 0) ? 1.25f : 0.88f;
-            for (int i = 0; i < len; i++)
-            {
-                int idx = (start + i) % n;
-                float t = i / (float)SampleRate;
-                float env = Mathf.Clamp01(t / 0.008f) * Mathf.Exp(-t * 4.4f);
-                float raw = Mathf.Sin(2f * Mathf.PI * f * t)
-                          + 0.65f * Mathf.Sin(2f * Mathf.PI * f * 2f * t)
-                          + 0.40f * Mathf.Sin(2f * Mathf.PI * f * 3f * t)
-                          + 0.25f * Mathf.Sin(2f * Mathf.PI * f * 4f * t);
-                float gritty = (float)System.Math.Tanh(raw * (act >= 3 ? 1.85f : 1.45f));
-                buf[idx] += gritty * env * accent * (act >= 3 ? 0.34f : 0.28f);
-            }
-        }
-
-        // Heavy cinematic war-drums + terrifying metallic anvil/slams
-        for (int b = 0; b < totalBeats; b++)
-        {
-            float bt = b * beat;
-            // Big low war-drum stomp on every downbeat + driving syncopation
-            AddDrumHit(buf, bt, (b % 4 == 0) ? 46f : 56f, (b % 4 == 0) ? 0.54f : 0.38f, 8.2f, rng, 0.42f);
-            if (b % 2 == 1)
-            {
-                // Sharp metallic horror snare/anvil slam
-                AddDrumHit(buf, bt, 148f, act >= 2 ? 0.34f : 0.24f, 16f, rng, 0.62f);
-            }
-            if (act >= 2)
-            {
-                AddDrumHit(buf, bt + beat * 0.5f, 76f, 0.28f, 13f, rng, 0.48f);
-            }
-            if (act >= 3)
-            {
-                AddDrumHit(buf, bt + beat * 0.25f, 92f, 0.22f, 18f, rng, 0.55f);
-                AddDrumHit(buf, bt + beat * 0.75f, 64f, 0.26f, 15f, rng, 0.52f);
-            }
-        }
-
-        // Screeching horror violin/string cluster stabs on dramatic bars (unmistakably tense & scary!)
-        float[] stabBeats = act >= 3 ? new[] { 0f, 3.5f, 6f, 8f, 11.5f, 14f } : new[] { 0f, 6f, 8f, 14f };
-        for (int k = 0; k < stabBeats.Length; k++)
-        {
-            int start = Mathf.RoundToInt(stabBeats[k] * beat * SampleRate);
-            int len = Mathf.RoundToInt(beat * (act >= 3 ? 1.8f : 2.2f) * SampleRate);
-            float baseMidi = (k % 2 == 0) ? 74f : 75f; // D5 / Eb5 clash
-            for (int i = 0; i < len; i++)
-            {
-                int idx = (start + i) % n;
-                float t = i / (float)SampleRate;
-                float u = t / (len / (float)SampleRate);
-                float env = Mathf.Clamp01(t / 0.04f) * Mathf.Exp(-t * 1.4f);
-                float bend = Mathf.Sin(t * 28f) * (act >= 2 ? 14f : 8f);
-                float fA = MidiToFreq(baseMidi) + bend;
-                float fB = MidiToFreq(baseMidi + 1.0f) - bend * 0.7f; // Minor-2nd screech
-                float fC = MidiToFreq(baseMidi + 6.0f);               // Tritone horror edge
-                float screech = (Mathf.Sin(2f * Mathf.PI * fA * t) * 0.36f
-                               + Mathf.Sin(2f * Mathf.PI * fB * t) * 0.34f
-                               + Mathf.Sin(2f * Mathf.PI * fC * t) * 0.22f) * env * (act >= 3 ? 0.22f : 0.16f);
-                buf[idx] += screech;
-            }
-        }
-
-        // Sub-bass dread rumble + eerie spectral wail sweeps across all acts (escalating Act I -> II -> III)
-        for (int i = 0; i < n; i++)
-        {
-            float t = i / (float)SampleRate;
-            float subPulse = Mathf.Sin(2f * Mathf.PI * 36.7f * t) * (0.16f + 0.09f * Mathf.Sin(2f * Mathf.PI * t / (beat * 2f)));
-            float swell = Mathf.Pow(0.5f + 0.5f * Mathf.Sin(2f * Mathf.PI * (t / (beat * 8f))), 2f);
-            float wailFreq = (act >= 3 ? 740f : 560f) + Mathf.Sin(t * 2.4f) * 65f;
-            float ghostWail = (Mathf.Sin(2f * Mathf.PI * wailFreq * t) * 0.055f
-                             + Mathf.Sin(2f * Mathf.PI * (wailFreq * 1.498f) * t) * 0.032f) * swell;
-
-            float extra = 0f;
-            if (act >= 2)
-            {
-                float brass = (Mathf.Sin(2f * Mathf.PI * MidiToFreq(50) * t) * 0.15f
-                             + Mathf.Sin(2f * Mathf.PI * MidiToFreq(51) * t) * 0.13f
-                             + Mathf.Sin(2f * Mathf.PI * MidiToFreq(56) * t) * 0.12f) * swell;
-                extra += brass;
-            }
-            if (act >= 3)
-            {
-                float tremor = Mathf.Sin(2f * Mathf.PI * 32.7f * t) * (0.14f + 0.10f * Mathf.Sin(t * 18f));
-                float shriek = Mathf.Sin(2f * Mathf.PI * (MidiToFreq(81.5f) + Mathf.Sin(t * 11f) * 18f) * t) * 0.065f
-                             * (0.5f + 0.5f * Mathf.Sin(2f * Mathf.PI * t / (beat * 4f)));
-                extra += tremor + shriek;
-            }
-            buf[i] += subPulse + ghostWail + extra;
-        }
-
-        ApplyLoopCrossfade(buf, SampleRate / 4);
-        return CreateMonoClip($"Music_BossAct{act}", buf);
-    }
-
-    /// <summary>Ending 1 Cabin Backstory Flashback: dark tragic brooding low strings, cold dread pulse & mournful cello (ZERO piano).</summary>
-    public static AudioClip BuildMusicBackstoryTragedy()
-    {
-        float dur = 16.0f;
-        int n = Mathf.RoundToInt(dur * SampleRate);
-        float[] buf = new float[n];
-
-        // Dark tragic progression: Dm -> Bbm/D -> Gm -> A7b9 (pure brooding bowed strings, zero piano!)
-        float[] bassNotes = { 38f, 34f, 31f, 33f };
-        float[] leadNotes = { 57f, 56f, 55f, 52f };
-        for (int i = 0; i < n; i++)
-        {
-            float t = i / (float)SampleRate;
-            int bar = Mathf.Clamp((int)(t / 4.0f), 0, 3);
-            float localT = t - bar * 4.0f;
-            float swell = Mathf.Sin(Mathf.Clamp01(localT / 4.0f) * Mathf.PI);
-            float fBass = MidiToFreq(bassNotes[bar]);
-            float fLead = MidiToFreq(leadNotes[bar]) + Mathf.Sin(t * 4.2f) * 0.9f;
-            float fMinor = MidiToFreq(bassNotes[bar] + 15f);
-
-            float cello = (Mathf.Sin(2f * Mathf.PI * fBass * t) * 0.55f
-                         + Mathf.Sin(2f * Mathf.PI * fBass * 2f * t) * 0.28f
-                         + Mathf.Sin(2f * Mathf.PI * fBass * 3f * t) * 0.12f) * (0.45f + 0.55f * swell) * 0.34f;
-            float viola = (Mathf.Sin(2f * Mathf.PI * fLead * t) * 0.45f
-                         + Mathf.Sin(2f * Mathf.PI * fMinor * t) * 0.25f) * swell * 0.22f;
-            // Slow heavy ominous heart-throb pulse underneath (every 2s)
-            float beatT = t % 2.0f;
-            float throb = Mathf.Sin(2f * Mathf.PI * Mathf.Lerp(64f, 32f, Mathf.Clamp01(beatT * 4f)) * beatT)
-                        * Mathf.Exp(-beatT * 8f) * 0.26f;
-
-            buf[i] = cello + viola + throb;
-        }
-
-        ApplyLoopCrossfade(buf, SampleRate / 2);
-        return CreateMonoClip("Music_BackstoryTragedy", buf);
-    }
-
-    /// <summary>Ending 1 Basement Keepsakes & Graveyard Farewell: deeply moving solo cello elegy, warm organ pad & delicate harp harmonics.</summary>
-    public static AudioClip BuildMusicEnding1GraveElegy()
-    {
-        float beat = 60f / 54f; // Slow reverent 54 BPM
-        float dur = beat * 16f;
-        int n = Mathf.RoundToInt(dur * SampleRate);
-        float[] buf = new float[n];
-
-        // Warm bittersweet hymn progression: Gm -> EbMaj7 -> Cm7 -> Dsus4 -> D
-        float[] roots = { 43f, 39f, 36f, 38f };
-        float[] thirds = { 58f, 55f, 51f, 54f };
-        float[] celloMel = { 62f, 63f, 62f, 58f, 60f, 58f, 55f, 57f };
-        for (int i = 0; i < n; i++)
-        {
-            float t = i / (float)SampleRate;
-            int bar = Mathf.Clamp((int)(t / (4f * beat)), 0, 3);
-            float localT = t - bar * 4f * beat;
-            float padEnv = 0.55f + 0.45f * Mathf.Sin(Mathf.Clamp01(localT / (4f * beat)) * Mathf.PI);
-
-            float fR = MidiToFreq(roots[bar]);
-            float fT = MidiToFreq(thirds[bar]);
-            float organPad = (Mathf.Sin(2f * Mathf.PI * fR * t) * 0.42f
-                            + Mathf.Sin(2f * Mathf.PI * fR * 2f * t) * 0.18f
-                            + Mathf.Sin(2f * Mathf.PI * fT * t) * 0.22f) * padEnv * 0.24f;
-
-            int melIdx = Mathf.Clamp((int)(t / (2f * beat)), 0, celloMel.Length - 1);
-            float melLocal = t - melIdx * 2f * beat;
-            float melEnv = Mathf.Sin(Mathf.Clamp01(melLocal / (2f * beat)) * Mathf.PI);
-            float fMel = MidiToFreq(celloMel[melIdx]) + Mathf.Sin(t * 4.8f) * 1.1f;
-            float soloCello = (Mathf.Sin(2f * Mathf.PI * fMel * t) * 0.52f
-                             + Mathf.Sin(2f * Mathf.PI * fMel * 2f * t) * 0.22f
-                             + Mathf.Sin(2f * Mathf.PI * fMel * 3f * t) * 0.08f) * melEnv * 0.28f;
-
-            buf[i] += organPad + soloCello;
-        }
-
-        // Delicate high harp plucks (distinct from Revelation's solo piano)
-        float[] harpBeats = { 0f, 2f, 4f, 6f, 8f, 10f, 12f, 14f };
-        int[] harpNotes = { 67, 74, 70, 74, 67, 72, 69, 74 };
-        for (int k = 0; k < harpBeats.Length; k++)
-        {
-            AddPluckedNote(buf, harpBeats[k] * beat, beat * 2.8f, MidiToFreq(harpNotes[k]), 0.13f, 0.55f);
-        }
-
-        ApplyLoopCrossfade(buf, SampleRate / 2);
-        return CreateMonoClip("Music_Ending1_GraveElegy", buf);
-    }
-
-    /// <summary>Ending 1 (Clear Waters): Emotional solo piano & delicate music-box in warm major/relative-minor.</summary>
-    public static AudioClip BuildMusicEnding1ClearWaters()
-    {
-        float beat = 60f / 64f;
-        float dur = beat * 16f;
-        int n = Mathf.RoundToInt(dur * SampleRate);
-        float[] buf = new float[n];
-
-        // Warm chordal piano progression: Fmaj7 -> C -> Dm7 -> Bbmaj7
-        int[][] chords =
-        {
-            new[] { 41, 53, 57, 60, 64 },
-            new[] { 48, 55, 60, 64 },
-            new[] { 50, 57, 60, 65 },
-            new[] { 46, 53, 58, 62 }
-        };
-        for (int bar = 0; bar < 4; bar++)
-        {
-            float barStart = bar * 4f * beat;
-            for (int c = 0; c < chords[bar].Length; c++)
-            {
-                AddPianoNote(buf, barStart + c * 0.08f, beat * 3.9f, MidiToFreq(chords[bar][c]), 0.14f);
-            }
-        }
-
-        // Delicate solo melody + music-box sparkle
-        float[] melBeats = { 0.5f, 2f, 3f, 4.5f, 6f, 7f, 8.5f, 10f, 11.5f, 12.5f, 14f };
-        int[] melNotes = { 69, 67, 65, 64, 67, 72, 69, 65, 64, 62, 65 };
-        for (int k = 0; k < melBeats.Length; k++)
-        {
-            AddPianoNote(buf, melBeats[k] * beat, beat * 1.9f, MidiToFreq(melNotes[k]), 0.17f);
-            if (k % 2 == 0)
-            {
-                AddMusicBoxNote(buf, melBeats[k] * beat + 0.04f, beat * 2.0f, MidiToFreq(melNotes[k] + 12), 0.075f, 1.001f);
-            }
-        }
-
-        ApplyLoopCrossfade(buf, SampleRate / 2);
-        return CreateMonoClip("Music_Ending1_ClearWaters", buf);
-    }
-
-    /// <summary>Ending 2 (The Pill's Lie): Corrupted, glitchy fake-happy sunlit melody with tape detune drift, digital stutters & creeping dark undertone.</summary>
-    public static AudioClip BuildMusicEnding2PillsLie()
-    {
-        float beat = 60f / 96f;
-        float dur = beat * 16f;
-        int n = Mathf.RoundToInt(dur * SampleRate);
-        float[] buf = new float[n];
-        var rng = new System.Random(2291);
-
-        // Brittle, slightly uncanny fake-happy melody that drifts subtly flat/sharp like a corrupted memory tape
-        float[] arp =
-        {
-            60f, 64f, 67f, 72f, 67f, 64f, 67f, 71.75f,
-            55f, 59f, 62f, 67f, 62f, 58.8f, 62f, 66.6f,
-            57f, 60f, 64f, 69f, 64f, 60.25f, 63.7f, 68.5f,
-            53f, 57f, 60f, 65f, 59.6f, 56.7f, 60f, 64.4f
-        };
-        for (int i = 0; i < arp.Length; i++)
-        {
-            // Alternate brittle detuned music-box & warped plucks so the "happy" veil feels artificial
-            float drift = Mathf.Sin(i * 0.7f) * 0.16f;
-            float f = MidiToFreq(arp[i] + drift);
-            AddMusicBoxNote(buf, i * (beat * 0.5f), beat * 1.15f, f, 0.16f, 1.014f);
-            AddPluckedNote(buf, i * (beat * 0.5f), beat * 0.95f, f * 0.5f, 0.11f, 0.55f);
-        }
-
-        // Sinister dissonant sub-bass corruption hiding underneath the fake sunlit surface
-        for (int i = 0; i < n; i++)
-        {
-            float t = i / (float)SampleRate;
-            float dreadSwell = 0.45f + 0.55f * Mathf.Sin(2f * Mathf.PI * t / (dur * 0.5f));
-            float darkSub = (Mathf.Sin(2f * Mathf.PI * 46.25f * t) * 0.15f
-                           + Mathf.Sin(2f * Mathf.PI * 49.00f * t) * 0.12f) * dreadSwell;
-            buf[i] += darkSub;
-        }
-
-        // Corrupted digital stutter-glitches & bit-crushed tape skips at eerie moments
-        float[] glitchTimes = { 2.35f, 5.10f, 7.65f, 9.15f };
-        for (int g = 0; g < glitchTimes.Length; g++)
-        {
-            int start = Mathf.Clamp(Mathf.RoundToInt(glitchTimes[g] * SampleRate), 0, n - 1);
-            int grainLen = Mathf.RoundToInt(0.055f * SampleRate);
-            int repeats = (g % 2 == 0) ? 5 : 4;
-            for (int r = 0; r < repeats; r++)
-            {
-                int dstBase = start + r * grainLen;
-                for (int j = 0; j < grainLen && dstBase + j < n; j++)
-                {
-                    int srcIdx = Mathf.Clamp(start + (j % Mathf.Max(1, grainLen / 2)), 0, n - 1);
-                    // Bit-crush quantization + sharp static pop
-                    float s = Mathf.Round(buf[srcIdx] * 6f) / 6f;
-                    float click = (j < 24) ? ((float)(rng.NextDouble() * 2.0 - 1.0) * 0.18f) : 0f;
-                    buf[dstBase + j] = s * 0.95f + click;
-                }
-            }
-        }
-
-        ApplyLoopCrossfade(buf, SampleRate / 3);
-        return CreateMonoClip("Music_Ending2_PillsLie", buf);
-    }
-
-    /// <summary>Ending 3 (Consumed by the Deep): Haunting cold abyssal tragedy — slow weeping minor strings, deep empty ocean drone, ghostly choir & lonely cold music-box.</summary>
-    public static AudioClip BuildMusicEnding3Consumed()
-    {
-        float dur = 16.0f;
-        int n = Mathf.RoundToInt(dur * SampleRate);
-        float[] buf = new float[n];
-        var rng = new System.Random(3033);
-        float lp1 = 0f, lp2 = 0f;
-
-        // Cold tragic abyssal chord cycle: Cm -> Abmaj7 -> Fm -> Gsus4 (deep hollow underwater sorrow)
-        float[] subRoots = { 36f, 32f, 29f, 31f };
-        float[] stringTop = { 55f, 56f, 53f, 55f };
-        float[] stringMid = { 51f, 48f, 48f, 50f };
-
-        for (int i = 0; i < n; i++)
-        {
-            float t = i / (float)SampleRate;
-            int bar = Mathf.Clamp((int)(t / 4.0f), 0, 3);
-            float localT = t - bar * 4.0f;
-            float barSwell = Mathf.Sin(Mathf.Clamp01(localT / 4.0f) * Mathf.PI);
-
-            float fSub = MidiToFreq(subRoots[bar]);
-            float fMid = MidiToFreq(stringMid[bar]) + Mathf.Sin(t * 2.6f) * 0.7f;
-            float fTop = MidiToFreq(stringTop[bar]) + Mathf.Sin(t * 3.1f) * 1.0f;
-
-            // Deep empty ocean abyss drone
-            float abyss = (Mathf.Sin(2f * Mathf.PI * fSub * t) * 0.45f
-                         + Mathf.Sin(2f * Mathf.PI * fSub * 1.5f * t) * 0.16f) * (0.55f + 0.45f * barSwell) * 0.34f;
-
-            // Weeping slow minor bowed strings
-            float strings = (Mathf.Sin(2f * Mathf.PI * fMid * t) * 0.38f
-                           + Mathf.Sin(2f * Mathf.PI * fTop * t) * 0.34f
-                           + Mathf.Sin(2f * Mathf.PI * fTop * 2f * t) * 0.10f) * barSwell * 0.25f;
-
-            // Ghostly distant choir shimmer (eerie hollow vowel formant)
-            float choirSwell = Mathf.Pow(0.5f + 0.5f * Mathf.Sin(2f * Mathf.PI * (t / 8.0f - 0.15f)), 2.2f);
-            float choir = (Mathf.Sin(2f * Mathf.PI * MidiToFreq(67) * t) * 0.08f
-                         + Mathf.Sin(2f * Mathf.PI * MidiToFreq(68) * t) * 0.055f) * choirSwell;
-
-            // Soft cold dawn wind texture (very subtle so music shines!)
-            float w = (float)(rng.NextDouble() * 2.0 - 1.0);
-            lp1 += (w - lp1) * 0.06f;
-            lp2 += (lp1 - lp2) * 0.025f;
-            float coldAir = (lp1 - lp2) * 0.10f * (0.6f + 0.4f * barSwell);
-
-            buf[i] = abyss + strings + choir + coldAir;
-        }
-
-        // Lonely echoing cold music-box notes (for the Boy watching the black water)
-        float[] noteTimes = { 1.2f, 5.4f, 9.6f, 13.4f };
-        int[] noteMidis = { 79, 75, 72, 74 };
-        for (int k = 0; k < noteTimes.Length; k++)
-        {
-            AddMusicBoxNote(buf, noteTimes[k], 3.4f, MidiToFreq(noteMidis[k]), 0.12f, 1.005f);
-        }
-
-        ApplyLoopCrossfade(buf, SampleRate / 2);
-        return CreateMonoClip("Music_Ending3_Consumed", buf);
-    }
+    // (All adaptive music builders live in DeadweightAudioSynth.Music.cs)
 
     // =========================================================================
     // 2. CONTINUOUS AMBIENT & VEHICLE LOOPS
@@ -727,22 +307,87 @@ public static class DeadweightAudioSynth
 
     public static AudioClip BuildAmbientNightRain()
     {
-        // Gentle night rain patter for Ending 1 cabin flashback
-        float dur = 6.0f;
+        // Muffled indoor cabin room-tone + soft night rain pattering outside on roof & glass (Ending 1 flashback)
+        float dur = 8.0f;
         int n = Mathf.RoundToInt(dur * SampleRate);
         float[] buf = new float[n];
         var rng = new System.Random(4099);
+        float lp1 = 0f, lp2 = 0f, roomLp = 0f;
+        for (int i = 0; i < n; i++)
+        {
+            float t = i / (float)SampleRate;
+            float w = (float)(rng.NextDouble() * 2.0 - 1.0);
+            lp1 += (w - lp1) * 0.18f;
+            lp2 += (lp1 - lp2) * 0.055f;
+            roomLp += (w - roomLp) * 0.018f;
+            float rainOutside = (lp1 - lp2) * 0.36f + lp2 * 0.24f;
+            // Warm muffled indoor wooden cabin air resonance
+            float cabinRoom = roomLp * 0.45f + Mathf.Sin(2f * Mathf.PI * 64f * t) * 0.035f;
+            buf[i] = rainOutside + cabinRoom;
+        }
+        ApplyLoopCrossfade(buf, SampleRate / 3);
+        ApplySoftLimiter(buf, 0.46f);
+        return CreateMonoClip("Amb_NightRain", buf, applyLimiter: false);
+    }
+
+    public static AudioClip BuildAmbientCoastalBreeze()
+    {
+        // Gentle, peaceful coastal breeze (NO loud surf, NO gulls) for Ending 1 Basement Keepsakes & Graveyard farewell
+        float dur = 10.0f;
+        int n = Mathf.RoundToInt(dur * SampleRate);
+        float[] buf = new float[n];
+        var rng = new System.Random(4127);
         float lp1 = 0f, lp2 = 0f;
         for (int i = 0; i < n; i++)
         {
+            float t = i / (float)SampleRate;
             float w = (float)(rng.NextDouble() * 2.0 - 1.0);
-            lp1 += (w - lp1) * 0.24f;
-            lp2 += (lp1 - lp2) * 0.08f;
-            buf[i] = (lp1 - lp2) * 0.42f + lp2 * 0.28f;
+            float gust = 0.45f + 0.55f * Mathf.Pow(0.5f + 0.5f * Mathf.Sin(2f * Mathf.PI * t / 5.0f), 1.8f);
+            lp1 += (w - lp1) * Mathf.Lerp(0.045f, 0.095f, gust);
+            lp2 += (lp1 - lp2) * 0.028f;
+            buf[i] = (lp1 - lp2) * 0.34f * gust + lp2 * 0.20f;
         }
-        ApplyLoopCrossfade(buf, SampleRate / 3);
-        ApplySoftLimiter(buf, 0.48f);
-        return CreateMonoClip("Amb_NightRain", buf, applyLimiter: false);
+        ApplyLoopCrossfade(buf, SampleRate / 2);
+        ApplySoftLimiter(buf, 0.36f);
+        return CreateMonoClip("Amb_CoastalBreeze", buf, applyLimiter: false);
+    }
+
+    public static AudioClip BuildAmbientColdDawnHarbor()
+    {
+        // Ending 3 Quiet Cold Dawn Soundscape (ZERO harsh white-noise static!):
+        // Slow cold lapping black water against wooden pier pilings + faint hollow coastal dawn wind sigh
+        float dur = 12.0f;
+        int n = Mathf.RoundToInt(dur * SampleRate);
+        float[] buf = new float[n];
+        var rng = new System.Random(4159);
+        float wLp1 = 0f, wLp2 = 0f, wLp3 = 0f;
+        float lapLp1 = 0f, lapLp2 = 0f;
+        for (int i = 0; i < n; i++)
+        {
+            float t = i / (float)SampleRate;
+            float w = (float)(rng.NextDouble() * 2.0 - 1.0);
+
+            // 3-pole ultra-smooth hollow coastal dawn wind (zero harsh static hiss!)
+            float windSwell = 0.35f + 0.65f * Mathf.Pow(0.5f + 0.5f * Mathf.Sin(2f * Mathf.PI * t / 6.0f), 2.2f);
+            wLp1 += (w - wLp1) * 0.045f;
+            wLp2 += (wLp1 - wLp2) * 0.024f;
+            wLp3 += (wLp2 - wLp3) * 0.015f;
+            float hollowWind = (wLp2 - wLp3) * 0.42f * windSwell
+                             + Mathf.Sin(2f * Mathf.PI * (184f + Mathf.Sin(t * 0.65f) * 11f) * t) * 0.020f * windSwell;
+
+            // Slow, cold black water gently lapping against wet wooden pier pilings every ~3.0s
+            float lapCycle = t % 3.0f;
+            float lapEnv = Mathf.Clamp01(lapCycle / 0.18f) * Mathf.Exp(-lapCycle * 1.95f);
+            lapLp1 += (w - lapLp1) * 0.068f;
+            lapLp2 += (lapLp1 - lapLp2) * 0.042f;
+            float pilingLap = lapLp2 * lapEnv * 0.48f
+                            + Mathf.Sin(2f * Mathf.PI * Mathf.Lerp(96f, 48f, Mathf.Clamp01(lapCycle * 2.4f)) * lapCycle) * lapEnv * 0.18f;
+
+            buf[i] = hollowWind + pilingLap;
+        }
+        ApplyLoopCrossfade(buf, SampleRate / 2);
+        ApplySoftLimiter(buf, 0.34f);
+        return CreateMonoClip("Amb_ColdDawnHarbor", buf, applyLimiter: false);
     }
 
     public static AudioClip BuildAmbientNightFogDrone()
@@ -886,17 +531,62 @@ public static class DeadweightAudioSynth
 
     public static AudioClip BuildBobberNibble()
     {
-        int n = Mathf.RoundToInt(0.26f * SampleRate);
+        // Distinct audible bait nibble cue: sharp water bloop / bobber dip + crisp taut fishing-line click
+        int n = Mathf.RoundToInt(0.32f * SampleRate);
         float[] buf = new float[n];
+        var rng = new System.Random(6009);
+        float lp = 0f;
         for (int i = 0; i < n; i++)
         {
             float t = i / (float)SampleRate;
-            float f = Mathf.Lerp(420f, 190f, Mathf.Clamp01(t / 0.14f));
-            float tug = Mathf.Sin(2f * Mathf.PI * f * t) * Mathf.Exp(-t * 16f) * 0.65f;
-            float creak = Mathf.Sin(2f * Mathf.PI * (760f + Mathf.Sin(t * 95f) * 60f) * t) * Mathf.Exp(-t * 12f) * 0.18f;
-            buf[i] = tug + creak;
+            float w = (float)(rng.NextDouble() * 2.0 - 1.0);
+            lp += (w - lp) * 0.30f;
+
+            // Sharp water bloop / bobber dip (up-then-down bubble resonance)
+            float fBloop = t < 0.065f
+                ? Mathf.Lerp(280f, 760f, t / 0.065f)
+                : Mathf.Lerp(760f, 340f, Mathf.Clamp01((t - 0.065f) / 0.12f));
+            float bloop = Mathf.Sin(2f * Mathf.PI * fBloop * t) * Mathf.Clamp01(t / 0.006f) * Mathf.Exp(-t * 14f) * 0.74f;
+            float waterDip = lp * Mathf.Exp(-t * 18f) * 0.34f;
+
+            // Taut fishing-line snap/click at t=0.055s so you can clearly hear bites without staring at the bobber!
+            float tc = Mathf.Max(0f, t - 0.055f);
+            float lineClick = t >= 0.055f
+                ? (Mathf.Sin(2f * Mathf.PI * 2350f * tc) * 0.46f
+                 + Mathf.Sin(2f * Mathf.PI * 1480f * tc) * 0.28f) * Mathf.Exp(-tc * 68f)
+                : 0f;
+
+            buf[i] = bloop + waterDip + lineClick;
         }
         return CreateMonoClip("Sfx_BobberNibble", buf);
+    }
+
+    public static AudioClip BuildCommonCatchPop()
+    {
+        // Common Fish: light water splash + soft wooden marimba/pluck pop
+        int n = Mathf.RoundToInt(0.68f * SampleRate);
+        float[] buf = new float[n];
+        var rng = new System.Random(6017);
+        float lp = 0f;
+        for (int i = 0; i < n; i++)
+        {
+            float t = i / (float)SampleRate;
+            float w = (float)(rng.NextDouble() * 2.0 - 1.0);
+            lp += (w - lp) * 0.26f;
+            float lightSplash = lp * Mathf.Exp(-t * 6.5f) * 0.44f;
+            // Warm soft wooden marimba/pluck pop (G4 -> D5)
+            float pop1 = (Mathf.Sin(2f * Mathf.PI * 392.0f * t) * 0.50f
+                        + Mathf.Sin(2f * Mathf.PI * 1568.0f * t) * 0.14f * Mathf.Exp(-t * 28f))
+                        * Mathf.Clamp01(t / 0.005f) * Mathf.Exp(-t * 9.5f);
+            float t2 = Mathf.Max(0f, t - 0.085f);
+            float pop2 = t >= 0.085f
+                ? (Mathf.Sin(2f * Mathf.PI * 587.33f * t2) * 0.44f
+                 + Mathf.Sin(2f * Mathf.PI * 2349.3f * t2) * 0.10f * Mathf.Exp(-t2 * 30f))
+                 * Mathf.Clamp01(t2 / 0.005f) * Mathf.Exp(-t2 * 8.5f)
+                : 0f;
+            buf[i] = lightSplash + pop1 + pop2;
+        }
+        return CreateMonoClip("Sfx_CommonCatchPop", buf);
     }
 
     public static AudioClip BuildReelRatchetClick()
@@ -1126,39 +816,46 @@ public static class DeadweightAudioSynth
 
     public static AudioClip BuildRifleShot()
     {
-        // Multi-layered Heavy Magnum Rifle: deep sub-bass chest punch + loud supersonic crack
-        // + open-water slapback reverb tail + delayed metallic bolt cycle & brass shell-casing clink
-        int n = Mathf.RoundToInt(1.05f * SampleRate);
+        // Multi-layered Heavy Magnum Rifle: razor-sharp supersonic muzzle crack + deep chest punch
+        // + wide open-water slapback reverb tail + crisp metallic bolt cycle & brass shell-casing clinks
+        int n = Mathf.RoundToInt(1.20f * SampleRate);
         float[] buf = new float[n];
         var rng = new System.Random(8001);
-        float lp = 0f, revLp = 0f;
+        float lp = 0f, revLp = 0f, prevW = 0f;
         for (int i = 0; i < n; i++)
         {
             float t = i / (float)SampleRate;
             float w = (float)(rng.NextDouble() * 2.0 - 1.0);
-            lp += (w - lp) * 0.44f;
-            revLp += (w - revLp) * 0.14f;
+            float hp = w - prevW * 0.72f;
+            prevW = w;
+            lp += (w - lp) * 0.48f;
+            revLp += (w - revLp) * 0.13f;
 
-            // 1. Supersonic muzzle crack (<18ms razor transient)
-            float crack = w * Mathf.Exp(-t * 58f) * 1.15f;
-            // 2. Deep sub-bass chest punch (115Hz -> 30Hz drop)
-            float chestPunch = Mathf.Sin(2f * Mathf.PI * Mathf.Lerp(118f, 30f, Mathf.Clamp01(t * 10f)) * t) * Mathf.Exp(-t * 9.5f) * 1.10f;
-            // 3. Open-water rolling reverb tail + subtle slapback echoes
-            float waterTail = lp * Mathf.Exp(-t * 5.6f) * 0.68f + revLp * Mathf.Exp(-t * 3.1f) * 0.34f;
-            float slap1 = (t > 0.12f) ? revLp * Mathf.Exp(-(t - 0.12f) * 6.5f) * 0.22f : 0f;
-            float slap2 = (t > 0.25f) ? revLp * Mathf.Exp(-(t - 0.25f) * 5.2f) * 0.14f : 0f;
+            // 1. Razor-sharp supersonic muzzle crack (<16ms transient whip + high crack)
+            float crack = (w * 0.85f + hp * 0.75f) * Mathf.Exp(-t * 64f) * 1.32f;
+            // 2. Heavy chamber boom & chest punch (132Hz -> 28Hz drop)
+            float chestPunch = Mathf.Sin(2f * Mathf.PI * Mathf.Lerp(134f, 28f, Mathf.Clamp01(t * 11f)) * t) * Mathf.Exp(-t * 9.8f) * 1.15f;
+            // 3. Open-water rolling reverb tail + 3 wide-harbor slapback reflections
+            float waterTail = lp * Mathf.Exp(-t * 5.2f) * 0.68f + revLp * Mathf.Exp(-t * 2.5f) * 0.42f;
+            float slap1 = (t > 0.13f) ? revLp * Mathf.Exp(-(t - 0.13f) * 5.8f) * 0.28f : 0f;
+            float slap2 = (t > 0.28f) ? revLp * Mathf.Exp(-(t - 0.28f) * 4.6f) * 0.18f : 0f;
+            float slap3 = (t > 0.46f) ? revLp * Mathf.Exp(-(t - 0.46f) * 4.0f) * 0.10f : 0f;
 
-            // 4. Delayed metallic bolt cycle (0.28s) + brass shell-casing clink (0.44s)
-            float tb = Mathf.Max(0f, t - 0.28f);
-            float boltCycle = (t >= 0.28f && t < 0.40f)
-                ? (Mathf.Sin(2f * Mathf.PI * 1450f * tb) * 0.14f + w * 0.10f) * Mathf.Exp(-tb * 42f)
+            // 4. Crisp metallic bolt cycle (0.26s) + bright brass shell-casing clink bounce (0.44s & 0.56s)
+            float tb = Mathf.Max(0f, t - 0.26f);
+            float boltCycle = (t >= 0.26f && t < 0.40f)
+                ? (Mathf.Sin(2f * Mathf.PI * 1680f * tb) * 0.18f + Mathf.Sin(2f * Mathf.PI * 2650f * tb) * 0.12f + hp * 0.14f) * Mathf.Exp(-tb * 40f)
                 : 0f;
-            float ts = Mathf.Max(0f, t - 0.44f);
-            float shellClink = (t >= 0.44f)
-                ? (Mathf.Sin(2f * Mathf.PI * 3850f * ts) * 0.13f + Mathf.Sin(2f * Mathf.PI * 5720f * ts) * 0.08f) * Mathf.Exp(-ts * 46f)
+            float ts1 = Mathf.Max(0f, t - 0.44f);
+            float shellClink1 = (t >= 0.44f)
+                ? (Mathf.Sin(2f * Mathf.PI * 4120f * ts1) * 0.16f + Mathf.Sin(2f * Mathf.PI * 6180f * ts1) * 0.11f) * Mathf.Exp(-ts1 * 42f)
+                : 0f;
+            float ts2 = Mathf.Max(0f, t - 0.57f);
+            float shellClink2 = (t >= 0.57f)
+                ? (Mathf.Sin(2f * Mathf.PI * 4320f * ts2) * 0.10f + Mathf.Sin(2f * Mathf.PI * 6450f * ts2) * 0.06f) * Mathf.Exp(-ts2 * 52f)
                 : 0f;
 
-            buf[i] = crack + chestPunch + waterTail + slap1 + slap2 + boltCycle + shellClink;
+            buf[i] = crack + chestPunch + waterTail + slap1 + slap2 + slap3 + boltCycle + shellClink1 + shellClink2;
         }
         return CreateMonoClip("Sfx_RifleShot", buf);
     }
@@ -1218,11 +915,13 @@ public static class DeadweightAudioSynth
                 float chip = w * Mathf.Exp(-t * 48f) * 0.48f;
                 buf[i] = zing + chip;
             }
-            else // Heavy wet/spectral enemy impact
+            else // Crisp heavy wet/spectral boss & enemy impact thud
             {
-                float thud = Mathf.Sin(2f * Mathf.PI * Mathf.Lerp(160f, 48f, Mathf.Clamp01(t * 9f)) * t) * Mathf.Exp(-t * 16f) * 0.74f;
-                float wet = lp * Mathf.Exp(-t * 20f) * 0.45f;
-                buf[i] = thud + wet;
+                float thud = Mathf.Sin(2f * Mathf.PI * Mathf.Lerp(185f, 44f, Mathf.Clamp01(t * 11f)) * t) * Mathf.Exp(-t * 15f) * 0.88f;
+                float slap = w * Mathf.Exp(-t * 68f) * 0.45f;
+                float wet = lp * Mathf.Exp(-t * 16f) * 0.54f;
+                float spectral = (Mathf.Sin(2f * Mathf.PI * Mathf.Lerp(920f, 340f, Mathf.Clamp01(t * 5f)) * t) * 0.20f) * Mathf.Exp(-t * 14f);
+                buf[i] = thud + slap + wet + spectral;
             }
         }
         string name = kind == 0 ? "Sfx_ImpactWater" : (kind == 1 ? "Sfx_ImpactRicochet" : "Sfx_ImpactEnemy");
@@ -1363,20 +1062,22 @@ public static class DeadweightAudioSynth
 
     public static AudioClip BuildUiDialogueTick()
     {
-        // Ultra-soft low-passed quiet paper tap (never harsh or piercing over solo piano)
-        int n = Mathf.RoundToInt(0.032f * SampleRate);
+        // Ultra-faint, muted soft paper tap (75% quieter, zero sharp beep — never competes with music or glitch SFX)
+        int n = Mathf.RoundToInt(0.028f * SampleRate);
         float[] buf = new float[n];
         var rng = new System.Random(9111);
-        float lp = 0f;
+        float lp1 = 0f, lp2 = 0f;
         for (int i = 0; i < n; i++)
         {
             float t = i / (float)SampleRate;
             float w = (float)(rng.NextDouble() * 2.0 - 1.0);
-            lp += (w - lp) * 0.14f;
-            float softTap = Mathf.Sin(2f * Mathf.PI * 360f * t) * Mathf.Exp(-t * 165f) * 0.20f;
-            buf[i] = softTap + lp * Mathf.Exp(-t * 140f) * 0.22f;
+            lp1 += (w - lp1) * 0.16f;
+            lp2 += (lp1 - lp2) * 0.08f;
+            float paperBrush = (lp1 - lp2) * Mathf.Exp(-t * 155f) * 0.36f;
+            float mutedThump = Mathf.Sin(2f * Mathf.PI * 240f * t) * Mathf.Exp(-t * 190f) * 0.14f;
+            buf[i] = paperBrush + mutedThump;
         }
-        ApplySoftLimiter(buf, 0.40f);
+        ApplySoftLimiter(buf, 0.22f);
         return CreateMonoClip("Ui_DialogueTick", buf, applyLimiter: false);
     }
 
@@ -1391,13 +1092,172 @@ public static class DeadweightAudioSynth
 
     public static AudioClip BuildEnding3BoyNote()
     {
-        // Single delicate echoing music-box note with gentle delay taps
-        int n = Mathf.RoundToInt(3.4f * SampleRate);
+        // Beat 4: Single haunting, crystal-clear music-box chime echoing out over the dark ripples
+        int n = Mathf.RoundToInt(4.4f * SampleRate);
         float[] buf = new float[n];
-        AddMusicBoxNote(buf, 0.02f, 2.8f, MidiToFreq(76), 0.36f, 1.005f);
-        AddMusicBoxNote(buf, 0.46f, 2.2f, MidiToFreq(76), 0.14f, 1.006f);
-        AddMusicBoxNote(buf, 0.92f, 1.8f, MidiToFreq(76), 0.06f, 1.007f);
+        float f = MidiToFreq(79); // Crystal G5 over the C-minor dawn lullaby
+        AddMusicBoxNote(buf, 0.02f, 3.6f, f, 0.40f, 1.0025f);
+        AddFeltPianoNote(buf, 0.02f, 2.8f, f * 0.5f, 0.12f, 0.22f);
+        // Long crystal echo taps receding across the black water
+        AddMusicBoxNote(buf, 0.48f, 3.0f, f, 0.18f, 1.0035f);
+        AddMusicBoxNote(buf, 0.98f, 2.5f, f, 0.085f, 1.0045f);
+        AddMusicBoxNote(buf, 1.52f, 2.0f, f, 0.038f, 1.0055f);
         return CreateMonoClip("Sfx_Ending3BoyNote", buf);
+    }
+
+    public static AudioClip BuildEnding3UnderwaterPlunge()
+    {
+        // Beat 1 — Consumed in the Deep: deep sub-bass plunge, deeply muffled underwater audio (zero harsh static),
+        // and TWO slow, fading muffled heartbeat thumps before fading to black (~2.85s)
+        int n = Mathf.RoundToInt(2.85f * SampleRate);
+        float[] buf = new float[n];
+        var rng = new System.Random(9767);
+        float lp1 = 0f, lp2 = 0f, lp3 = 0f;
+        for (int i = 0; i < n; i++)
+        {
+            float t = i / (float)SampleRate;
+            float u = t / 2.85f;
+            float w = (float)(rng.NextDouble() * 2.0 - 1.0);
+
+            // Dynamic 3-pole underwater low-pass filter sinking deeper into dark water
+            float cut = Mathf.Lerp(0.065f, 0.012f, u);
+            lp1 += (w - lp1) * cut;
+            lp2 += (lp1 - lp2) * cut;
+            lp3 += (lp2 - lp3) * cut;
+
+            float waterEnv = Mathf.Clamp01(t / 0.14f) * (1f - Mathf.SmoothStep(0.68f, 1.0f, u));
+            float muffledWash = lp3 * 4.2f * waterEnv;
+
+            // Deep chest-sinking sub-bass plunge (108Hz -> 25Hz)
+            float plunge = Mathf.Sin(2f * Mathf.PI * Mathf.Lerp(108f, 25f, Mathf.Clamp01(t * 1.15f)) * t)
+                         * Mathf.Clamp01(t / 0.03f) * Mathf.Exp(-t * 1.45f) * 0.78f;
+
+            // Heartbeat #1 (louder, muffled underwater at t = 1.02s: lub-dub)
+            float h1 = 0f;
+            if (t >= 1.02f)
+            {
+                float dt1 = t - 1.02f;
+                float lub1 = Mathf.Sin(2f * Mathf.PI * Mathf.Lerp(72f, 34f, Mathf.Clamp01(dt1 * 6f)) * dt1) * Mathf.Exp(-dt1 * 13f);
+                float dub1 = dt1 >= 0.24f ? Mathf.Sin(2f * Mathf.PI * Mathf.Lerp(64f, 30f, Mathf.Clamp01((dt1 - 0.24f) * 6f)) * (dt1 - 0.24f)) * Mathf.Exp(-(dt1 - 0.24f) * 15f) * 0.72f : 0f;
+                h1 = (lub1 + dub1) * 0.62f;
+            }
+            // Heartbeat #2 (fading weaker into abyssal silence at t = 1.92s: lub-dub)
+            float h2 = 0f;
+            if (t >= 1.92f)
+            {
+                float dt2 = t - 1.92f;
+                float lub2 = Mathf.Sin(2f * Mathf.PI * Mathf.Lerp(64f, 30f, Mathf.Clamp01(dt2 * 6f)) * dt2) * Mathf.Exp(-dt2 * 14f);
+                float dub2 = dt2 >= 0.26f ? Mathf.Sin(2f * Mathf.PI * Mathf.Lerp(56f, 28f, Mathf.Clamp01((dt2 - 0.26f) * 6f)) * (dt2 - 0.26f)) * Mathf.Exp(-(dt2 - 0.26f) * 16f) * 0.62f : 0f;
+                h2 = (lub2 + dub2) * 0.34f;
+            }
+
+            buf[i] = muffledWash + plunge + h1 + h2;
+        }
+        return CreateMonoClip("Sfx_Ending3UnderwaterPlunge", buf);
+    }
+
+    public static AudioClip BuildEnding3PierThud()
+    {
+        // Beat 2: Dull, hollow wooden hull thud + wet timber creak as the empty boat bumps the pier pilings
+        int n = Mathf.RoundToInt(1.05f * SampleRate);
+        float[] buf = new float[n];
+        var rng = new System.Random(9781);
+        float lp = 0f;
+        for (int i = 0; i < n; i++)
+        {
+            float t = i / (float)SampleRate;
+            float u = t / 1.05f;
+            float w = (float)(rng.NextDouble() * 2.0 - 1.0);
+            lp += (w - lp) * 0.075f;
+
+            // Dull hollow wooden hull bump against pier piling
+            float hollowThud = Mathf.Sin(2f * Mathf.PI * Mathf.Lerp(92f, 44f, Mathf.Clamp01(t * 7f)) * t) * Mathf.Exp(-t * 8.5f) * 0.84f
+                             + Mathf.Sin(2f * Mathf.PI * 138f * t) * Mathf.Exp(-t * 14f) * 0.28f
+                             + lp * Mathf.Exp(-t * 9f) * 0.42f;
+            // Subtle settling wood piling groan right after impact
+            float tg = Mathf.Max(0f, t - 0.14f);
+            float groanF = Mathf.Lerp(172f, 248f, Mathf.Clamp01(tg / 0.78f)) + Mathf.Sin(tg * 22f) * 14f;
+            float groan = t >= 0.14f
+                ? (Mathf.Sin(2f * Mathf.PI * groanF * tg) * 0.26f + Mathf.Sin(2f * Mathf.PI * groanF * 2.02f * tg) * 0.12f)
+                  * Mathf.Sin(Mathf.Clamp01(tg / 0.85f) * Mathf.PI)
+                : 0f;
+            buf[i] = hollowThud + groan;
+        }
+        return CreateMonoClip("Sfx_Ending3PierThud", buf);
+    }
+
+    public static AudioClip BuildEnding3DeckStringSwell()
+    {
+        // Beat 3 — Over-the-Deck Inspection: subtle tragic low cello/string swell + faint cold wind whistling over empty helm (~5.0s)
+        int n = Mathf.RoundToInt(5.0f * SampleRate);
+        float[] buf = new float[n];
+        var rng = new System.Random(9791);
+        float lp1 = 0f, lp2 = 0f;
+        for (int i = 0; i < n; i++)
+        {
+            float t = i / (float)SampleRate;
+            float u = t / 5.0f;
+            float env = Mathf.Sin(u * Mathf.PI);
+            float w = (float)(rng.NextDouble() * 2.0 - 1.0);
+            lp1 += (w - lp1) * 0.08f;
+            lp2 += (lp1 - lp2) * 0.03f;
+
+            // Subtle mournful low C-minor string swell (C2 + G2 + Eb3)
+            float vib = Mathf.Sin(t * 3.6f) * 0.7f;
+            float strings = (Mathf.Sin(2f * Mathf.PI * 65.41f * t) * 0.42f
+                           + Mathf.Sin(2f * Mathf.PI * 130.81f * t) * 0.24f
+                           + Mathf.Sin(2f * Mathf.PI * (155.56f + vib) * t) * 0.22f
+                           + Mathf.Sin(2f * Mathf.PI * 196.00f * t) * 0.14f) * env * 0.38f;
+
+            // Faint lonely wind whistling gently over the empty helm
+            float windF = 415f + Mathf.Sin(t * 1.1f) * 28f;
+            float helmWhistle = (Mathf.Sin(2f * Mathf.PI * windF * t) * 0.045f + (lp1 - lp2) * 0.18f) * Mathf.Pow(env, 1.3f);
+
+            buf[i] = strings + helmWhistle;
+        }
+        ApplySoftLimiter(buf, 0.52f);
+        return CreateMonoClip("Sfx_Ending3DeckStringSwell", buf, applyLimiter: false);
+    }
+
+    public static AudioClip BuildEnding3Whisper()
+    {
+        // Beat 5 — Final Whisper: faint, eerie, breathy whisper texture layered softly beneath final slow music-box notes (~4.2s)
+        int n = Mathf.RoundToInt(4.2f * SampleRate);
+        float[] buf = new float[n];
+        var rng = new System.Random(9803);
+        float bp1 = 0f, bp2 = 0f, hpPrev = 0f;
+        for (int i = 0; i < n; i++)
+        {
+            float t = i / (float)SampleRate;
+            float w = (float)(rng.NextDouble() * 2.0 - 1.0);
+            // Soft formant-shaped airy breath (two gentle whispered phrases: "Don't worry..." / "He's with them now...")
+            float hp = w - hpPrev * 0.78f;
+            hpPrev = w;
+            bp1 += (hp - bp1) * 0.22f;
+            bp2 += (bp1 - bp2) * 0.08f;
+            float breath = bp1 - bp2;
+
+            float phrase1 = (t >= 0.20f && t <= 1.45f)
+                ? Mathf.Sin(Mathf.Clamp01((t - 0.20f) / 1.25f) * Mathf.PI) * (0.55f + 0.45f * Mathf.Sin(t * 11f))
+                : 0f;
+            float phrase2 = (t >= 1.95f && t <= 3.65f)
+                ? Mathf.Sin(Mathf.Clamp01((t - 1.95f) / 1.70f) * Mathf.PI) * (0.55f + 0.45f * Mathf.Sin(t * 9.5f))
+                : 0f;
+            float breathEnv = phrase1 + phrase2;
+
+            // Faint hollow formant shimmer inside the breath so it feels unmistakably whispered
+            float formant = (Mathf.Sin(2f * Mathf.PI * (640f + Mathf.Sin(t * 4.2f) * 35f) * t) * 0.028f
+                           + Mathf.Sin(2f * Mathf.PI * (1280f - Mathf.Sin(t * 3.1f) * 45f) * t) * 0.016f) * breathEnv;
+            buf[i] = breath * breathEnv * 0.45f + formant;
+        }
+        // Final two slow, fragile descending music-box notes beneath the whisper (Eb5 -> C5)
+        AddMusicBoxNote(buf, 0.35f, 3.2f, MidiToFreq(75), 0.16f, 1.004f);
+        AddMusicBoxNote(buf, 0.82f, 2.4f, MidiToFreq(75), 0.065f, 1.005f);
+        AddMusicBoxNote(buf, 2.10f, 3.4f, MidiToFreq(72), 0.18f, 1.004f);
+        AddMusicBoxNote(buf, 2.62f, 2.6f, MidiToFreq(72), 0.075f, 1.005f);
+
+        ApplySoftLimiter(buf, 0.48f);
+        return CreateMonoClip("Sfx_Ending3Whisper", buf, applyLimiter: false);
     }
 
     // =========================================================================
@@ -1517,8 +1377,8 @@ public static class DeadweightAudioSynth
 
     public static AudioClip BuildRareCatchChime()
     {
-        // Energetic water splash + shimmering ascending harmonic chime (Rare & Mythic Glowfin)
-        int n = Mathf.RoundToInt(1.65f * SampleRate);
+        // Rare Fish: bigger water splash + bright 3-note ascending chime chord (D5 -> F#5 -> A5)
+        int n = Mathf.RoundToInt(1.45f * SampleRate);
         float[] buf = new float[n];
         var rng = new System.Random(9241);
         float lp = 0f;
@@ -1526,13 +1386,16 @@ public static class DeadweightAudioSynth
         {
             float t = i / (float)SampleRate;
             float w = (float)(rng.NextDouble() * 2.0 - 1.0);
-            lp += (w - lp) * 0.28f;
-            buf[i] += lp * Mathf.Exp(-t * 4.5f) * 0.36f;
+            lp += (w - lp) * 0.30f;
+            float splash = lp * Mathf.Exp(-t * 4.2f) * 0.56f
+                         + Mathf.Sin(2f * Mathf.PI * Mathf.Lerp(260f, 95f, Mathf.Clamp01(t * 6f)) * t) * Mathf.Exp(-t * 10f) * 0.28f;
+            buf[i] += splash;
         }
-        int[] notes = { 62, 66, 69, 74, 78, 81 }; // D major 9 ascending shimmer
-        for (int k = 0; k < notes.Length; k++)
+        int[] triad = { 74, 78, 81 }; // Bright 3-note ascending D major chime chord
+        for (int k = 0; k < triad.Length; k++)
         {
-            AddMusicBoxNote(buf, 0.05f + k * 0.095f, 1.25f, MidiToFreq(notes[k]), 0.22f, 1.003f);
+            AddMusicBoxNote(buf, 0.04f + k * 0.11f, 1.25f, MidiToFreq(triad[k]), 0.30f, 1.002f);
+            AddPianoNote(buf, 0.04f + k * 0.11f, 1.15f, MidiToFreq(triad[k] - 12), 0.16f);
         }
         return CreateMonoClip("Sfx_RareCatchChime", buf);
     }
@@ -1602,12 +1465,57 @@ public static class DeadweightAudioSynth
         {
             float t = i / (float)SampleRate;
             float w = (float)(rng.NextDouble() * 2.0 - 1.0);
-            lp += (w - lp) * 0.42f;
-            float tap = Mathf.Sin(2f * Mathf.PI * 240f * t) * Mathf.Exp(-t * 42f) * 0.42f
-                      + Mathf.Sin(2f * Mathf.PI * 780f * t) * Mathf.Exp(-t * 65f) * 0.22f;
-            buf[i] = tap + lp * Mathf.Exp(-t * 36f) * 0.38f;
+            lp += (w - lp) * 0.34f;
+            float tap = Mathf.Sin(2f * Mathf.PI * 210f * t) * Mathf.Exp(-t * 40f) * 0.42f
+                      + Mathf.Sin(2f * Mathf.PI * 620f * t) * Mathf.Exp(-t * 62f) * 0.16f;
+            buf[i] = tap + lp * Mathf.Exp(-t * 34f) * 0.34f;
         }
         return CreateMonoClip("Sfx_FootstepConcrete", buf);
+    }
+
+    public static AudioClip BuildFootstepGrass()
+    {
+        // Soft coastal island grass swish + muted earth heel thump (warm grounded foley under Ending 1 score)
+        int n = Mathf.RoundToInt(0.22f * SampleRate);
+        float[] buf = new float[n];
+        var rng = new System.Random(7039);
+        float lp1 = 0f, lp2 = 0f;
+        for (int i = 0; i < n; i++)
+        {
+            float t = i / (float)SampleRate;
+            float u = t / 0.22f;
+            float w = (float)(rng.NextDouble() * 2.0 - 1.0);
+            lp1 += (w - lp1) * 0.32f;
+            lp2 += (lp1 - lp2) * 0.08f;
+            // Gentle rustle of grass blades + soft muffled soil compression
+            float rustle = (lp1 - lp2) * Mathf.Sin(u * Mathf.PI) * 0.46f;
+            float earth = Mathf.Sin(2f * Mathf.PI * 82f * t) * Mathf.Exp(-t * 26f) * 0.28f;
+            buf[i] = rustle + earth;
+        }
+        ApplySoftLimiter(buf, 0.72f);
+        return CreateMonoClip("Sfx_FootstepGrass", buf, applyLimiter: false);
+    }
+
+    public static AudioClip BuildFootstepGraveEarth()
+    {
+        // Soft solemn graveyard earth & fine gravel step (intimate foley under Ending 1 graveyard finale)
+        int n = Mathf.RoundToInt(0.20f * SampleRate);
+        float[] buf = new float[n];
+        var rng = new System.Random(7057);
+        float lp1 = 0f, lp2 = 0f;
+        for (int i = 0; i < n; i++)
+        {
+            float t = i / (float)SampleRate;
+            float u = t / 0.20f;
+            float w = (float)(rng.NextDouble() * 2.0 - 1.0);
+            lp1 += (w - lp1) * 0.40f;
+            lp2 += (lp1 - lp2) * 0.10f;
+            float grit = (lp1 - lp2) * Mathf.Clamp01(u / 0.16f) * Mathf.Exp(-t * 16f) * 0.52f;
+            float heel = Mathf.Sin(2f * Mathf.PI * 96f * t) * Mathf.Exp(-t * 30f) * 0.34f;
+            buf[i] = grit + heel;
+        }
+        ApplySoftLimiter(buf, 0.72f);
+        return CreateMonoClip("Sfx_FootstepGraveEarth", buf, applyLimiter: false);
     }
 
     public static AudioClip BuildBuoyBellClang()
@@ -1795,32 +1703,420 @@ public static class DeadweightAudioSynth
 
     public static AudioClip BuildBossTransformEthereal()
     {
-        // Luminous golden wind-chime cascade + warm ascending ethereal harmonic release during Boss -> Wife transformation
-        int n = Mathf.RoundToInt(3.6f * SampleRate);
+        // Multi-stage Combat-to-Emotion Boss-to-Wife transformation sequence (~4.65s):
+        // Stage 0 (0.0-0.9s): Dramatic resonant combat-cut impact & warm sub gong (cleanly cuts heavy Act III war drums!)
+        // Stage 1 (0.1-1.4s): Echoing spectral wail dissolving into a deep golden harmonic shimmer
+        // Stage 2 (1.0-2.8s): Rushing wind & calming water ripples
+        // Stage 3 (1.9-3.7s): Crystalline golden F-major harmonic swell as she shrinks to human size
+        // Stage 4 (3.0-4.65s): Warm felt-piano Fmaj9 resolution chord handing smoothly into Ending1_ClearWaters!
+        int n = Mathf.RoundToInt(4.65f * SampleRate);
         float[] buf = new float[n];
         var rng = new System.Random(9619);
+        float lpWind = 0f, lpWater = 0f;
+        for (int i = 0; i < n; i++)
+        {
+            float t = i / (float)SampleRate;
+            float w = (float)(rng.NextDouble() * 2.0 - 1.0);
+            lpWind += (w - lpWind) * 0.11f;
+            lpWater += (w - lpWater) * 0.24f;
+
+            // Stage 0: Dramatic resonant combat-cut swell (deep warm F1/F2 resonant boom + air wash)
+            float cutBoom = (Mathf.Sin(2f * Mathf.PI * Mathf.Lerp(87.3f, 43.65f, Mathf.Clamp01(t * 2.2f)) * t) * 0.52f
+                           + Mathf.Sin(2f * Mathf.PI * 174.61f * t) * 0.24f) * Mathf.Clamp01(t / 0.015f) * Mathf.Exp(-t * 1.45f);
+
+            // Stage 1: Echoing spectral wail descending & dissolving into warm resonance
+            float s1Env = Mathf.Clamp01(t / 0.08f) * Mathf.Exp(-t * 2.05f);
+            float wailF = Mathf.Lerp(920f, 349.2f, Mathf.Clamp01(t / 1.15f)) + Mathf.Sin(t * 18f) * 26f * Mathf.Exp(-t * 2.5f);
+            float spectralWail = (Mathf.Sin(2f * Mathf.PI * wailF * t) * 0.28f
+                                + Mathf.Sin(2f * Mathf.PI * (wailF * 1.498f) * t) * 0.14f) * s1Env;
+            float deepShimmer = Mathf.Sin(2f * Mathf.PI * 174.6f * t) * Mathf.Clamp01(t / 0.35f) * Mathf.Exp(-Mathf.Max(0f, t - 0.6f) * 0.85f) * 0.28f;
+
+            // Stage 2: Rushing wind + calming water ripples
+            float windEnv = (t >= 0.75f && t <= 3.05f) ? Mathf.Sin(Mathf.Clamp01((t - 0.75f) / 2.30f) * Mathf.PI) : 0f;
+            float rippleMod = 0.6f + 0.4f * Mathf.Sin(2f * Mathf.PI * 3.5f * t);
+            float windAndWater = lpWind * windEnv * 0.28f + (lpWater - lpWind) * windEnv * rippleMod * 0.16f;
+
+            // Stage 3: Warm golden F-major harmonic swell (1.75s -> 3.85s)
+            float s3U = Mathf.Clamp01((t - 1.75f) / 2.10f);
+            float s3Env = (t >= 1.75f && t <= 3.95f) ? Mathf.Sin(s3U * Mathf.PI) : 0f;
+            float fRise = Mathf.Lerp(261.6f, 523.25f, s3U * s3U);
+            float goldenSwell = (Mathf.Sin(2f * Mathf.PI * fRise * t) * 0.22f
+                               + Mathf.Sin(2f * Mathf.PI * (fRise * 1.25f) * t) * 0.17f
+                               + Mathf.Sin(2f * Mathf.PI * (fRise * 1.50f) * t) * 0.15f) * s3Env;
+
+            buf[i] = cutBoom + spectralWail + deepShimmer + windAndWater + goldenSwell;
+        }
+
+        // Delicate crystalline golden shimmer during shrink (1.95s -> 3.15s)
+        int[] chimes = { 65, 69, 72, 76, 77, 81 };
+        for (int k = 0; k < chimes.Length; k++)
+        {
+            AddMusicBoxNote(buf, 1.95f + k * 0.19f, 1.75f, MidiToFreq(chimes[k]), 0.14f, 1.002f);
+        }
+
+        // Stage 4: Warm felt-piano Fmaj9 resolution chord as she stands on the water as the Wife (3.00s)
+        int[] resolveChord = { 41, 53, 60, 64, 67, 69 };
+        for (int k = 0; k < resolveChord.Length; k++)
+        {
+            AddFeltPianoNote(buf, 2.98f + k * 0.08f, 1.65f, MidiToFreq(resolveChord[k]), 0.18f, 0.22f);
+        }
+
+        return CreateMonoClip("Sfx_BossTransformEthereal", buf);
+    }
+
+    public static AudioClip BuildJumpscareHorrorSlam()
+    {
+        // Genuinely terrifying multi-layered horror jumpscare:
+        // 1. Sharp reversed breath gasp (0.00-0.06s anticipation snap)
+        // 2. Massive chest-rattling sub-bass slam (155Hz -> 24Hz)
+        // 3. Sudden piercing dissonant shriek / screeching violin cluster (minor-2nd + tritone)
+        // 4. Harsh metallic scraping & distorted breath roar
+        int n = Mathf.RoundToInt(1.55f * SampleRate);
+        float[] buf = new float[n];
+        var rng = new System.Random(9649);
+        float lp = 0f, prevW = 0f;
+        for (int i = 0; i < n; i++)
+        {
+            float t = i / (float)SampleRate;
+            float w = (float)(rng.NextDouble() * 2.0 - 1.0);
+            lp += (w - lp) * 0.42f;
+            float hp = w - prevW * 0.82f;
+            prevW = w;
+
+            // 1. Sharp reversed breath gasp spike right at impact
+            float gaspEnv = t < 0.055f ? Mathf.Pow(t / 0.055f, 2.4f) : Mathf.Exp(-(t - 0.055f) * 14f);
+            float breathGasp = hp * gaspEnv * 0.65f;
+
+            // 2. Massive chest-rattling sub-bass slam (instant attack at t=0.045s)
+            float ts = Mathf.Max(0f, t - 0.040f);
+            float slam = t >= 0.040f
+                ? Mathf.Sin(2f * Mathf.PI * Mathf.Lerp(155f, 24f, Mathf.Clamp01(ts * 8.5f)) * ts) * Mathf.Exp(-ts * 4.4f) * 1.25f
+                : 0f;
+
+            // 3. Piercing dissonant violin screech / banshee shriek
+            float shriekEnv = t >= 0.038f ? (Mathf.Clamp01((t - 0.038f) / 0.012f) * Mathf.Exp(-(t - 0.038f) * 2.1f)) : 0f;
+            float bend = Mathf.Lerp(1180f, 2260f, Mathf.Clamp01(ts * 4.5f)) + Mathf.Sin(ts * 78f) * 125f;
+            float vlnRaw = Mathf.Sin(2f * Mathf.PI * bend * ts) * 0.45f
+                         + Mathf.Sin(2f * Mathf.PI * (bend * 1.061f) * ts) * 0.42f   // Razor minor 2nd
+                         + Mathf.Sin(2f * Mathf.PI * (bend * 1.414f) * ts) * 0.34f   // Tritone shriek
+                         + Mathf.Sin(2f * Mathf.PI * (bend * 0.503f) * ts) * 0.28f;
+            float shriek = (float)System.Math.Tanh(vlnRaw * 2.2f) * shriekEnv * 0.85f;
+
+            // 4. Harsh metallic scraping overtones
+            float scrapeEnv = t >= 0.045f ? Mathf.Exp(-(t - 0.045f) * 2.8f) : 0f;
+            float scrapeF = 1620f + Mathf.Sin(ts * 31f) * 240f;
+            float metalScrape = (Mathf.Sin(2f * Mathf.PI * scrapeF * ts)
+                               + Mathf.Sin(2f * Mathf.PI * (scrapeF * 1.73f) * ts) * 0.65f
+                               + lp * 0.85f) * scrapeEnv * 0.38f;
+
+            buf[i] = breathGasp + slam + shriek + metalScrape;
+        }
+        return CreateMonoClip("Sfx_JumpscareHorrorSlam", buf);
+    }
+
+    public static AudioClip BuildBossPainShriek()
+    {
+        // Visceral pained aquatic spectral shriek when the Boss is hit by rifle fire
+        int n = Mathf.RoundToInt(0.72f * SampleRate);
+        float[] buf = new float[n];
+        var rng = new System.Random(9661);
         float lp = 0f;
         for (int i = 0; i < n; i++)
         {
             float t = i / (float)SampleRate;
-            float u = t / 3.6f;
+            float u = t / 0.72f;
             float w = (float)(rng.NextDouble() * 2.0 - 1.0);
-            lp += (w - lp) * 0.14f;
+            lp += (w - lp) * 0.25f;
+            float f = Mathf.Lerp(1380f, 520f, u * u) + Mathf.Sin(t * 48f) * 85f;
+            float env = Mathf.Clamp01(t / 0.015f) * Mathf.Exp(-t * 3.8f);
+            float wail = (float)System.Math.Tanh((Mathf.Sin(2f * Mathf.PI * f * t)
+                                                + 0.65f * Mathf.Sin(2f * Mathf.PI * (f * 1.07f) * t)
+                                                + 0.40f * Mathf.Sin(2f * Mathf.PI * (f * 1.52f) * t)) * 1.5f) * env * 0.68f;
+            float wet = lp * Mathf.Exp(-t * 9f) * 0.35f;
+            buf[i] = wail + wet;
+        }
+        return CreateMonoClip("Sfx_BossPainShriek", buf);
+    }
 
-            float swell = Mathf.Sin(u * Mathf.PI);
-            float fRise = Mathf.Lerp(174.6f, 349.2f, u * u); // F3 -> F4 radiant rise
-            float choir = (Mathf.Sin(2f * Mathf.PI * fRise * t) * 0.30f
-                         + Mathf.Sin(2f * Mathf.PI * (fRise * 1.5f) * t) * 0.22f
-                         + Mathf.Sin(2f * Mathf.PI * (fRise * 2.0f) * t) * 0.14f) * swell;
-            float air = lp * swell * 0.14f;
-            buf[i] = choir + air;
-        }
-        int[] chimes = { 65, 69, 72, 76, 77, 81, 84, 88 };
-        for (int k = 0; k < chimes.Length; k++)
+    public static AudioClip BuildBossAttackWail()
+    {
+        // Enraged, blood-curdling echoing aquatic banshee scream when launching attacks or lunges
+        int n = Mathf.RoundToInt(2.15f * SampleRate);
+        float[] dry = new float[n];
+        float[] buf = new float[n];
+        var rng = new System.Random(9677);
+        float lp = 0f;
+        int coreLen = Mathf.RoundToInt(1.22f * SampleRate);
+        for (int i = 0; i < coreLen; i++)
         {
-            AddMusicBoxNote(buf, 0.20f + k * 0.28f, 1.9f, MidiToFreq(chimes[k]), 0.18f, 1.003f);
+            float t = i / (float)SampleRate;
+            float u = t / 1.22f;
+            float w = (float)(rng.NextDouble() * 2.0 - 1.0);
+            lp += (w - lp) * 0.24f;
+            float f = Mathf.Lerp(560f, 1680f, Mathf.Sin(u * Mathf.PI * 0.72f)) + Mathf.Sin(t * 42f) * 86f;
+            float env = Mathf.Clamp01(t / 0.032f) * Mathf.Sin(u * Mathf.PI);
+            float banshee = (float)System.Math.Tanh((Mathf.Sin(2f * Mathf.PI * f * t)
+                                                   + 0.64f * Mathf.Sin(2f * Mathf.PI * (f * 1.062f) * t)
+                                                   + 0.52f * Mathf.Sin(2f * Mathf.PI * (f * 1.495f) * t)
+                                                   + 0.30f * Mathf.Sin(2f * Mathf.PI * (f * 2.03f) * t)) * 1.85f) * env * 0.66f;
+            float sub = Mathf.Sin(2f * Mathf.PI * 56f * t) * Mathf.Exp(-t * 2.2f) * 0.44f;
+            float surge = lp * env * 0.42f;
+            dry[i] = banshee + sub + surge;
         }
-        return CreateMonoClip("Sfx_BossTransformEthereal", buf);
+        // Multi-tap open-water aquatic cavern echo tail (+0.26s, +0.54s, +0.84s)
+        int d1 = Mathf.RoundToInt(0.26f * SampleRate);
+        int d2 = Mathf.RoundToInt(0.54f * SampleRate);
+        int d3 = Mathf.RoundToInt(0.84f * SampleRate);
+        float echoLp = 0f;
+        for (int i = 0; i < n; i++)
+        {
+            float e = (i >= d1 ? dry[i - d1] * 0.44f : 0f)
+                    + (i >= d2 ? dry[i - d2] * 0.24f : 0f)
+                    + (i >= d3 ? dry[i - d3] * 0.12f : 0f);
+            echoLp += (e - echoLp) * 0.30f;
+            buf[i] = dry[i] + echoLp;
+        }
+        return CreateMonoClip("Sfx_BossAttackWail", buf);
+    }
+
+    public static AudioClip BuildBossBreachScream()
+    {
+        // Blood-curdling echoing aquatic banshee breach/phase-transition scream + roaring water eruption (~2.85s)
+        int n = Mathf.RoundToInt(2.85f * SampleRate);
+        float[] dry = new float[n];
+        float[] buf = new float[n];
+        var rng = new System.Random(9683);
+        float lp = 0f;
+        int coreLen = Mathf.RoundToInt(1.85f * SampleRate);
+        for (int i = 0; i < coreLen; i++)
+        {
+            float t = i / (float)SampleRate;
+            float u = t / 1.85f;
+            float w = (float)(rng.NextDouble() * 2.0 - 1.0);
+            lp += (w - lp) * 0.22f;
+
+            // Massive water-breach eruption + sub-bass surge
+            float breachBoom = Mathf.Sin(2f * Mathf.PI * Mathf.Lerp(118f, 28f, Mathf.Clamp01(t * 2.4f)) * t) * Mathf.Exp(-t * 2.1f) * 0.72f;
+            float waterRoar = lp * Mathf.Clamp01(t / 0.08f) * Mathf.Exp(-t * 1.45f) * 0.56f;
+
+            // Piercing, haunting banshee shriek rising from low throat groan to screeching spectral climax
+            float f = Mathf.Lerp(420f, 1840f, Mathf.Pow(Mathf.Sin(u * Mathf.PI * 0.68f), 0.85f)) + Mathf.Sin(t * 48f) * 98f;
+            float screamEnv = Mathf.Clamp01((t - 0.06f) / 0.09f) * Mathf.Sin(u * Mathf.PI);
+            float banshee = (float)System.Math.Tanh((Mathf.Sin(2f * Mathf.PI * f * t) * 0.62f
+                                                   + Mathf.Sin(2f * Mathf.PI * (f * 1.058f) * t) * 0.54f
+                                                   + Mathf.Sin(2f * Mathf.PI * (f * 1.414f) * t) * 0.42f
+                                                   + Mathf.Sin(2f * Mathf.PI * (f * 2.02f) * t) * 0.24f) * 1.95f) * screamEnv * 0.72f;
+            dry[i] = breachBoom + waterRoar + banshee;
+        }
+        // Haunting wide-water 3-tap banshee echo across the dark sea
+        int d1 = Mathf.RoundToInt(0.32f * SampleRate);
+        int d2 = Mathf.RoundToInt(0.66f * SampleRate);
+        int d3 = Mathf.RoundToInt(1.00f * SampleRate);
+        float echoLp = 0f;
+        for (int i = 0; i < n; i++)
+        {
+            float e = (i >= d1 ? dry[i - d1] * 0.46f : 0f)
+                    + (i >= d2 ? dry[i - d2] * 0.26f : 0f)
+                    + (i >= d3 ? dry[i - d3] * 0.14f : 0f);
+            echoLp += (e - echoLp) * 0.26f;
+            buf[i] = dry[i] + echoLp;
+        }
+        return CreateMonoClip("Sfx_BossBreachScream", buf);
+    }
+
+    public static AudioClip BuildPillUnlockShimmer()
+    {
+        // Hollow plastic pill-bottle rattle + soft restorative shimmer chime when unlocking/buying pills
+        int n = Mathf.RoundToInt(1.05f * SampleRate);
+        float[] buf = new float[n];
+        var rng = new System.Random(9689);
+        for (int i = 0; i < n; i++)
+        {
+            float t = i / (float)SampleRate;
+            float rattleEnv = t < 0.42f ? Mathf.Pow(Mathf.Abs(Mathf.Sin(t * 46f)), 2.2f) * Mathf.Sin((t / 0.42f) * Mathf.PI) : 0f;
+            float plastic = (Mathf.Sin(2f * Mathf.PI * 1520f * t) * 0.36f + Mathf.Sin(2f * Mathf.PI * 2420f * t) * 0.24f) * rattleEnv;
+            float beads = (float)(rng.NextDouble() * 2.0 - 1.0) * rattleEnv * 0.32f;
+            buf[i] = plastic + beads;
+        }
+        // Soft warm ascending shimmer chime right after the rattle
+        int[] notes = { 69, 73, 76, 81 }; // Soft A major shimmer
+        for (int k = 0; k < notes.Length; k++)
+        {
+            AddMusicBoxNote(buf, 0.26f + k * 0.085f, 0.72f, MidiToFreq(notes[k]), 0.22f, 1.002f);
+        }
+        return CreateMonoClip("Sfx_PillUnlockShimmer", buf);
+    }
+
+    public static AudioClip BuildEnding2GlitchBurst()
+    {
+        // Ending 2 Dark Flicker Frame: harsh bit-crushed static / radio-interference tear
+        // + rapid electrical crackle pops + chest-thumping sub-bass drop (instant attack on frame 0!)
+        int n = Mathf.RoundToInt(0.74f * SampleRate);
+        float[] buf = new float[n];
+        var rng = new System.Random(9719);
+        float heldSample = 0f;
+        float prevW = 0f;
+        for (int i = 0; i < n; i++)
+        {
+            float t = i / (float)SampleRate;
+            float w = (float)(rng.NextDouble() * 2.0 - 1.0);
+            float hp = w - prevW * 0.85f;
+            prevW = w;
+
+            // Sample-rate reduction + 3-bit quantization for genuinely harsh bit-crushed static tear
+            if (i % 6 == 0) heldSample = Mathf.Round(w * 3.5f) / 3.5f;
+            bool stutterGate = ((int)(t * 34f) % 4) != 2;
+            float bitcrushTear = stutterGate ? heldSample * 0.62f : w * 0.18f;
+
+            // Radio-interference carrier whine sweeping erratically across tear slices
+            float radioF = 1120f + Mathf.Sin(t * 94f) * 480f + (((int)(t * 22f) % 2 == 0) ? 380f : -220f);
+            float radioInterf = (float)Math.Tanh(Mathf.Sin(2f * Mathf.PI * radioF * t) * 2.8f) * 0.24f;
+
+            // Rapid electrical crackle arcs (sharp high-voltage pops)
+            float crackle = rng.NextDouble() < 0.048 ? (hp * 1.15f) : 0f;
+
+            // Massive chest-thumping sub-bass drop (110Hz -> 24Hz) locked cleanly to frame 0
+            float subDrop = Mathf.Sin(2f * Mathf.PI * Mathf.Lerp(112f, 24f, Mathf.Clamp01(t * 4.2f)) * t) * Mathf.Exp(-t * 2.8f) * 0.96f;
+
+            float env = Mathf.Clamp01(t / 0.004f) * (1f - Mathf.Clamp01((t - 0.64f) / 0.10f));
+            buf[i] = (bitcrushTear + radioInterf + crackle + subDrop) * env;
+        }
+        return CreateMonoClip("Sfx_Ending2GlitchBurst", buf);
+    }
+
+    public static AudioClip BuildEnding2SnapBackScreech()
+    {
+        // Ending 2 White Flash / Snap-Back Frame: hard digital snap transient + sharp high-pitched tape-warp screech
+        // played the exact millisecond bright daylight returns & the warped music-box resumes!
+        int n = Mathf.RoundToInt(0.34f * SampleRate);
+        float[] buf = new float[n];
+        var rng = new System.Random(9733);
+        float prevW = 0f;
+        for (int i = 0; i < n; i++)
+        {
+            float t = i / (float)SampleRate;
+            float u = t / 0.34f;
+            float w = (float)(rng.NextDouble() * 2.0 - 1.0);
+            float hp = w - prevW * 0.88f;
+            prevW = w;
+
+            // 1. Razor-sharp hard digital snap (<8ms impulse right at t=0)
+            float digitalSnap = (hp * 1.25f + Mathf.Sin(2f * Mathf.PI * 3650f * t) * 0.65f) * Mathf.Exp(-t * 145f);
+
+            // 2. Sharp high-pitched tape-warp speed-up screech (720Hz -> 3350Hz whip -> 1680Hz lock)
+            float fWarp = t < 0.11f
+                ? Mathf.Lerp(720f, 3350f, t / 0.11f)
+                : Mathf.Lerp(3350f, 1580f, Mathf.Clamp01((t - 0.11f) / 0.23f));
+            float screechEnv = Mathf.Clamp01(t / 0.008f) * Mathf.Exp(-t * 7.8f);
+            float tapeScreech = (float)Math.Tanh((Mathf.Sin(2f * Mathf.PI * fWarp * t) * 0.56f
+                                                + Mathf.Sin(2f * Mathf.PI * (fWarp * 1.49f) * t) * 0.28f
+                                                + Mathf.Sin(2f * Mathf.PI * (fWarp * 0.502f) * t) * 0.22f) * 1.75f) * screechEnv * 0.68f;
+
+            // 3. Crisp bright flash air-shimmer tail
+            float flashAir = hp * Mathf.Exp(-t * 18f) * 0.22f * (1f - u);
+
+            buf[i] = digitalSnap + tapeScreech + flashAir;
+        }
+        return CreateMonoClip("Sfx_Ending2SnapBackScreech", buf);
+    }
+
+    public static AudioClip BuildPierWoodCreak()
+    {
+        // Subtle hollow weathered pier timber groan for Ending 3 cold dawn soundscape
+        int n = Mathf.RoundToInt(1.25f * SampleRate);
+        float[] buf = new float[n];
+        for (int i = 0; i < n; i++)
+        {
+            float t = i / (float)SampleRate;
+            float u = t / 1.25f;
+            float f = Mathf.Lerp(185f, 295f, u) + Mathf.Sin(t * 19f) * 22f;
+            float env = Mathf.Sin(u * Mathf.PI) * (0.65f + 0.35f * Mathf.Sin(t * 27f));
+            float wood = (Mathf.Sin(2f * Mathf.PI * f * t) * 0.45f
+                        + Mathf.Sin(2f * Mathf.PI * f * 2.04f * t) * 0.24f
+                        + Mathf.Sin(2f * Mathf.PI * f * 3.11f * t) * 0.10f) * env;
+            buf[i] = wood;
+        }
+        return CreateMonoClip("Sfx_PierWoodCreak", buf);
+    }
+
+    public static AudioClip BuildNpcVoiceProfile(int profile)
+    {
+        // Expressive Animal-Crossing / indie-horror style spoken syllable/babble SFX per character timbre:
+        // 0 = Deep Gruff Rumble (Foreman Vance, Rusty Pete)
+        // 1 = Warm Mid-Tone (Barnaby, Fisherman)
+        // 2 = Soft Gentle Airy (Sister Mara, Wife)
+        // 3 = Soft Youthful (Boy on Pier)
+        float dur = profile == 0 ? 0.095f : (profile == 2 ? 0.105f : 0.088f);
+        int n = Mathf.RoundToInt(dur * SampleRate);
+        float[] buf = new float[n];
+        var rng = new System.Random(9800 + profile * 41);
+        float lp = 0f;
+        for (int i = 0; i < n; i++)
+        {
+            float t = i / (float)SampleRate;
+            float u = t / dur;
+            float w = (float)(rng.NextDouble() * 2.0 - 1.0);
+            lp += (w - lp) * 0.18f;
+            float env = Mathf.Clamp01(u / 0.14f) * Mathf.Sin(u * Mathf.PI) * Mathf.Exp(-t * 6.5f);
+
+            float f0, f1, f2, breathMix, grit;
+            switch (profile)
+            {
+                case 0: // Deep gruff rumble
+                    f0 = Mathf.Lerp(112f, 128f, u);
+                    f1 = 420f;
+                    f2 = 960f;
+                    breathMix = 0.14f;
+                    grit = 1.45f;
+                    break;
+                case 2: // Soft, warm, gentle breathy voice (Wife / Sister Mara — zero harsh digital beep!)
+                    f0 = Mathf.Lerp(218f, 242f, Mathf.Sin(u * Mathf.PI * 0.85f));
+                    f1 = 465f;
+                    f2 = 760f;
+                    breathMix = 0.22f;
+                    grit = 0.72f;
+                    break;
+                case 3: // Youthful soft voice (Boy)
+                    f0 = Mathf.Lerp(325f, 368f, u);
+                    f1 = 880f;
+                    f2 = 1920f;
+                    breathMix = 0.10f;
+                    grit = 0.92f;
+                    break;
+                default: // Warm mid-tone (Barnaby / Fisherman)
+                    f0 = Mathf.Lerp(178f, 206f, u);
+                    f1 = 560f;
+                    f2 = 1220f;
+                    breathMix = 0.10f;
+                    grit = 1.10f;
+                    break;
+            }
+
+            float raw = profile == 2
+                ? (Mathf.Sin(2f * Mathf.PI * f0 * t) * 0.68f
+                 + Mathf.Sin(2f * Mathf.PI * f1 * t) * 0.16f
+                 + Mathf.Sin(2f * Mathf.PI * f2 * t) * 0.04f
+                 + lp * breathMix)
+                : (Mathf.Sin(2f * Mathf.PI * f0 * t) * 0.56f
+                 + Mathf.Sin(2f * Mathf.PI * f1 * t) * 0.28f
+                 + Mathf.Sin(2f * Mathf.PI * f2 * t) * 0.14f
+                 + lp * breathMix);
+            float smoothEnv = profile == 2 ? (Mathf.Sin(u * Mathf.PI) * Mathf.Sin(u * Mathf.PI)) : env;
+            buf[i] = (float)System.Math.Tanh(raw * grit) * smoothEnv;
+        }
+        string name = profile switch
+        {
+            0 => "Sfx_NpcVoiceGruff",
+            2 => "Sfx_NpcVoiceGentle",
+            3 => "Sfx_NpcVoiceYouth",
+            _ => "Sfx_NpcVoiceWarm"
+        };
+        if (profile == 2)
+        {
+            ApplySoftLimiter(buf, 0.54f);
+            return CreateMonoClip(name, buf, applyLimiter: false);
+        }
+        return CreateMonoClip(name, buf);
     }
 
     public static AudioClip BuildJumpscareScream()

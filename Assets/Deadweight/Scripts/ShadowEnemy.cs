@@ -1499,7 +1499,7 @@ public class ShadowEnemy : MonoBehaviour, IDamageable
     {
         if (DeadweightAudioManager.Instance != null && attackClip == null)
         {
-            DeadweightAudioManager.Instance.PlaySfx3D(DeadweightAudioManager.SfxId.ShadowSpawnHorrorSting, transform.position, 0.82f, 0.05f, 0.06f, 45f);
+            DeadweightAudioManager.Instance.PlayTerrifyingJumpscare(0.95f, includeHorrorSting: true);
             return;
         }
         if (audioSource != null && attackClip != null)

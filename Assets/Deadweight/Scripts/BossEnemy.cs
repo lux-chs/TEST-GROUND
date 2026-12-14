@@ -95,6 +95,7 @@ public class BossEnemy : MonoBehaviour, IDamageable
     private PlayerHealth playerHealth;
     private float nextAttackTime;
     private float nextLungeTime;
+    private float nextPainShriekTime;
     private Renderer[] cachedRenderers;
     private Color[] baseColors;
     private EnemyHorrorMotionOverlay horrorOverlay;
@@ -497,6 +498,8 @@ public class BossEnemy : MonoBehaviour, IDamageable
         }
 
         isBreachingIntro = true;
+        // Explicitly stop & fade out exploration piano and loud ocean waves the instant the Boss Fight starts!
+        DeadweightAudioManager.Instance?.EnterBossFightMusic(1, 0.45f);
         StartCoroutine(WaterBreachIntroRoutine(breachWorldPos));
     }
 
@@ -1696,6 +1699,20 @@ public class BossEnemy : MonoBehaviour, IDamageable
         {
             audioSource.PlayOneShot(hitClip);
         }
+        else if (DeadweightAudioManager.Instance != null)
+        {
+            // Crisp wet/spectral impact thud (hybrid 2D + 3D so boss hits stay visceral from any distance on the water)
+            DeadweightAudioManager.Instance.PlaySfx2D(DeadweightAudioManager.SfxId.ImpactEnemy, 0.72f, 0.06f, 0.05f);
+            DeadweightAudioManager.Instance.PlaySfx3D(DeadweightAudioManager.SfxId.ImpactEnemy, hitPoint, 0.94f, 0.06f, 0.05f, 80f);
+        }
+
+        // Pained aquatic spectral shriek when shot (rate-limited so rapid fire sounds dramatic, never spammy)
+        if (Time.time >= nextPainShriekTime && currentHealth > 0f)
+        {
+            nextPainShriekTime = Time.time + Random.Range(0.75f, 1.15f);
+            DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.BossPainShriek, 0.72f, 0.09f, 0.06f);
+            DeadweightAudioManager.Instance?.PlaySfx3D(DeadweightAudioManager.SfxId.BossPainShriek, transform.position + Vector3.up * 1.6f, 0.92f, 0.08f, 0.06f, 80f);
+        }
 
         // Play crisp hit recoil on heavier strikes without interrupting mid-lunge
         if (!isLunging && amount >= 45f)
@@ -1736,6 +1753,7 @@ public class BossEnemy : MonoBehaviour, IDamageable
         if (currentAct >= 2 || isTransitioningAct) return;
         currentAct = 2;
         isPhase2 = true;
+        DeadweightAudioManager.Instance?.EnterBossFightMusic(2, 0.65f);
         StartCoroutine(Act2UnleashedTransitionRoutine());
     }
 
@@ -2113,9 +2131,12 @@ public class BossEnemy : MonoBehaviour, IDamageable
         currentAct = 3;
         isPhase2 = true;
         currentActMaxHealth = Mathf.Max(800f, act3RegenHealth);
-        // Brief dramatic music duck + deep sub-boom as Act III resurrection begins
+        // Brief dramatic music duck + deep sub-boom + blood-curdling echoing banshee shriek as Act III resurrection begins
         DeadweightAudioManager.Instance?.TriggerMusicDuck(0.20f, 2.2f);
-        DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.BossShockwave, 0.94f, 0.03f, 0.04f);
+        DeadweightAudioManager.Instance?.EnterBossFightMusic(3, 0.65f);
+        DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.BossShockwave, 0.96f, 0.03f, 0.04f);
+        DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.BossBreachScream, 0.98f, 0.03f, 0.03f);
+        DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.BossShriek, 0.85f, 0.04f, 0.03f);
         SetAnimatorInt("ActIndex", 3);
         SetAnimatorTrigger("Resurrect");
         wraithPoseMode = WraithPoseMode.ResurrectLevitate;
@@ -2350,17 +2371,50 @@ public class BossEnemy : MonoBehaviour, IDamageable
         }
         if (cutsceneWifeModel != null)
         {
-            // Keep human Wife's skin, glasses, and clothes natural and un-emissive so HDR bloom never blows out her face!
+            // Guarantee the human Wife model ALWAYS renders with full skin, hair, and clothing textures (never flat grey-white!)
+            Texture2D wifeAlbedo = Resources.Load<Texture2D>("Deadweight/Characters/TheWife_Albedo");
+#if UNITY_EDITOR
+            if (wifeAlbedo == null)
+            {
+                wifeAlbedo = UnityEditor.AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Deadweight/Models/Characters/Textures/TheWife.png");
+            }
+#endif
+            Shader urpLit = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+
             foreach (Renderer r in cutsceneWifeModel.GetComponentsInChildren<Renderer>(true))
             {
                 if (r == null || (!(r is SkinnedMeshRenderer) && !(r is MeshRenderer))) continue;
-                Material mat = r.material;
-                if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", Color.white);
-                if (mat.HasProperty("_Color")) mat.SetColor("_Color", Color.white);
-                mat.DisableKeyword("_EMISSION");
-                if (mat.HasProperty("_EmissionColor")) mat.SetColor("_EmissionColor", Color.black);
-                if (mat.HasProperty("_Glossiness")) mat.SetFloat("_Glossiness", 0.14f);
-                if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", 0.14f);
+                Material[] mats = r.materials;
+                for (int m = 0; m < mats.Length; m++)
+                {
+                    Material mat = mats[m];
+                    if (mat == null) continue;
+                    if (urpLit != null && (mat.shader == null || mat.shader.name.Contains("Error") || mat.shader.name.Contains("Unlit") || mat.shader.name == "Standard"))
+                    {
+                        Texture existingTex = mat.HasProperty("_BaseMap") ? mat.GetTexture("_BaseMap") : (mat.HasProperty("_MainTex") ? mat.GetTexture("_MainTex") : null);
+                        mat.shader = urpLit;
+                        if (existingTex != null)
+                        {
+                            if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", existingTex);
+                            if (mat.HasProperty("_MainTex")) mat.SetTexture("_MainTex", existingTex);
+                        }
+                    }
+
+                    Texture curTex = mat.HasProperty("_BaseMap") ? mat.GetTexture("_BaseMap") : (mat.HasProperty("_MainTex") ? mat.GetTexture("_MainTex") : null);
+                    if (curTex == null && wifeAlbedo != null)
+                    {
+                        if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", wifeAlbedo);
+                        if (mat.HasProperty("_MainTex")) mat.SetTexture("_MainTex", wifeAlbedo);
+                    }
+
+                    if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", Color.white);
+                    if (mat.HasProperty("_Color")) mat.SetColor("_Color", Color.white);
+                    mat.DisableKeyword("_EMISSION");
+                    if (mat.HasProperty("_EmissionColor")) mat.SetColor("_EmissionColor", Color.black);
+                    if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", 0f);
+                    if (mat.HasProperty("_Glossiness")) mat.SetFloat("_Glossiness", 0.16f);
+                    if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", 0.16f);
+                }
             }
             cutsceneWifeModel.SetActive(initiallyVisible);
         }
@@ -2419,10 +2473,10 @@ public class BossEnemy : MonoBehaviour, IDamageable
 
         if (bossFaceLight != null)
         {
-            bossFaceLight.transform.localPosition = new Vector3(0.68f, 1.62f, 1.38f);
-            bossFaceLight.color = new Color(1.0f, 0.90f, 0.74f);
-            bossFaceLight.intensity = 0.42f;
-            bossFaceLight.range = 4.2f;
+            bossFaceLight.transform.localPosition = new Vector3(0.48f, 1.64f, 1.24f);
+            bossFaceLight.color = new Color(1.0f, 0.86f, 0.66f);
+            bossFaceLight.intensity = 0.65f;
+            bossFaceLight.range = 4.6f;
         }
         RefreshCachedRenderers();
     }
@@ -2483,6 +2537,7 @@ public class BossEnemy : MonoBehaviour, IDamageable
         foreach (Renderer r in modelRoot.GetComponentsInChildren<Renderer>(true))
         {
             if (r == null || (!(r is SkinnedMeshRenderer) && !(r is MeshRenderer))) continue;
+            if (cutsceneWifeModel != null && r.transform.IsChildOf(cutsceneWifeModel.transform)) continue;
             Material mat = r.material;
             if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", tint);
             if (mat.HasProperty("_Color")) mat.SetColor("_Color", tint);
@@ -3083,11 +3138,12 @@ public class BossEnemy : MonoBehaviour, IDamageable
     {
         if (DeadweightAudioManager.Instance != null && phase2RoarClip == null)
         {
-            // Hybrid 2D + 3D terrifying wraith scream + monstrous roar so it stays visceral & scary at any combat distance!
-            float punch2D = Mathf.Clamp01(volume * 0.88f);
-            DeadweightAudioManager.Instance.PlaySfx2D(DeadweightAudioManager.SfxId.BossShriek, punch2D, 0.06f, 0.04f);
-            DeadweightAudioManager.Instance.PlaySfx2D(DeadweightAudioManager.SfxId.BossRoar, Mathf.Clamp01(volume * 0.72f), 0.05f, 0.05f);
-            DeadweightAudioManager.Instance.PlaySfx3D(DeadweightAudioManager.SfxId.BossShriek, transform.position + Vector3.up * 1.8f, volume, 0.04f, 0.05f, 85f);
+            // Hybrid 2D + 3D blood-curdling echoing aquatic banshee scream + monstrous roar so it reverberates across the water!
+            float punch2D = Mathf.Clamp01(volume * 0.96f);
+            DeadweightAudioManager.Instance.PlaySfx2D(DeadweightAudioManager.SfxId.BossBreachScream, punch2D, 0.04f, 0.03f);
+            DeadweightAudioManager.Instance.PlaySfx2D(DeadweightAudioManager.SfxId.BossShriek, Mathf.Clamp01(volume * 0.84f), 0.06f, 0.04f);
+            DeadweightAudioManager.Instance.PlaySfx2D(DeadweightAudioManager.SfxId.BossAttackWail, Mathf.Clamp01(volume * 0.78f), 0.05f, 0.04f);
+            DeadweightAudioManager.Instance.PlaySfx3D(DeadweightAudioManager.SfxId.BossBreachScream, transform.position + Vector3.up * 1.8f, volume, 0.04f, 0.05f, 90f);
             return;
         }
         EnsureAudio();
@@ -3122,8 +3178,10 @@ public class BossEnemy : MonoBehaviour, IDamageable
     {
         if (DeadweightAudioManager.Instance != null && attackClip == null)
         {
-            DeadweightAudioManager.Instance.PlaySfx2D(DeadweightAudioManager.SfxId.BossDashSurge, 0.72f, 0.06f, 0.05f);
-            DeadweightAudioManager.Instance.PlaySfx3D(DeadweightAudioManager.SfxId.BossDashSurge, transform.position + Vector3.up * 1.2f, 0.90f, 0.05f, 0.06f, 70f);
+            // Enraged spectral banshee wail + roaring water surge when launching attacks
+            DeadweightAudioManager.Instance.PlaySfx2D(DeadweightAudioManager.SfxId.BossAttackWail, 0.80f, 0.07f, 0.05f);
+            DeadweightAudioManager.Instance.PlaySfx2D(DeadweightAudioManager.SfxId.BossDashSurge, 0.78f, 0.06f, 0.05f);
+            DeadweightAudioManager.Instance.PlaySfx3D(DeadweightAudioManager.SfxId.BossDashSurge, transform.position + Vector3.up * 1.2f, 0.94f, 0.05f, 0.06f, 75f);
             return;
         }
         EnsureAudio();
@@ -3155,9 +3213,10 @@ public class BossEnemy : MonoBehaviour, IDamageable
     {
         if (DeadweightAudioManager.Instance != null)
         {
-            DeadweightAudioManager.Instance.PlaySfx2D(DeadweightAudioManager.SfxId.BossShockwave, 0.86f, 0.04f, 0.04f);
-            DeadweightAudioManager.Instance.PlaySfx2D(DeadweightAudioManager.SfxId.BossRoar, 0.65f, 0.06f, 0.05f);
-            DeadweightAudioManager.Instance.PlaySfx3D(DeadweightAudioManager.SfxId.BossShockwave, transform.position, 0.98f, 0.04f, 0.05f, 85f);
+            DeadweightAudioManager.Instance.PlaySfx2D(DeadweightAudioManager.SfxId.BossShockwave, 0.96f, 0.04f, 0.04f);
+            DeadweightAudioManager.Instance.PlaySfx2D(DeadweightAudioManager.SfxId.BossAttackWail, 0.82f, 0.06f, 0.04f);
+            DeadweightAudioManager.Instance.PlaySfx2D(DeadweightAudioManager.SfxId.BossRoar, 0.74f, 0.06f, 0.05f);
+            DeadweightAudioManager.Instance.PlaySfx3D(DeadweightAudioManager.SfxId.BossShockwave, transform.position, 1.0f, 0.04f, 0.05f, 90f);
             return;
         }
         EnsureAudio();

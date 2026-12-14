@@ -153,14 +153,26 @@ public class PlayerHealth : MonoBehaviour
             BlackwaterInputGuard.IsCameraTransitionActive = true;
             if (orbitCam != null) orbitCam.enabled = false;
         }
+        ObjectiveDirectionalIndicator.HideAllImmediate();
 
-        // Play muffled underwater surge & deep sub-bass rumble audio
-        GameObject audioObj = new GameObject("ConsumedUnderwaterAudio");
-        AudioSource surgeSrc = audioObj.AddComponent<AudioSource>();
-        surgeSrc.spatialBlend = 0f;
-        surgeSrc.volume = 0.85f;
-        AudioClip surgeClip = BuildMuffledUnderwaterSurgeClip(2.5f);
-        surgeSrc.PlayOneShot(surgeClip);
+        // Immediately stop Boss Fight music & loud combat audio before the deep underwater plunge!
+        DeadweightAudioManager.Instance?.SetMusicOverride(DeadweightAudioManager.MusicTrack.None, 0.35f, hardStopPrevious: true);
+
+        // Play deep sub-bass plunge, deeply muffled underwater audio, and two fading heartbeat thumps
+        GameObject audioObj = null;
+        if (DeadweightAudioManager.Instance != null)
+        {
+            DeadweightAudioManager.Instance.PlaySfx2D(DeadweightAudioManager.SfxId.Ending3UnderwaterPlunge, 0.92f, 0.01f, 0.01f);
+        }
+        else
+        {
+            audioObj = new GameObject("ConsumedUnderwaterAudio");
+            AudioSource surgeSrc = audioObj.AddComponent<AudioSource>();
+            surgeSrc.spatialBlend = 0f;
+            surgeSrc.volume = 0.72f;
+            AudioClip surgeClip = BuildMuffledUnderwaterSurgeClip(2.75f);
+            surgeSrc.PlayOneShot(surgeClip);
+        }
 
         // Spawn a rising crimson-black water surge plane sweeping over the boat deck & camera
         BoatController boat = BoatController.ActiveBoat ?? FindAnyObjectByType<BoatController>();
@@ -224,7 +236,7 @@ public class PlayerHealth : MonoBehaviour
         float startCamFov = cam != null ? cam.fieldOfView : 60f;
         float targetWaterTopY = cam != null ? cam.transform.position.y + 1.35f : surgeOrigin.y + 2.8f;
 
-        const float surgeDur = 2.25f;
+        const float surgeDur = 2.75f;
         float t = 0f;
         while (t < surgeDur)
         {

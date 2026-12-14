@@ -47,6 +47,10 @@ public class GraveEpilogueCutscene : MonoBehaviour
     private TextMeshProUGUI endingHintLabel;
     private Button checkpointButton;
     private Button returnMenuButton;
+    private GameObject glitchOverlayRoot;
+    private RectTransform[] glitchTearBars;
+    private Image[] glitchTearImages;
+    private bool isGlitchFlickerActive;
 
     // Spawned runtime cutscene props & VFX (cleaned up on Stop / DevPreview jump)
     private readonly List<GameObject> spawnedObjects = new List<GameObject>();
@@ -268,11 +272,22 @@ public class GraveEpilogueCutscene : MonoBehaviour
             lr.endColor = c;
         }
 
-        // Smooth typewriter reveal on active epilogue captions so ending pacing feels calm and readable
+        // Smooth typewriter reveal on active epilogue captions with faint muted paper-tap ticks
         if (captionLabel != null && captionTargetChars > 0 && captionLabel.maxVisibleCharacters < captionTargetChars)
         {
+            int prevChars = captionLabel.maxVisibleCharacters;
             captionRevealChars += Time.unscaledDeltaTime * EpilogueCaptionCharsPerSec;
-            captionLabel.maxVisibleCharacters = Mathf.Min(captionTargetChars, Mathf.FloorToInt(captionRevealChars));
+            int nextChars = Mathf.Min(captionTargetChars, Mathf.FloorToInt(captionRevealChars));
+            captionLabel.maxVisibleCharacters = nextChars;
+            if (!isGlitchFlickerActive && nextChars > prevChars && (nextChars % 6 == 0))
+            {
+                string txt = captionLabel.text;
+                char ch = (!string.IsNullOrEmpty(txt) && nextChars - 1 < txt.Length) ? txt[nextChars - 1] : 'a';
+                if (!char.IsWhiteSpace(ch) && !char.IsPunctuation(ch))
+                {
+                    DeadweightAudioManager.Instance?.PlayUi(DeadweightAudioManager.UiSfxId.DialogueTick, 0.55f);
+                }
+            }
         }
 
         if (IsEndingCardVisible)
@@ -576,7 +591,9 @@ public class GraveEpilogueCutscene : MonoBehaviour
                 EndingCutsceneKind.ClearWatersGrave => DeadweightAudioManager.MusicTrack.Ending1_GraveElegy,
                 _ => DeadweightAudioManager.MusicTrack.Ending1_ClearWaters
             };
-            DeadweightAudioManager.Instance.SetMusicOverride(track, 1.8f);
+            // Explicitly stop previous exploration/boss tracks so Endings 1, 2, and 3 play cleanly with zero bleed!
+            bool hardStop = kind != EndingCutsceneKind.ClearWatersGrave;
+            DeadweightAudioManager.Instance.SetMusicOverride(track, hardStop ? 0.55f : 2.2f, hardStopPrevious: hardStop);
         }
         if (kind == EndingCutsceneKind.ConsumedByTheDeep)
         {
@@ -620,10 +637,13 @@ public class GraveEpilogueCutscene : MonoBehaviour
         ClearBoyRealArmWave();
         fishermanPoseMode = FishermanEnding2PoseMode.None;
         StopBoatEngineHumSfx();
+        ClearGlitchTearOverlay();
+        DeadweightVfxManager.Instance?.ClearEnding2GlitchSnap();
         skipWidget?.HideAndReset();
         BlackwaterInputGuard.IsCameraTransitionActive = false;
 
         CleanupSpawnedObjects();
+        (FishBoxChest.Instance ?? FindAnyObjectByType<FishBoxChest>())?.RestoreFromEndingHide();
         DeadweightAudioManager.Instance?.ClearMusicOverride(1.6f);
         DeadweightVfxManager.Instance?.SetEnding3RollingDawnMist(false, Vector3.zero);
 
@@ -649,11 +669,12 @@ public class GraveEpilogueCutscene : MonoBehaviour
         Time.timeScale = 1f;
         BlackwaterInputGuard.IsCameraTransitionActive = true;
 
-        // Stow carried Fish Cooler before ending cutscenes so he never hugs a cooler while popping pills or laying flowers!
+        // Stow/hide carried Fish Cooler before ending cutscenes so he never hugs a cooler in the epilogue!
         FishBoxChest cooler = FishBoxChest.Instance ?? FindAnyObjectByType<FishBoxChest>();
-        if (cooler != null && cooler.IsCarriedByPlayer)
+        if (cooler != null)
         {
-            cooler.PlaceOnDefaultTable();
+            if (kind == EndingCutsceneKind.ClearWatersGrave) cooler.StowAndHideForEnding();
+            else if (cooler.IsCarriedByPlayer) cooler.PlaceOnDefaultTable();
         }
         BasicBehaviour epPlayer = FindAnyObjectByType<BasicBehaviour>();
         if (epPlayer != null) PlayerCarryPickupAnimator.GetOrAdd(epPlayer.transform)?.SetCarrying(false);
@@ -774,7 +795,9 @@ public class GraveEpilogueCutscene : MonoBehaviour
         PlacePlayerAt(playerTf, walkStart, walkEastRot);
         SetPlayerWalkAnim(anim, 0.24f);
 
-        // Shot 1: Entrance Archway Establishing Glide
+        // Shot 1: Entrance Archway Establishing Glide (with soft grounded graveyard earth footsteps)
+        float graveStepAccum = 0.65f;
+        Vector3 prevGraveStepPos = walkStart;
         SetCaption("Inside the basement were never bodies—only your wife's coat, your child's toys, and framed memories you couldn't bear to lose.");
         {
             Vector3 cStart = W(-11.3f, 2.02f, -0.82f);
@@ -796,6 +819,13 @@ public class GraveEpilogueCutscene : MonoBehaviour
                 SetCaptionAlpha(ComputeCaptionEnvelope(u, 0.14f, 0.84f));
 
                 Vector3 pPos = Vector3.Lerp(walkStart, walkMid, u);
+                graveStepAccum += Vector3.Distance(prevGraveStepPos, pPos);
+                prevGraveStepPos = pPos;
+                if (graveStepAccum >= 1.15f)
+                {
+                    graveStepAccum = 0f;
+                    DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.FootstepGraveEarth, 0.20f, 0.07f, 0.06f);
+                }
                 PlacePlayerAt(playerTf, pPos, walkEastRot);
                 SetPlayerWalkAnim(anim, 0.25f);
 
@@ -833,6 +863,13 @@ public class GraveEpilogueCutscene : MonoBehaviour
                 float walkProgress = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(u / 0.88f));
                 Vector3 pPos = Vector3.Lerp(walkMid, playerFinalPos, walkProgress);
                 Quaternion pRot = Quaternion.Slerp(walkEastRot, playerFinalRot, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.55f, 0.96f, u)));
+                graveStepAccum += Vector3.Distance(prevGraveStepPos, pPos);
+                prevGraveStepPos = pPos;
+                if (graveStepAccum >= 1.15f && u < 0.86f)
+                {
+                    graveStepAccum = 0f;
+                    DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.FootstepGraveEarth, 0.19f, 0.07f, 0.06f);
+                }
                 PlacePlayerAt(playerTf, pPos, pRot);
                 float walkSpeed = u < 0.72f ? 0.25f : Mathf.Lerp(0.25f, 0f, Mathf.InverseLerp(0.72f, 0.90f, u));
                 SetPlayerWalkAnim(anim, walkSpeed);
@@ -1179,19 +1216,26 @@ public class GraveEpilogueCutscene : MonoBehaviour
 
             if (!skipRequested)
             {
-                // Cut all daylight ambience & music to silence for 0.72s + sharp double-heartbeat & deep sub-drop (no wobble!)
+                // ── TRIGGER 1 (IN-SCENE SUNLIGHT FLICKER): Frame-locked dark flicker audio + screen tear + RGB split ──
+                // Exact start frame: immediately cut music to zero and fire bit-crushed static tear + crackle + sub-drop!
+                const float frameADur = 0.36f;
+                const float frameBDur = 0.36f;
+                const float totalFlickerDur = frameADur + frameBDur;
+
+                isGlitchFlickerActive = true;
                 if (DeadweightAudioManager.Instance != null)
                 {
-                    DeadweightAudioManager.Instance.TriggerEnding2Warp(0.72f);
+                    DeadweightAudioManager.Instance.TriggerEnding2Warp(totalFlickerDur);
                 }
                 else
                 {
                     PlayHeartbeatThudSfx();
                 }
-                DeadweightVfxManager.Instance?.TriggerEnding2GlitchSnap(0.72f);
+                DeadweightVfxManager.Instance?.TriggerEnding2GlitchSnap(totalFlickerDur);
 
-                // ── Flicker Frame A (0.35s): Cold desaturated darkness, wet rotting pier & pitch-black water ──
+                // ── Flicker Frame A (0.36s): Cold desaturated darkness, wet rotting pier & pitch-black water ──
                 ApplyHorrorFlickerAtmosphere();
+                UpdateGlitchTearOverlay(1.0f, redTint: false);
                 horrorLightObj = new GameObject("Epilogue_HorrorPierPulse");
                 horrorLightObj.transform.position = pierPause + new Vector3(0.35f, 2.2f, 0.95f);
                 Light hl = horrorLightObj.AddComponent<Light>();
@@ -1201,28 +1245,29 @@ public class GraveEpilogueCutscene : MonoBehaviour
                 hl.range = 13f;
                 spawnedObjects.Add(horrorLightObj);
 
-                const float frameADur = 0.35f;
                 float t = 0f;
                 while (t < frameADur && !skipRequested)
                 {
                     t += Time.unscaledDeltaTime;
                     float u = Mathf.Clamp01(t / frameADur);
                     PollSkipInput();
+                    UpdateGlitchTearOverlay(1.0f, redTint: false);
 
                     if (cam != null)
                     {
-                        Vector3 jitter = new Vector3(Mathf.Sin(t * 68f) * 0.022f, Mathf.Cos(t * 59f) * 0.018f, 0f);
+                        Vector3 jitter = new Vector3(Mathf.Sin(t * 92f) * 0.042f, Mathf.Cos(t * 79f) * 0.032f, 0f);
+                        float rollShake = 4.2f + Mathf.Sin(t * 115f) * 2.4f;
                         Vector3 camPos = new Vector3(-2.45f, 1.85f, 15.15f) + jitter;
                         // Frame the wet rotting pier planks and pitch-black water around his feet
                         Vector3 look = pierPause + new Vector3(0.10f, 0.75f, 0.0f);
-                        cam.fieldOfView = Mathf.Lerp(52f, 55f, u);
+                        cam.fieldOfView = Mathf.Lerp(52f, 56f, u);
                         cam.transform.position = camPos;
-                        cam.transform.rotation = Quaternion.LookRotation((look - camPos).normalized, Vector3.up) * Quaternion.Euler(0f, 0f, 4.2f);
+                        cam.transform.rotation = Quaternion.LookRotation((look - camPos).normalized, Vector3.up) * Quaternion.Euler(0f, 0f, rollShake);
                     }
                     yield return null;
                 }
 
-                // ── Flicker Frame B (0.35s): Clean WIDE-ANGLE flash of night cabin porch & ajar front door ──
+                // ── Flicker Frame B (0.36s): Clean WIDE-ANGLE flash of night cabin porch & slightly open front door ──
                 if (!skipRequested)
                 {
                     Vector3 doorPos = FindCabinFrontDoorPosition(out Vector3 outwardDir);
@@ -1242,19 +1287,20 @@ public class GraveEpilogueCutscene : MonoBehaviour
                     Vector3 widePorchCam = doorPos + outwardDir * 7.6f + Vector3.up * 1.05f + Vector3.Cross(Vector3.up, outwardDir).normalized * 1.15f;
                     Vector3 widePorchLook = doorPos + Vector3.up * 0.20f;
 
-                    const float frameBDur = 0.35f;
                     t = 0f;
                     while (t < frameBDur && !skipRequested)
                     {
                         t += Time.unscaledDeltaTime;
                         PollSkipInput();
+                        UpdateGlitchTearOverlay(0.95f, redTint: false);
 
                         if (cam != null)
                         {
-                            Vector3 jitter = new Vector3(Mathf.Sin(t * 72f) * 0.018f, Mathf.Cos(t * 63f) * 0.015f, 0f);
+                            Vector3 jitter = new Vector3(Mathf.Sin(t * 98f) * 0.036f, Mathf.Cos(t * 84f) * 0.026f, 0f);
+                            float rollShake = Mathf.Sin(t * 108f) * 2.1f;
                             cam.fieldOfView = 48f;
                             cam.transform.position = widePorchCam + jitter;
-                            cam.transform.rotation = Quaternion.LookRotation((widePorchLook - cam.transform.position).normalized, Vector3.up);
+                            cam.transform.rotation = Quaternion.LookRotation((widePorchLook - cam.transform.position).normalized, Vector3.up) * Quaternion.Euler(0f, 0f, rollShake);
                         }
                         yield return null;
                     }
@@ -1262,15 +1308,21 @@ public class GraveEpilogueCutscene : MonoBehaviour
             }
         }
 
-        // Clean up horror flash props & snap cleanly back to bright sunny daylight with a warm lens bloom pulse
+        // ── EXACT WHITE FLASH / SNAP-BACK FRAME: Clear tears, snap back to bright daylight, fire tape-warp screech & resume music! ──
         if (horrorLightObj != null) Destroy(horrorLightObj);
         if (porchFlashLightObj != null) Destroy(porchFlashLightObj);
         RestoreToggledCabinDoor();
+        ClearGlitchTearOverlay();
+        DeadweightVfxManager.Instance?.ClearEnding2GlitchSnap();
         ApplySunnyMorningLieAtmosphere();
+        isGlitchFlickerActive = false;
 
-        // Warm sunlit lens bloom snap-back as the Sanity Pill takes effect (hold caption cleanly so player finishes reading)
         if (!skipRequested)
         {
+            // Sharp high-pitched tape-warp screech + hard digital snap the exact millisecond bright daylight returns!
+            DeadweightAudioManager.Instance?.TriggerEnding2SnapBack();
+            SetFadeColor(new Color(1.0f, 0.99f, 0.94f), 0.92f);
+
             fishermanPoseMode = FishermanEnding2PoseMode.ExhaleStraighten;
             fishermanPoseProgress = 0f;
             PlacePlayerAt(playerTf, pierPause, Quaternion.Euler(0f, 8f, 0f));
@@ -1291,7 +1343,7 @@ public class GraveEpilogueCutscene : MonoBehaviour
                 blinkT += Time.deltaTime;
                 float u = Mathf.Clamp01(blinkT / bloomDur);
                 PollSkipInput();
-                float bloomAlpha = Mathf.Lerp(0.84f, 0f, Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(blinkT / 0.52f)));
+                float bloomAlpha = Mathf.Lerp(0.92f, 0f, Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(blinkT / 0.48f)));
                 SetFadeColor(new Color(1.0f, 0.98f, 0.90f), bloomAlpha);
                 SetCaptionAlpha(1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.65f, 1.0f, u)));
                 fishermanPoseProgress = u * 0.45f;
@@ -1477,6 +1529,8 @@ public class GraveEpilogueCutscene : MonoBehaviour
             if (cam != null) cam.fieldOfView = 50f;
 
             bool bumpedPier = false;
+            bool hullCreak1 = false;
+            bool hullCreak2 = false;
             const float dur = 5.8f;
             float t = 0f;
             while (t < dur && !skipRequested)
@@ -1490,6 +1544,18 @@ public class GraveEpilogueCutscene : MonoBehaviour
 
                 SetFadeColor(abyssDark, 1f - Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t / 1.25f)));
                 SetCaptionAlpha(ComputeCaptionEnvelope(u, 0.14f, 0.85f));
+
+                // Slow, creaking wooden hull groans as the empty boat drifts in from the cold mist
+                if (!hullCreak1 && t >= 0.85f)
+                {
+                    hullCreak1 = true;
+                    DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.BoatHullCreak, 0.44f, 0.05f, 0.05f);
+                }
+                if (!hullCreak2 && t >= 2.95f)
+                {
+                    hullCreak2 = true;
+                    DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.BoatHullCreak, 0.38f, 0.05f, 0.05f);
+                }
 
                 // Drift smoothly until u = 0.84 when the hull bumps gently against the pier pilings and settles
                 float driftU = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(u / 0.86f));
@@ -1540,6 +1606,8 @@ public class GraveEpilogueCutscene : MonoBehaviour
         if (!skipRequested)
         {
             SetCaption("The tackle box is empty, and your gun lies rusted on the floorboards. There is no sign of you.");
+            // Subtle tragic low string swell & faint wind whistling over the empty helm
+            DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.Ending3DeckStringSwell, 0.56f, 0.01f, 0.02f);
 
             // Boat-local overhead crane trajectory strictly ABOVE the gunwale/cabin looking down onto open wet floorboards & empty helm
             Vector3 localCamStart = new Vector3(1.85f, 3.45f, 1.35f);
@@ -1574,15 +1642,15 @@ public class GraveEpilogueCutscene : MonoBehaviour
             }
         }
 
-        // ── Shot 4: Smooth Pan to the Boy in the Dark Grey Hoodie Alone on Pier ──
+        // ── Shot 4: Smooth Pan to the Boy in the Yellow Raincoat Alone on Pier ──
         if (!skipRequested)
         {
-            SetCaption("At the edge of the dock, the boy in the dark grey hoodie looks down into the black water, smiles, and waves.");
+            SetCaption("At the edge of the dock, the Boy in the yellow raincoat looks down into the black water, smiles, and waves.");
 
-            // Begin his slow, gentle child's hand wave smoothly as the camera arrives on him + haunting music-box note
+            // Begin his slow, gentle child's hand wave smoothly as the camera arrives on him + single haunting crystal music-box chime
             boyWaveStartTime = Time.unscaledTime;
             boyWaveActive = true;
-            DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.Ending3BoyNote, 0.90f, 0f, 0f);
+            DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.Ending3BoyNote, 0.84f, 0f, 0f);
 
             Vector3 boyForward = boyTf != null ? boyTf.forward : Vector3.right;
             Vector3 boyRight = boyTf != null ? boyTf.right : Vector3.back;
@@ -1624,6 +1692,8 @@ public class GraveEpilogueCutscene : MonoBehaviour
         if (!skipRequested)
         {
             SetCaption("\"Don't worry,\" he whispers to the ripples. \"He's with them now.\"");
+            // Faint, eerie, breathy whisper texture layered softly beneath final slow music-box notes
+            DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.Ending3Whisper, 0.68f, 0.01f, 0.02f);
 
             Vector3 boyForward = boyTf != null ? boyTf.forward : Vector3.right;
             Vector3 boyRight = boyTf != null ? boyTf.right : Vector3.back;
@@ -1786,7 +1856,16 @@ public class GraveEpilogueCutscene : MonoBehaviour
         }
 
         float driftTime = 0f;
-        float nextFlickerAt = 6.5f;
+        float nextFlickerAt = 9.5f;
+        bool titleCardRecapGlitchFired = false;
+        int titleCardGlitchCharIndex = -1;
+        if (periodicPillsFlicker && endingBodyLabel != null && !string.IsNullOrEmpty(endingBodyLabel.text))
+        {
+            string bodyTxt = endingBodyLabel.text;
+            int idx = bodyTxt.IndexOf("the sunlight flickers out", System.StringComparison.OrdinalIgnoreCase);
+            if (idx < 0) idx = bodyTxt.IndexOf("For a split second", System.StringComparison.OrdinalIgnoreCase);
+            titleCardGlitchCharIndex = idx >= 0 ? idx + 4 : Mathf.Min(totalBodyChars - 1, 175);
+        }
         const float cardFadeDur = 1.65f;
 
         while (IsPlaying)
@@ -1798,13 +1877,33 @@ public class GraveEpilogueCutscene : MonoBehaviour
                 endingCardGroup.alpha = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(driftTime / cardFadeDur));
             }
 
-            // Reveal the ending body text gradually after the card begins fading in, then unlock the Continue/Menu buttons
+            // Reveal the ending body text gradually with faint muted paper taps, then unlock Continue/Menu buttons
             if (!endingTextRevealComplete && driftTime >= 0.45f)
             {
                 if (endingBodyLabel != null && endingBodyLabel.maxVisibleCharacters < totalBodyChars)
                 {
+                    int prevChars = endingBodyLabel.maxVisibleCharacters;
                     bodyRevealChars += Time.unscaledDeltaTime * EndingBodyCharsPerSec;
-                    endingBodyLabel.maxVisibleCharacters = Mathf.Min(totalBodyChars, Mathf.FloorToInt(bodyRevealChars));
+                    int nextChars = Mathf.Min(totalBodyChars, Mathf.FloorToInt(bodyRevealChars));
+                    endingBodyLabel.maxVisibleCharacters = nextChars;
+
+                    if (!isGlitchFlickerActive && nextChars > prevChars && (nextChars % 6 == 0))
+                    {
+                        string txt = endingBodyLabel.text;
+                        char ch = (!string.IsNullOrEmpty(txt) && nextChars - 1 < txt.Length) ? txt[nextChars - 1] : 'a';
+                        if (!char.IsWhiteSpace(ch) && !char.IsPunctuation(ch))
+                        {
+                            DeadweightAudioManager.Instance?.PlayUi(DeadweightAudioManager.UiSfxId.DialogueTick, 0.50f);
+                        }
+                    }
+
+                    // ── TRIGGER 2 (SUMMARY TITLE CARD FLICKER ~0:38): Exact frame recap hits "the sunlight flickers out..." ──
+                    if (periodicPillsFlicker && !titleCardRecapGlitchFired && titleCardGlitchCharIndex >= 0 && nextChars >= titleCardGlitchCharIndex)
+                    {
+                        titleCardRecapGlitchFired = true;
+                        nextFlickerAt = driftTime + 10.0f;
+                        yield return PlaySyncedTitleCardGlitchFlicker(cam, anchorPos, anchorLook, rightAxis, swayAmp, bobAmp, driftTime, flickerDuration: 0.42f);
+                    }
                 }
                 else
                 {
@@ -1833,15 +1932,11 @@ public class GraveEpilogueCutscene : MonoBehaviour
                 }
             }
 
-            // Subtle periodic split-second horror dip on Ending 2's sunny dock
-            if (periodicPillsFlicker && driftTime >= nextFlickerAt)
+            // Periodic split-second audiovisual glitch dip if player lingers on Ending 2's living title card
+            if (periodicPillsFlicker && titleCardRecapGlitchFired && driftTime >= nextFlickerAt)
             {
-                nextFlickerAt = driftTime + 7.2f;
-                ApplyHorrorFlickerAtmosphere();
-                SetFadeColor(new Color(0.18f, 0.02f, 0.02f), 0.35f);
-                yield return new WaitForSecondsRealtime(0.12f);
-                ApplySunnyMorningLieAtmosphere();
-                SetFadeColor(Color.black, 0f);
+                nextFlickerAt = driftTime + 9.5f;
+                yield return PlaySyncedTitleCardGlitchFlicker(cam, anchorPos, anchorLook, rightAxis, swayAmp, bobAmp, driftTime, flickerDuration: 0.32f);
             }
 
             if (cam != null)
@@ -1855,6 +1950,84 @@ public class GraveEpilogueCutscene : MonoBehaviour
 
             yield return null;
         }
+    }
+
+    /// <summary>
+    /// Frame-locked audiovisual glitch burst for the Ending 2 Summary Title Card ("For a split second, the sunlight flickers out..."):
+    /// fires the exact same static-tear + sub-drop SFX, dark-red horror atmosphere, horizontal screen tearing,
+    /// RGB chromatic split, card tear jitter, camera micro-shake, and snap-back tape screech!
+    /// </summary>
+    private IEnumerator PlaySyncedTitleCardGlitchFlicker(
+        Camera cam,
+        Vector3 anchorPos,
+        Vector3 anchorLook,
+        Vector3 rightAxis,
+        float swayAmp,
+        float bobAmp,
+        float baseDriftTime,
+        float flickerDuration)
+    {
+        isGlitchFlickerActive = true;
+        RectTransform cardRt = endingCardGroup != null ? endingCardGroup.GetComponent<RectTransform>() : null;
+        Vector2 savedCardOffsetMin = cardRt != null ? cardRt.offsetMin : Vector2.zero;
+        Vector2 savedCardOffsetMax = cardRt != null ? cardRt.offsetMax : Vector2.zero;
+
+        // Exact frame 0: cut warped music box to zero + fire bit-crushed static tear & chest-thumping sub-drop + visual tear!
+        DeadweightAudioManager.Instance?.TriggerEnding2Warp(flickerDuration);
+        DeadweightVfxManager.Instance?.TriggerEnding2GlitchSnap(flickerDuration);
+        ApplyHorrorFlickerAtmosphere();
+        SetFadeColor(new Color(0.24f, 0.02f, 0.02f), 0.44f);
+        UpdateGlitchTearOverlay(1.0f, redTint: true);
+
+        float ft = 0f;
+        while (ft < flickerDuration && IsPlaying)
+        {
+            ft += Time.unscaledDeltaTime;
+            UpdateGlitchTearOverlay(1.0f, redTint: true);
+
+            // Subtle horizontal glitch tear jitter on the Ending 2 title card itself
+            if (cardRt != null)
+            {
+                float jx = Random.Range(-14f, 14f);
+                float jy = Random.Range(-4f, 4f);
+                cardRt.offsetMin = savedCardOffsetMin + new Vector2(jx, jy);
+                cardRt.offsetMax = savedCardOffsetMax + new Vector2(jx, jy);
+            }
+
+            if (cam != null)
+            {
+                float sway = Mathf.Sin((baseDriftTime + ft) * 0.24f) * swayAmp;
+                float bob = Mathf.Sin((baseDriftTime + ft) * 0.18f + 0.6f) * bobAmp;
+                Vector3 microShake = new Vector3(Mathf.Sin(ft * 96f) * 0.045f, Mathf.Cos(ft * 82f) * 0.032f, 0f);
+                Vector3 pos = anchorPos + rightAxis * sway + Vector3.up * bob + microShake;
+                cam.transform.position = pos;
+                cam.transform.rotation = Quaternion.LookRotation((anchorLook - pos).normalized, Vector3.up) * Quaternion.Euler(0f, 0f, Mathf.Sin(ft * 112f) * 2.2f);
+            }
+            yield return null;
+        }
+
+        // Exact snap-back frame: restore sunny daylight + white snap flash + tape-warp screech & hard digital snap!
+        if (cardRt != null)
+        {
+            cardRt.offsetMin = savedCardOffsetMin;
+            cardRt.offsetMax = savedCardOffsetMax;
+        }
+        ClearGlitchTearOverlay();
+        DeadweightVfxManager.Instance?.ClearEnding2GlitchSnap();
+        ApplySunnyMorningLieAtmosphere();
+        DeadweightAudioManager.Instance?.TriggerEnding2SnapBack();
+        isGlitchFlickerActive = false;
+
+        // Crisp 0.09s white snap-back flash before returning cleanly to the sunlit dock
+        float snapT = 0f;
+        const float snapDur = 0.09f;
+        while (snapT < snapDur && IsPlaying)
+        {
+            snapT += Time.unscaledDeltaTime;
+            SetFadeColor(new Color(1.0f, 0.99f, 0.94f), Mathf.Lerp(0.62f, 0f, snapT / snapDur));
+            yield return null;
+        }
+        SetFadeColor(Color.black, 0f);
     }
 
     private void ShowSkipHintAfter(float elapsed, float threshold)
@@ -2198,7 +2371,7 @@ public class GraveEpilogueCutscene : MonoBehaviour
 
     private Transform FindOrStageOriginalBoyOnPier()
     {
-        // Preserve the exact original BoyOnPier NPC model untouched (dark grey hoodie & dark pants)
+        // Stage the actual child BoyOnPier model alone on the pier wearing his weathered yellow raincoat
         HarborNPC[] npcs = FindObjectsByType<HarborNPC>(FindObjectsInactive.Include);
         for (int i = 0; i < npcs.Length; i++)
         {
@@ -2209,6 +2382,7 @@ public class GraveEpilogueCutscene : MonoBehaviour
                 savedBoyRot = cachedBoyTf.rotation;
                 savedBoyScale = cachedBoyTf.localScale;
                 cachedBoyTf.gameObject.SetActive(true);
+                ApplyYellowRaincoatToBoy(cachedBoyTf);
 
                 // Face him naturally toward the empty boat / dark water beside the pier
                 Vector3 lookDir = new Vector3(4.35f, cachedBoyTf.position.y, 14.0f) - cachedBoyTf.position;
@@ -2221,17 +2395,38 @@ public class GraveEpilogueCutscene : MonoBehaviour
             }
         }
 
-        // Fallback: spawn the original BoyOnPier NPC if not currently in scene
+        // Fallback: spawn the BoyOnPier child model if not currently in scene
         GameObject boyObj = BlackwaterNpcFactory.SpawnNpc(
             HarborNPC.NPCRole.BoyOnPier,
             HarborPathwayBuilder.BoyOnPierPos,
             Quaternion.Euler(0f, 65f, 0f));
         if (boyObj != null)
         {
+            ApplyYellowRaincoatToBoy(boyObj.transform);
             spawnedObjects.Add(boyObj);
             return boyObj.transform;
         }
         return null;
+    }
+
+    private static void ApplyYellowRaincoatToBoy(Transform boyTf)
+    {
+        if (boyTf == null) return;
+        Texture2D yellowTex = Resources.Load<Texture2D>("Deadweight/Characters/BoyOnPier_YellowRaincoat");
+        if (yellowTex == null) return;
+        foreach (Renderer r in boyTf.GetComponentsInChildren<Renderer>(true))
+        {
+            if (r == null || (!(r is SkinnedMeshRenderer) && !(r is MeshRenderer))) continue;
+            Material[] mats = r.materials;
+            for (int m = 0; m < mats.Length; m++)
+            {
+                if (mats[m] == null) continue;
+                if (mats[m].HasProperty("_BaseMap")) mats[m].SetTexture("_BaseMap", yellowTex);
+                if (mats[m].HasProperty("_MainTex")) mats[m].SetTexture("_MainTex", yellowTex);
+                if (mats[m].HasProperty("_BaseColor")) mats[m].SetColor("_BaseColor", Color.white);
+                if (mats[m].HasProperty("_Color")) mats[m].SetColor("_Color", Color.white);
+            }
+        }
     }
 
     private static void AttachNormalizedToBone(GameObject prop, Transform bone, Vector3 worldMetersOffset, Quaternion localRot, Vector3 worldMetersScale)
@@ -2386,6 +2581,7 @@ public class GraveEpilogueCutscene : MonoBehaviour
         InsanityManager.Instance?.ClearCinematicAtmosphereOverride();
         DeadweightHUD.Instance?.HideBossBar();
         DeadweightHUD.Instance?.HidePrompt();
+        ObjectiveDirectionalIndicator.HideAllImmediate();
 
         // Disembark boat first if player is currently aboard so player/boat transforms are clean
         cachedBoat = BoatController.ActiveBoat ?? FindAnyObjectByType<BoatController>();
@@ -3091,7 +3287,8 @@ public class GraveEpilogueCutscene : MonoBehaviour
     {
         if (DeadweightAudioManager.Instance != null)
         {
-            DeadweightAudioManager.Instance.PlaySfx2D(DeadweightAudioManager.SfxId.BoatHullCreak, 0.76f, 0.04f, 0.05f);
+            // Beat 2: Dull, hollow wooden hull thud + piling groan as the empty boat bumps the wooden pier pilings
+            DeadweightAudioManager.Instance.PlaySfx2D(DeadweightAudioManager.SfxId.Ending3PierThud, 0.78f, 0.03f, 0.04f);
             return;
         }
         const int sr = 22050;
@@ -3178,7 +3375,7 @@ public class GraveEpilogueCutscene : MonoBehaviour
                 "You swallow hard, force a smile at the empty dock, and step back onto your boat.",
             EndingCutsceneKind.ConsumedByTheDeep =>
                 "Your boat drifts back to the pier at dawn, engine dead, hull scarred. The tackle box is empty, and your gun lies rusted on the floorboards. There is no sign of you.\n\n" +
-                "At the edge of the dock, the boy in the dark grey hoodie looks down into the black water, smiles, and waves.\n\"Don't worry,\" he whispers to the ripples. \"He's with them now.\"",
+                "At the edge of the dock, the Boy in the yellow raincoat looks down into the black water, smiles, and waves.\n\"Don't worry,\" he whispers to the ripples. \"He's with them now.\"",
             _ =>
                 "Inside the basement were never bodies—only your wife's coat, your child's toys, and framed memories you couldn't bear to lose.\n\n" +
                 "Standing at their grave with fresh flowers in hand, you finally forgive yourself and smile at them."
@@ -3380,7 +3577,82 @@ public class GraveEpilogueCutscene : MonoBehaviour
         fadeImage.color = Color.black;
         fadeImage.raycastTarget = false;
 
+        // Screen-space horizontal screen-tear & RGB chromatic split glitch overlay for Ending 2 flickers
+        glitchOverlayRoot = new GameObject("Ending2GlitchTearOverlay", typeof(RectTransform));
+        glitchOverlayRoot.transform.SetParent(canvasRoot.transform, false);
+        RectTransform glitchRt = glitchOverlayRoot.GetComponent<RectTransform>();
+        glitchRt.anchorMin = Vector2.zero;
+        glitchRt.anchorMax = Vector2.one;
+        glitchRt.offsetMin = Vector2.zero;
+        glitchRt.offsetMax = Vector2.zero;
+
+        const int tearCount = 10;
+        glitchTearBars = new RectTransform[tearCount];
+        glitchTearImages = new Image[tearCount];
+        for (int i = 0; i < tearCount; i++)
+        {
+            GameObject barObj = new GameObject($"GlitchTearBar_{i}", typeof(RectTransform), typeof(Image));
+            barObj.transform.SetParent(glitchOverlayRoot.transform, false);
+            RectTransform rt = barObj.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0f, 0.1f * i);
+            rt.anchorMax = new Vector2(1f, 0.1f * i + 0.03f);
+            rt.offsetMin = Vector2.zero;
+            rt.offsetMax = Vector2.zero;
+            Image img = barObj.GetComponent<Image>();
+            img.color = Color.clear;
+            img.raycastTarget = false;
+            glitchTearBars[i] = rt;
+            glitchTearImages[i] = img;
+        }
+        glitchOverlayRoot.SetActive(false);
+
         canvasRoot.SetActive(false);
+    }
+
+    private void UpdateGlitchTearOverlay(float intensity, bool redTint)
+    {
+        if (glitchOverlayRoot == null || glitchTearBars == null || glitchTearImages == null) return;
+        if (intensity <= 0.01f)
+        {
+            ClearGlitchTearOverlay();
+            return;
+        }
+        if (!glitchOverlayRoot.activeSelf) glitchOverlayRoot.SetActive(true);
+
+        for (int i = 0; i < glitchTearBars.Length; i++)
+        {
+            RectTransform rt = glitchTearBars[i];
+            Image img = glitchTearImages[i];
+            if (rt == null || img == null) continue;
+
+            float yCenter = Random.Range(0.05f, 0.95f);
+            float h = (i % 3 == 0) ? Random.Range(0.018f, 0.068f) : Random.Range(0.004f, 0.018f);
+            float xShift = Random.Range(-0.18f, 0.18f);
+            rt.anchorMin = new Vector2(Mathf.Clamp01(xShift), Mathf.Clamp01(yCenter - h * 0.5f));
+            rt.anchorMax = new Vector2(Mathf.Clamp01(1f + xShift), Mathf.Clamp01(yCenter + h * 0.5f));
+            rt.offsetMin = Vector2.zero;
+            rt.offsetMax = Vector2.zero;
+
+            // Alternating razor-sharp dark static rips, red chromatic ghost slices, cyan chromatic split slices, and faint white scan tears
+            Color c;
+            int mode = i % 4;
+            if (mode == 0) c = new Color(0.02f, 0.02f, 0.03f, Random.Range(0.50f, 0.84f) * intensity);
+            else if (mode == 1) c = new Color(0.95f, 0.10f, 0.14f, Random.Range(0.26f, 0.52f) * intensity);
+            else if (mode == 2) c = redTint
+                ? new Color(0.75f, 0.06f, 0.08f, Random.Range(0.24f, 0.48f) * intensity)
+                : new Color(0.10f, 0.88f, 0.96f, Random.Range(0.22f, 0.44f) * intensity);
+            else c = new Color(0.88f, 0.92f, 0.96f, Random.Range(0.14f, 0.30f) * intensity);
+
+            img.color = c;
+        }
+    }
+
+    private void ClearGlitchTearOverlay()
+    {
+        if (glitchOverlayRoot != null && glitchOverlayRoot.activeSelf)
+        {
+            glitchOverlayRoot.SetActive(false);
+        }
     }
 
     private void SetLetterboxProgress(float p)

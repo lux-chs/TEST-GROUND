@@ -294,10 +294,28 @@ public class DeadweightVfxManager : MonoBehaviour
         pillReliefRemaining = pillReliefDuration;
     }
 
-    public void TriggerEnding2GlitchSnap(float duration = 0.72f)
+    public void TriggerEnding2GlitchSnap(float duration = 0.74f)
     {
-        ending2GlitchDuration = Mathf.Max(0.25f, duration);
+        ending2GlitchDuration = Mathf.Max(0.14f, duration);
         ending2GlitchRemaining = ending2GlitchDuration;
+        // Apply immediately on frame 0 so visual horizontal tear & RGB split lock to the exact audio glitch frame!
+        BlackwaterAtmosphereFX fx = BlackwaterAtmosphereFX.ActiveInstance ?? BlackwaterAtmosphereFX.EnsureOnMainCamera();
+        if (fx != null)
+        {
+            fx.glitchSnapStrength = 1.0f;
+            fx.chromaticAberrationStrength = Mathf.Max(fx.chromaticAberrationStrength, 0.028f);
+            fx.horrorVignettePulse = Mathf.Max(fx.horrorVignettePulse, 0.72f);
+        }
+    }
+
+    public void ClearEnding2GlitchSnap()
+    {
+        ending2GlitchRemaining = 0f;
+        BlackwaterAtmosphereFX fx = BlackwaterAtmosphereFX.ActiveInstance;
+        if (fx != null)
+        {
+            fx.glitchSnapStrength = 0f;
+        }
     }
 
     private void UpdatePostProcessEffects()
@@ -347,9 +365,10 @@ public class DeadweightVfxManager : MonoBehaviour
         {
             ending2GlitchRemaining = Mathf.Max(0f, ending2GlitchRemaining - udt);
             float u = 1f - (ending2GlitchRemaining / Mathf.Max(0.1f, ending2GlitchDuration));
-            glitch = Mathf.Sin(u * Mathf.PI);
-            chroma = Mathf.Max(chroma, glitch * 0.022f);
-            horrorVig = Mathf.Max(horrorVig, glitch * 0.65f);
+            // Sharp instant-on step pulse so frame 0 tears immediately and snaps cleanly off at the end
+            glitch = u < 0.88f ? 1.0f : Mathf.Lerp(1.0f, 0f, (u - 0.88f) / 0.12f);
+            chroma = Mathf.Max(chroma, glitch * 0.028f);
+            horrorVig = Mathf.Max(horrorVig, glitch * 0.72f);
         }
 
         if (fx != null)

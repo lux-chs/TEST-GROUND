@@ -401,9 +401,32 @@ public class InsanityManager : MonoBehaviour
             : (isQuestCatch && IsHallucinating && (currentDay >= 3 ? UnityEngine.Random.value < 0.32f : UnityEngine.Random.value < 0.22f));
 
         totalCatches++;
-        if (isQuestCatch)
+        bool countTowardQuota = isQuestCatch || (currentPhase == DailyPhase.Night_TurnInRequired && !quotaMetToday);
+        if (countTowardQuota)
         {
+            // Count BOTH regular fish AND Body Parts (hallucination anomalies) toward the daily fish quota!
             catchesToday++;
+
+            // Evaluate daily quota completion BEFORE applying sanity drain so a Body Part catch
+            // that completes the quota always unlocks turn-in / Day 5 boss reliably.
+            if (catchesToday >= Mathf.Max(1, targetCatchesToday))
+            {
+                if (!IsLastDay && !quotaMetToday)
+                {
+                    quotaMetToday = true;
+                    currentPhase = DailyPhase.Night_TurnInRequired;
+                    targetTimeOfDay = 2f; // Dusk deepens to Night
+                    DeadweightAudioManager.Instance?.PlayUi(DeadweightAudioManager.UiSfxId.ObjectiveChime, 0.95f);
+                    DeadweightHUD.Instance?.ShowNotification($"Day {currentDay} quota complete ({catchesToday}/{targetCatchesToday})! Return to Foreman Vance by the pier to collect your shift pay.", 4.5f);
+                }
+                else if (IsLastDay && !bossHooked && !bossDefeated && SanityPercent > 0f)
+                {
+                    // Day 5 quota complete: calm before the storm — keep the player's REAL Sanity intact
+                    if (enemySpawner != null) enemySpawner.ClearAllEnemies();
+                    DeadweightHUD.Instance?.SetObjective("THE DEEP BITE: The water falls dead silent... Cast your line into the black water!");
+                    DeadweightHUD.Instance?.ShowNotification("The shadows vanish... Something massive is stirring beneath the water. Cast your line!", 4.5f);
+                }
+            }
 
             if (currentDay >= 2 && !peaceRestored)
             {
@@ -420,25 +443,6 @@ public class InsanityManager : MonoBehaviour
                 }
 
                 AddInsanity(sanityDrain);
-            }
-
-            if (catchesToday >= Mathf.Max(1, targetCatchesToday))
-            {
-                if (!IsLastDay && !quotaMetToday)
-                {
-                    quotaMetToday = true;
-                    currentPhase = DailyPhase.Night_TurnInRequired;
-                    targetTimeOfDay = 2f; // Dusk deepens to Night
-                    DeadweightHUD.Instance?.ShowNotification($"Day {currentDay} quota complete ({catchesToday}/{targetCatchesToday})! Return to Foreman Vance by the pier to collect your shift pay.", 4.5f);
-                }
-                else if (IsLastDay && !bossHooked && !bossDefeated && SanityPercent > 0f)
-                {
-                    // Day 5 quota complete: calm before the storm — keep the player's REAL Sanity intact
-                    // (do NOT force-drain to 0%, because 0% Sanity on Day 5 triggers Ending 3 and >=50% vs <50% decides Ending 1 vs Ending 2!)
-                    if (enemySpawner != null) enemySpawner.ClearAllEnemies();
-                    DeadweightHUD.Instance?.SetObjective("THE DEEP BITE: The water falls dead silent... Cast your line into the black water!");
-                    DeadweightHUD.Instance?.ShowNotification("The shadows vanish... Something massive is stirring beneath the water. Cast your line!", 4.5f);
-                }
             }
         }
         else if (currentPhase == DailyPhase.Morning_FreeRoam)
@@ -477,8 +481,9 @@ public class InsanityManager : MonoBehaviour
             string sizeStr = wasHallucination ? $"{weightKg:0.0} kg" : $"{weightKg:0.0} kg  •  {lenMeters:0.00} m";
             if (wasHallucination)
             {
+                string quotaTag = countTowardQuota ? $"  •  Quota {catchesToday}/{targetCatchesToday}" : "";
                 DeadweightHUD.Instance?.ShowNotification(
-                    $"<color=#FF4444><b>DAY {catchDay} — BODY PART RECOVERED: {picked.displayName}  ({sizeStr})  —  ${sellVal}</b>\n<i>{picked.flavorText}</i></color>",
+                    $"<color=#FF4444><b>DAY {catchDay} — BODY PART RECOVERED: {picked.displayName}  ({sizeStr})  —  ${sellVal}{quotaTag}</b>\n<i>{picked.flavorText}</i></color>",
                     4.8f);
             }
             else
@@ -1495,6 +1500,7 @@ public class InsanityManager : MonoBehaviour
         BlackwaterLoopManager.Instance?.ResetDailyFlags();
         BlackwaterLoopManager.Instance?.SetStoryUnlocksImmediate(gun: true, pills: true, spotlight: true);
         BoatController.ActiveBoat?.ResetDailyObjectiveState();
+        (FishBoxChest.Instance ?? FindAnyObjectByType<FishBoxChest>())?.RestoreFromEndingHide();
         SyncBlackwaterLoopDayAndSanity();
         ApplyTutorialStateForDay();
         UpdateUI();
@@ -1527,7 +1533,12 @@ public class InsanityManager : MonoBehaviour
         SyncBlackwaterLoopDayAndSanity();
         ApplyTutorialStateForDay();
         ApplyAtmosphereImmediate();
-        (FishBoxChest.Instance ?? FindAnyObjectByType<FishBoxChest>())?.PlaceOnDefaultTable();
+        FishBoxChest cpCooler = FishBoxChest.Instance ?? FindAnyObjectByType<FishBoxChest>();
+        if (cpCooler != null)
+        {
+            cpCooler.RestoreFromEndingHide();
+            cpCooler.PlaceOnDefaultTable();
+        }
         UpdateUI();
     }
 
@@ -1620,6 +1631,7 @@ public class InsanityManager : MonoBehaviour
         SyncBlackwaterLoopDayAndSanity();
         ApplyTutorialStateForDay();
         ApplyAtmosphereImmediate(updateGI: true);
+        (FishBoxChest.Instance ?? FindAnyObjectByType<FishBoxChest>())?.RestoreFromEndingHide();
         DeadweightHUD.Instance?.SetSanityVisible(true);
         UpdateUI();
     }
@@ -1649,7 +1661,6 @@ public class InsanityManager : MonoBehaviour
     {
         if (bossHooked || bossDefeated) return null;
         bossHooked = true;
-        DeadweightAudioManager.Instance?.ClearMusicOverride(0.55f);
 
         // Guarantee zero regular shadows remain during the Boss breach and fight
         if (enemySpawner != null)
@@ -1697,6 +1708,8 @@ public class InsanityManager : MonoBehaviour
         BossEnemy boss = bossObj.GetComponent<BossEnemy>();
         if (boss == null) boss = bossObj.AddComponent<BossEnemy>();
 
+        // Explicitly stop calm exploration music & ocean waves and launch Act I Horror Boss Music!
+        DeadweightAudioManager.Instance?.EnterBossFightMusic(1, 0.45f);
         boss.StartWaterBreachIntro(breachPos, playerTransform);
         return boss;
     }
@@ -1735,6 +1748,9 @@ public class InsanityManager : MonoBehaviour
             return;
         }
 
+        // Automatically stow & hide the Fish Cooler the instant Ending 1 begins so he walks empty-handed
+        (FishBoxChest.Instance ?? FindAnyObjectByType<FishBoxChest>())?.StowAndHideForEnding();
+
         if (CutsceneDialogueManager.Instance != null)
         {
             CutsceneDialogueManager.Instance.StartTruthCutscene(boss);
@@ -1754,8 +1770,13 @@ public class InsanityManager : MonoBehaviour
 
         peaceRestored = true;
         insanity = 0f;
+        (FishBoxChest.Instance ?? FindAnyObjectByType<FishBoxChest>())?.StowAndHideForEnding();
         OnInsanityChanged?.Invoke(insanity);
         OnTruthRevealed?.Invoke();
+
+        // Carry the gentle reflective solo piano theme continuously over a quiet coastal breeze as he walks
+        // off the pier and across the grass toward his cabin (NEVER reverting to daytime fishing music!).
+        DeadweightAudioManager.Instance?.SetMusicOverride(DeadweightAudioManager.MusicTrack.Ending1_ClearWaters, 1.8f);
 
         DeadweightHUD.Instance?.SetSanityVisible(false);
         DeadweightHUD.Instance?.UpdateSanity(SanityPercent, maxInsanity, 0f);

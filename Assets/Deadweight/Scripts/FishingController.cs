@@ -535,8 +535,8 @@ public class FishingController : MonoBehaviour
                 nibblesRemaining--;
                 nibbleVisualTimer = 0.65f;
                 activeBobber.TriggerNibble();
-                DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.BobberNibble, 0.84f, 0.06f, 0.06f);
-                DeadweightAudioManager.Instance?.PlaySfx3D(DeadweightAudioManager.SfxId.BobberNibble, activeBobber.Position, 0.60f);
+                DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.BobberNibble, 0.94f, 0.05f, 0.04f);
+                DeadweightAudioManager.Instance?.PlaySfx3D(DeadweightAudioManager.SfxId.BobberNibble, activeBobber.Position, 0.65f);
                 DeadweightVfxManager.Instance?.SpawnBobberNibbleRing(activeBobber.Position);
                 nextNibbleAtRemaining = biteTimer * 0.45f;
             }
@@ -1599,19 +1599,22 @@ public class FishingController : MonoBehaviour
         {
             if (rarity == FishRarity.Mythic)
             {
-                DeadweightAudioManager.Instance?.PlaySfx3D(DeadweightAudioManager.SfxId.FishSplashCatch, catchPosition, 0.78f);
+                // Mythic Fish: dramatic heavy splash + rich shimmering triumphant harmonic fanfare
+                DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.FishSplashCatch, 0.88f, 0.03f, 0.03f);
                 DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.MythicCatchFanfare, 0.98f, 0.02f, 0.02f);
             }
             else if (rarity == FishRarity.Rare)
             {
-                DeadweightAudioManager.Instance?.PlaySfx3D(DeadweightAudioManager.SfxId.FishSplashCatch, catchPosition, 0.72f);
-                DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.RareCatchChime, 0.92f, 0.02f, 0.03f);
+                // Rare Fish: bigger water splash + bright 3-note ascending chime chord
+                DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.FishSplashCatch, 0.72f, 0.04f, 0.04f);
+                DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.RareCatchChime, 0.96f, 0.02f, 0.03f);
             }
             else
             {
-                DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.FishSplashCatch, 0.84f, 0.05f, 0.06f);
+                // Common Fish: light water splash + soft wooden marimba/pluck pop
+                DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.CommonCatchPop, 0.92f, 0.05f, 0.05f);
             }
-            DeadweightVfxManager.Instance?.SpawnBobberSplash(catchPosition, heavy: true);
+            DeadweightVfxManager.Instance?.SpawnBobberSplash(catchPosition, heavy: rarity != FishRarity.Common);
         }
 
         // ── ALL 4 MYTHIC FISH PLAY THE CINEMATIC CAMERA CUTSCENE! ──
@@ -1645,6 +1648,10 @@ public class FishingController : MonoBehaviour
             yield break;
         }
 
+        // Register catch (including Body Parts!) IMMEDIATELY upon pull-up so moving, sprinting,
+        // or swapping to the Rifle during the hold preview can NEVER drop the catch or skip quota counting!
+        RegisterCatch(catchPosition, entry, weight, isHighInsanity, resetAfter: false);
+
         activeCatchPreview = insanityManager != null
             ? insanityManager.CreateCatchPreview(
                 entry,
@@ -1665,7 +1672,7 @@ public class FishingController : MonoBehaviour
         }
 
         catchCoroutine = null;
-        RegisterCatch(catchPosition, entry, weight, isHighInsanity);
+        ResetFishing();
     }
 
     private GameObject CreateFallbackCatchPreview(InsanityManager.CatchEntry entry, float weightKg)
@@ -1704,7 +1711,7 @@ public class FishingController : MonoBehaviour
         return preview;
     }
 
-    private void RegisterCatch(Vector3 catchPosition, InsanityManager.CatchEntry entry, float weight, bool isHighInsanity)
+    private void RegisterCatch(Vector3 catchPosition, InsanityManager.CatchEntry entry, float weight, bool isHighInsanity, bool resetAfter = true)
     {
         if (insanityManager != null)
         {
@@ -1738,7 +1745,10 @@ public class FishingController : MonoBehaviour
             DeadweightHUD.Instance?.ShowNotification($"Caught: {richName} ({weight:F1} kg) — <color=#8BE0A2>${val}</color>!", 3.2f);
         }
 
-        ResetFishing();
+        if (resetAfter)
+        {
+            ResetFishing();
+        }
     }
 
     private InsanityManager.CatchEntry PickCatchEntry(bool isHighInsanity)

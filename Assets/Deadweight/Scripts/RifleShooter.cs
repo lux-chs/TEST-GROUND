@@ -110,7 +110,9 @@ public class RifleShooter : MonoBehaviour
         }
         else
         {
-            DeadweightAudioManager.Instance?.PlaySfx3D(DeadweightAudioManager.SfxId.RifleShot, transform.position + Vector3.up * 1.4f, 0.92f);
+            // Punchy Heavy Magnum Rifle blast (hybrid 2D chest punch + 3D spatialized water echo)
+            DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.RifleShot, 0.82f, 0.04f, 0.04f);
+            DeadweightAudioManager.Instance?.PlaySfx3D(DeadweightAudioManager.SfxId.RifleShot, transform.position + Vector3.up * 1.4f, 0.96f, 0.04f, 0.04f, 65f);
         }
 
         Camera cam = aimCamera != null ? aimCamera : Camera.main;
@@ -297,7 +299,8 @@ public class RifleShooter : MonoBehaviour
         }
         else
         {
-            DeadweightAudioManager.Instance?.PlaySfx3D(DeadweightAudioManager.SfxId.RifleShot, transform.position + Vector3.up * 1.4f, 0.90f);
+            DeadweightAudioManager.Instance?.PlaySfx2D(DeadweightAudioManager.SfxId.RifleShot, 0.80f, 0.04f, 0.04f);
+            DeadweightAudioManager.Instance?.PlaySfx3D(DeadweightAudioManager.SfxId.RifleShot, transform.position + Vector3.up * 1.4f, 0.94f, 0.04f, 0.04f, 65f);
         }
 
         Vector3 muzzlePos = GetMuzzlePosition();

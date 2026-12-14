@@ -45,11 +45,13 @@ public class FishBoxChest : MonoBehaviour
     private Collider[] solidColliders;
     private Collider[] triggerColliders;
     private bool isPickingUpPending;
+    private bool hiddenForEnding;
 
     private bool PlayerInRange => playerColliders.Count > 0;
     public BoxState CurrentState => state;
     public bool IsCarriedByPlayer => state == BoxState.CarriedByPlayer;
     public bool IsOnBoat => state == BoxState.PlacedOnBoat;
+    public bool IsHiddenForEnding => hiddenForEnding;
 
     void Awake()
     {
@@ -122,6 +124,67 @@ public class FishBoxChest : MonoBehaviour
             Vector3 fallbackTop = EnsureFallbackCoolerTable();
             transform.SetPositionAndRotation(fallbackTop, Quaternion.Euler(0f, -15f, 0f));
         }
+    }
+
+    /// <summary>
+    /// Automatically stows and hides the Fish Cooler for Ending 1 ("Clear Waters") so the Fisherman
+    /// walks completely empty-handed through the pier, cabin, basement, and graveyard epilogue.
+    /// </summary>
+    public void StowAndHideForEnding()
+    {
+        hiddenForEnding = true;
+
+        if (carrierPlayer != null)
+        {
+            PlayerCarryPickupAnimator.GetOrAdd(carrierPlayer)?.SetCarrying(false);
+        }
+        BasicBehaviour player = FindAnyObjectByType<BasicBehaviour>();
+        if (player != null)
+        {
+            PlayerCarryPickupAnimator.GetOrAdd(player.transform)?.SetCarrying(false);
+        }
+
+        FindAnyObjectByType<HotbarManager>()?.SetCoolerCarriedInHotbar(false);
+
+        carrierPlayer = null;
+        leftHandBone = null;
+        rightHandBone = null;
+        isPickingUpPending = false;
+        playerColliders.Clear();
+
+        transform.SetParent(null, true);
+        transform.localScale = originalScale;
+        state = BoxState.PlacedOnGround;
+
+        SetSolidCollidersEnabled(false);
+        SetTriggerCollidersEnabled(false);
+        if (nameplateTransform != null) nameplateTransform.gameObject.SetActive(false);
+        if (interactOutline != null) interactOutline.ShowOutline(false);
+
+        Transform vr = transform.Find(CoolerVisualRootName);
+        if (vr != null) vr.gameObject.SetActive(false);
+        foreach (Renderer r in GetComponentsInChildren<Renderer>(true))
+        {
+            if (r != null) r.enabled = false;
+        }
+        DeadweightHUD.Instance?.HidePrompt();
+    }
+
+    /// <summary>
+    /// Restores the Fish Cooler visuals and table placement after leaving Ending 1 (e.g. Dev Preview reset or checkpoint reload).
+    /// </summary>
+    public void RestoreFromEndingHide()
+    {
+        if (!hiddenForEnding) return;
+        hiddenForEnding = false;
+
+        Transform vr = transform.Find(CoolerVisualRootName);
+        if (vr != null) vr.gameObject.SetActive(true);
+        foreach (Renderer r in GetComponentsInChildren<Renderer>(true))
+        {
+            if (r != null) r.enabled = true;
+        }
+        PlaceOnDefaultTable();
     }
 
     public void RestorePlacedPositionForSave(Vector3 worldPos)
@@ -441,6 +504,18 @@ public class FishBoxChest : MonoBehaviour
 
     void Update()
     {
+        // Self-healing Ending 1 epilogue guard: automatically stow & hide the Fish Cooler once peace is restored
+        if (!hiddenForEnding && InsanityManager.Instance != null && InsanityManager.Instance.IsPeaceRestored)
+        {
+            StowAndHideForEnding();
+            return;
+        }
+        if (hiddenForEnding)
+        {
+            if (interactOutline != null && interactOutline.enabled) interactOutline.ShowOutline(false);
+            return;
+        }
+
         bool aboardBoat = BoatController.ActiveBoat != null && BoatController.ActiveBoat.IsPlayerAboard;
         bool canHighlight = state == BoxState.PlacedOnGround
                             && !isPickingUpPending
